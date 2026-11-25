@@ -164,16 +164,44 @@ class ReviewPageBrowserTests(unittest.TestCase):
         expect(page.locator("#review-notice")).to_contain_text("Answered")
         self.assertEqual(self.resolutions, [(7, {"resolution": "answered", "option": "Proceed"}, False)])
 
+    def test_ask_titles_remain_complete_across_widths_and_open_states(self):
+        title = ("Create a restricted payment key (Checkout Sessions + Charges: Read) and save it to "
+                 "/opt/projects/secrets/restricted_payment_key (0600) before the complete verification run.")
+        def long_ask(route):
+            response = route.fetch()
+            data = response.json()
+            data["asks"]["asks"][0]["title"] = title
+            route.fulfill(response=response, json=data)
+        page = self.page
+        page.route("**/api/review*", long_ask)
+        page.goto(self.origin + "/")
+        row = page.locator("#asks .row")
+        expect(row).to_be_visible()
+        for width in (320, 390, 479, 480, 640, 1024, 1440):
+            with self.subTest(width=width):
+                page.set_viewport_size({"width": width, "height": 844})
+                page.evaluate("window.StatusControls.fitTitles()")
+                for opened in (False, True):
+                    expect(row.locator(".row-title")).to_have_text(title)
+                    self.assertTrue(row.locator(".row-title").evaluate("n => n.scrollHeight <= n.clientHeight + 1"))
+                    if width < 480:
+                        expect(row.locator(".row-aside")).to_be_hidden()
+                        expect(row.locator(".row-age")).to_be_visible()
+                    self.fits()
+                    row.locator(".ask-toggle").click()
+        self.assertEqual(self.resolutions, [])
+        self.assertEqual(self.replies, [])
+
     def test_reply_keeps_the_ask_open_and_marks_it_replied(self):
         page, row = self.page, self.page.locator("#asks .row")
         page.goto(self.origin + "/")
         row.locator(".ask-toggle").click()
         expect(row.get_by_role("link", name="Open conversation ↗")).to_have_attribute("href", "agentcoord://thread/thread-a")
-        row.get_by_role("button", name="Reply", exact=True).click()
+        row.get_by_role("button", name="Reply without resolving", exact=True).click()
         expect(row.locator(".ask-note")).to_be_focused()                 # nothing to send yet: the field takes the cursor
         self.assertEqual(self.replies, [])
         row.locator(".ask-note").fill("None of these: wait for the audit.")
-        row.get_by_role("button", name="Reply", exact=True).click()
+        row.get_by_role("button", name="Reply without resolving", exact=True).click()
         expect(page.locator("#review-notice")).to_contain_text("Replied in the conversation")
         self.assertEqual(self.replies, [(7, "thread-a", "None of these: wait for the audit.")])
         self.assertEqual(self.resolutions, [])                           # a reply resolves nothing

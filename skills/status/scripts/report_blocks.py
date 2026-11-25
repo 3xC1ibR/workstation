@@ -10,6 +10,7 @@ a chart opens in a native disclosure.
 from __future__ import annotations
 
 from datetime import datetime, timedelta
+import hashlib
 import math
 import re
 
@@ -346,8 +347,9 @@ class Blocks:
             rows.append(
                 f'<li><p class="decision-title">{self.escape(item["question"])}</p>'
                 f'{meta_html}{recommendation}{why}{options_html}{assumptions_html}{if_wrong}{unblocks}{link}</li>')
+        count = f' <span class="count">{len(items)}</span>' if len(items) > 1 else ""
         return (f'<section class="block-decisions" aria-labelledby="block-decisions">'
-                f'<h2 class="block-heading" id="block-decisions">Decisions <span class="count">{len(items)}</span></h2>'
+                f'<h2 class="block-heading" id="block-decisions">Decisions{count}</h2>'
                 f'<ol class="decisions">{"".join(rows)}</ol></section>')
 
     def needs_you(self):
@@ -367,8 +369,9 @@ class Blocks:
             unblocks = f'<p class="todo-unblocks">Unblocks: {self.escape(item["unblocks"])}</p>' if item.get("unblocks") else ""
             link = f'<p class="todo-link">{self.link(item["link"])}</p>' if item.get("link") else ""
             rows.append(f'<li><p class="todo-title">{self.escape(item["action"])}</p>{line}{unblocks}{link}</li>')
+        count = f' <span class="count">{len(items)}</span>' if len(items) > 1 else ""
         return (f'<section class="block-needs-you" aria-labelledby="block-needs-you"><h2 class="block-heading" id="block-needs-you">'
-                f'For you to do <span class="count">{len(items)}</span></h2><ol class="todo">{"".join(rows)}</ol></section>')
+                f'For you to do{count}</h2><ol class="todo">{"".join(rows)}</ol></section>')
 
     def changes(self):
         items = self.document.get("changes", [])
@@ -724,16 +727,13 @@ class Blocks:
     def metric_extras(self, metric):
         delta = self._metric_change(metric)
         parts = [delta] if delta else []
+        history = self._metric_history(metric)
+        if len([v for _, v in history if v is not None]) >= 3:
+            parts.insert(0, self._sparkline(metric["label"], history))
         if "target" in metric and metric["target"] and self._metric_observation(metric) is not None:
             share = metric["current"] / metric["target"] * 100
             unit = "$" if "$" in metric.get("value", "") else ""
-            parts.append(f'<span class="metric-target">Target {unit}{self.escape(format_number(metric["target"]))} · {share:.0f}%</span>')
-            parts.append(f'<svg class="meter" width="100%" height="6" role="img" aria-label="{share:.0f}% of target">'
-                         f'<rect class="meter-track" x="0" y="0" width="100%" height="6" rx="3"/>'
-                         f'<rect class="meter-fill" x="0" y="0" width="{percent(share)}" height="6" rx="3"/></svg>')
-        history = self._metric_history(metric)
-        if len([v for _, v in history if v is not None]) >= 3:
-            parts.append(self._sparkline(metric["label"], history))
+            parts.append(f'<span class="metric-target">{share:.0f}% of {unit}{self.escape(format_number(metric["target"]))}</span>')
         return f'<dd class="metric-visual">{"".join(parts)}</dd>' if parts else ""
 
     def _metric_history(self, metric):
@@ -761,8 +761,19 @@ class Blocks:
             return 2 + index / max(count - 1, 1) * 96
         def y(value):
             return 24 - (value - low) / span * 20
+        uncertainty = "; hatched intervals are unverified" if any(value is None for _, value in history) else ""
         parts = [f'<svg class="sparkline" width="100%" height="32" role="img" aria-label="{self.escape(label)}: '
-                 f'{len(values)} observations from {self.escape(format_number(low))} to {self.escape(format_number(high))}">']
+                 f'{len(values)} observations from {self.escape(format_number(low))} to {self.escape(format_number(high))}{uncertainty}">']
+        pattern = "unverified-" + hashlib.sha256(label.encode()).hexdigest()[:12]
+        if any(value is None for _, value in history):
+            parts.append(f'<defs><pattern id="{pattern}" width="6" height="6" patternUnits="userSpaceOnUse">'
+                         '<path class="spark-hatch" d="M-1 1L1 -1M0 6L6 0M5 7L7 5"/></pattern></defs>')
+        for index in range(count - 1):
+            if history[index][1] is None or history[index + 1][1] is None:
+                parts.append(f'<rect class="spark-gap" x="{x(index):.2f}%" y="4" width="{x(index + 1) - x(index):.2f}%" '
+                             f'height="24" fill="url(#{pattern})"><title>Unverified interval: '
+                             f'{self.escape(self.time_text(history[index][0], full=False))} – '
+                             f'{self.escape(self.time_text(history[index + 1][0], full=False))}</title></rect>')
         for index in range(count - 1):
             first, second = history[index][1], history[index + 1][1]
             if first is None or second is None:

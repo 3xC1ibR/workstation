@@ -360,3 +360,14 @@ button.primary:disabled { background: color-mix(in srgb, var(--action) var(--dis
 .sparkline { height: var(--spark-height); }
 .metric-target { font-size: var(--meta); color: var(--ink-secondary); }
 .report-context { padding-top: var(--space-4); border-top: var(--stroke) solid var(--rule); }
+
+/* A single task needs neither a count nor an ordinal. */
+.todo > li:only-child, .decisions > li:only-child { grid-template-columns: minmax(0, 1fr); }
+.todo > li:only-child::before, .decisions > li:only-child::before { content: none; }
+.todo > li:only-child > *, .decisions > li:only-child > * { grid-column: 1; }
+.report-as-of { font-size: var(--meta); color: var(--ink-tertiary); }
+.measures-panel .metric .value.qualitative { font-size: var(--metric-qualitative); }
+.measures-panel .metric .value { margin-bottom: 0; }
+.metric-visual { display: grid; gap: var(--space-2); margin-top: var(--space-3); width: 100%; }
+.metric-visual .sparkline { width: 100%; margin: 0; }
+.spark-hatch { fill: none; stroke: var(--rule-strong); stroke-width: var(--stroke); }

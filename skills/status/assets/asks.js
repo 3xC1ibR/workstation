@@ -98,8 +98,18 @@
       ask.stale && make("span", ask.thread_closed ? "Thread closed" : "Agent inactive", "flag-attention"),
       ask.replied_at && make("span", "Replied", "flag-needs"), cost && make("span", cost, "flag-needs"),
       within !== "operation" && (ask.thread_title || ask.project_label)].filter(Boolean);
-    parts.forEach((part, index) => { if (index) meta.append(" · "); meta.append(part); });
-    meta.hidden = !parts.length;
+    parts.forEach((part, index) => {
+      if (index) meta.append(" · ");
+      if (typeof part !== "string") { meta.append(part); return; }
+      // Keep ISO dates together without changing any author text.
+      for (const text of part.split(/(\b\d{4}-\d{2}-\d{2}\b)/)) {
+        meta.append(/^\d{4}-\d{2}-\d{2}$/.test(text) ? make("span", text, "row-date") : text);
+      }
+    });
+    const age = make("span", null, "row-age");
+    age.append(stamp.cloneNode(true));
+    if (parts.length) age.append(" · ");
+    meta.prepend(age);
     // The age stays beside the first title line; metadata has the full row width.
     const body = make("div", null, "ask-detail"); body.id = `ask-${ask.id}-detail`;
     toggle.setAttribute("aria-controls", body.id);
@@ -137,7 +147,9 @@
       const field = createLine("ask-note", state.text, !decision ? "Note for the agent" : options.length ? "Other answer or note" : "Your answer",
         decision ? "Your answer or a note" : "Note for the agent", 8000, text => { state.text = text; updateAvailability(); });
       field.disabled = state.busy;
-      panel.append(field);
+      const composer = make("div", null, "ask-composer"), footer = make("div", null, "ask-composer-footer");
+      composer.append(field, footer);
+      panel.append(composer);
       const buttons = make("div", null, "ask-buttons"), note = () => (state.text.trim() ? {note: state.text.trim()} : {});
       // Send resolves the chosen option or written answer. It is unavailable until one exists.
       const answer = () => {
@@ -169,15 +181,17 @@
           changed("Replied in the conversation. The ask stays open until the agent acts.", null);
         } catch (error) { state.busy = false; state.error = error.message; draw(); }
       };
-      const replyButton = add(buttons, "Reply", reply, "quiet");
+      const replyButton = add(footer, "Reply without resolving", reply, "quiet");
       updateAvailability();
       replyButton.title = "Send your words to the agent's conversation and keep the ask open";
       buttons.append(make("span", null, "spacer"));
       const later = make("details", null, "ask-snooze"), menu = make("div", null, "ask-snooze-choices");
       later.append(make("summary", "Snooze"), menu);
       for (const [label, until] of snoozeChoices()) add(menu, label, () => resolve({until: Math.floor(until / 1000)}, "snoozed"), "quiet");
-      buttons.append(later);
-      if ((ask.resolutions || []).includes("dismissed")) add(buttons, "Dismiss", () => resolve({resolution: "dismissed", ...note()}, "dismissed"), "quiet");
+      const utilities = make("div", null, "ask-utilities");
+      utilities.append(later);
+      if ((ask.resolutions || []).includes("dismissed")) add(utilities, "Dismiss", () => resolve({resolution: "dismissed", ...note()}, "dismissed"), "quiet");
+      buttons.append(utilities);
       panel.append(buttons);
       return panel;
     }

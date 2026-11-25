@@ -22,8 +22,8 @@ typography:
   meta:    { fontFamily: system-ui, fontSize: 13px, lineHeight: 1.5 }
 layout:
   page: 1120px        # --page-width
-  main: 672px         # --main-width, also --measure
-  rail: 400px         # --rail-width
+  main: 592px         # --main-width; standalone prose measure remains 672px
+  rail: 480px         # --rail-width
   gutter: 48px        # --gutter
 rounded:
   sm: 4px
@@ -79,7 +79,7 @@ with an 8 px gap. Secondary ink is #56625e or darker in light mode and
 56 px top row, 44 px tabs, 20 px gutters and a 24 px heading.
 Report titles are 36 px, phone titles 24 px; review title 36 px.
 Review and opening section headings are 22 px (24 px phone); report sections are 24 px; prose 16 px; metadata 13 px. Spacing remains the
-4 px scale. Main 672 px, rail 400 px, gutter 48 px, total 1120 px. The two-column
+4 px scale. Main 592 px, rail 480 px (432 px inside its padding), gutter 48 px, total 1120 px. The two-column
 layout begins at 1184 px so neither column is compressed below its measure.
 
 ## Layout and hierarchy
@@ -91,33 +91,42 @@ layout begins at 1184 px so neither column is compressed below its measure.
 - Operations: blocked and off-track work first, then at-risk work, other active
   work, and work marked done. Recency orders each priority. All review-open
   operations remain reachable, including completed work. Duplicate titles
-  show their recorded subject to distinguish them. Unread is a 7 px teal dot in a 16 px gutter and a 600-weight title.
-  Severity subheads carry the state; rows retain it in their accessible names.
+  show their recorded subject to distinguish them. Unread is a 7 px teal dot in a 16 px gutter; every list title stays at 500 weight.
+  Severity subheads use 14/20 px at 600 weight, critical for Blocked and Off track, attention for At risk, with neutral counts; rows retain it in their accessible names.
   On track, Paused and Done stay in a native disclosure, closed initially; search opens it.
-- Rows: a 16/22 px title and one 13/18 px metadata line, with a fixed 56 px
-  age column aligned to the first title line. Metadata ends in an ellipsized
-  source or excerpt; duplicate operation titles have a subject suffix there.
-  Titles clamp to two lines (deliveries with recommendations use one); recommendations clamp to
-  two lines. Full text remains on the item page or expanded ask. Desktop
-  one-line rows are 57–58 px, deliveries at most 96 px. Phone rows are
-  72–88 px and use 12 px
-  vertical padding, except deliveries with recommendations use 4 px, keeping
-  their title, metadata and two recommendation lines within 88 px. No separate subject or summary row.
+- Rows: desktop titles are 16/22 px at 500 weight, one line with ellipsis;
+  full titles remain in tooltips, accessible names and item pages. One 14/20 px
+  secondary line follows: status, recommendation or summary, then category for
+  deliveries; disambiguating subject first, counts, then summary for operations.
+  No separate category or recommendation paragraph. Desktop pitch is 59–60 px.
+  Phone delivery titles (16/21 px) and metadata (14/18 px) each use at most two
+  lines, with 4 px vertical padding (64–87 px pitch). Operations keep one title and one meta
+  line, with manual hyphenation. Ages share the title line in a 56 px column.
+  **Ask titles are always complete, never clamped or shortened.** Below 480 px
+  their age moves to the metadata and the title uses the whole row width.
+- Phone index: sticky 44 px section links on the page ground with a bottom
+  hairline and neutral counts: Needs you, Proactive, Operations. The full
+  section names remain accessible h2 headings, visually hidden on phones.
+  Review uses 24 px. The current section alone is marked in the index; a hairline separates the
+  proactive section without adding a visible heading. ISO dates stay together. Expanded search adds one row below the title and
+  view controls. Focus rings the complete ask composer.
 - Expanded asks: title, question and context, then answer choices and controls.
-  Send resolves the ask; Reply sends text while leaving it open. The latter is
-  a quiet action; the conversation is a 13 px link in the header metadata.
-  Send is at least 96 × 40 px, filled teal even when disabled (40% fill);
-  Reply follows it, then Snooze and Dismiss align right with 24 px spacing. An empty Send is
-  disabled until there is a choice or written answer. Nothing sends on selection.
-- Reports: state, then the owner's tasks and decisions, followed by the full
-  assessment and evidence. Metadata follows the task. Task blocks have an
-  inset paper surface and blue-green binding edge. Measures use left-aligned
-  13 px labels, 22 px values and 32 px trend lines under one shared date range.
-  Numeric targets have a labelled progress bar; unknown or unverified readings
-  form gaps, including explicitly qualified numeric values. Confidence and
-  provenance follow the summary and changes as a visible quiet footer.
-  Complete details and sources follow in an open two-column Measure details
-  section (one column on phone), so values can be compared together.
+  Choices are 40 px minimum rows (44 px on phone) with hairline dividers and
+  radios aligned to the first text line. Only the text field is boxed; its
+  ruled footer offers Reply without resolving. Send remains the one primary action,
+  96 × 40 px minimum, filled teal (40% fill when disabled). Snooze and Dismiss
+  form a separate trailing group with 44 px targets. Selection never sends.
+- Reports: state and exact As of time, then the owner's tasks and decisions,
+  followed by the full assessment and evidence. Task blocks have an inset
+  paper surface and blue-green binding edge. A single task or decision has neither a count
+  nor a numeral; two or more have both. Measures use 13 px labels, 24 px numeric
+  values and 20 px/500 qualitative values longer than 18 characters. Trends
+  span the panel text width, 32 px tall, 12 px below the value, with one shared
+  date range. Target attainment is inline secondary text below the trend;
+  no separate progress bar. Verified observations end the solid line; unknown
+  intervals are hatched, with no inferred values. Confidence and complete
+  provenance follow summary and changes in a visible quiet footer. Complete
+  details and sources follow in Measure details, two columns (one on phone).
 - Deliveries: full summary left and decision right on desktop. On phones the
   complete summary precedes the choices, with a Decision anchor beside the
   timestamp. The response actions stay
@@ -128,10 +137,10 @@ layout begins at 1184 px so neither column is compressed below its measure.
 
 1. Serif titles paired with precise sans-serif operational text.
 2. Single hairlines and a compact phone section index.
-3. One paper inset around the active decision, with outlined selectable rows.
+3. One paper inset around the active decision, with ruled ask choices and outlined delivery choices.
 4. An inset operations register with priority ordered, ruled entries.
 5. One primary button per panel; quiet utility actions and a distinct
-   conversation link. Choices use native radio semantics and outlined rows.
+   conversation link. Choices use native radio semantics; only delivery choices have outlined rows.
 
 Controls use 44 px touch targets on phones, visible focus, and reduced motion.
 Tables, charts, versions, asks, response editors, selection messages, undo,
@@ -183,6 +192,13 @@ unsaved text. Reversible actions offer Undo or Reopen. Reduced motion removes
 transitions; no information depends on animation.
 
 ## Decision record
+
+- 2026-11-25: **Refinement round 3.** Restore complete ask titles at every
+  width; regularize list rows and widen Operations; collapse phone heading
+  repetition into a sticky counted index; separate non-resolving replies in
+  the field footer; align trends with explicit uncertainty; reserve weight and
+  semantic colour for hierarchy and state. Remove redundant boxes, counts,
+  progress bars and recommendation paragraphs while preserving all actions.
 
 - 2026-11-25: **Reference atlas refinement, round 2.** Restore compact row
   rhythm and first-line ages; label severity groups and disclose quieter work.

@@ -119,6 +119,8 @@
       const full = node.dataset.full || node.textContent, named = node.closest("a, button");
       node.dataset.full = full; node.textContent = full; node.removeAttribute("title");
       if (named && named.dataset.fitted) { named.removeAttribute("aria-label"); delete named.dataset.fitted; }
+      if (node.closest(".ask")) continue; // Ask titles are always shown whole at every width.
+      node.title = full;
       if (node.scrollHeight <= node.clientHeight + 1) continue;
       const words = full.split(" "); let low = 1, high = words.length - 1;
       const cut = count => words.slice(0, count).join(" ").replace(/[\s,;:.(\-–—]+$/, "") + "…";

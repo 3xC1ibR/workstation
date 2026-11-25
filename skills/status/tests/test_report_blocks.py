@@ -143,6 +143,8 @@ class VersionTests(unittest.TestCase):
             output = render(latest, previous=previous)
             self.assertIn('<span class="metric-change tone-positive">Was $150</span>', output)
             self.assertIn('<svg class="sparkline"', output)
+            self.assertIn('40% of $1,000', output)
+            self.assertNotIn('class="meter"', output)
             self.assertIn(">Since Nov 23, 10:00 AM</h2>", output)
             self.assertEqual(previous_versions(latest, workspace="/work", agent="lead", operation="other", root=directory), [])
 
@@ -156,6 +158,8 @@ class VersionTests(unittest.TestCase):
         self.assertIn("3 verified; current total unknown", output)
         self.assertIn('cx="66.00%"', output)  # the last verified point, before the unknown reading
         self.assertNotIn('cx="98.00%"', output)
+        self.assertIn('class="spark-gap" x="66.00%"', output)
+        self.assertIn('Unverified interval:', output)
         self.assertNotIn('class="meter"', output)
         self.assertEqual(output.count('class="measures-heading"'), 1)
         self.assertNotIn('class="trend-period"', output)

@@ -28,13 +28,12 @@
     if (state === "unread") link.setAttribute("aria-label", "Unread: " + title);
     main.append(link);
     const parts = flags.filter(Boolean);
-    if (excerpt && !excerpt.classList.contains("row-recommendation")) parts.push(excerpt);
+    if (excerpt) parts.push(excerpt);
     if (parts.length) {
       const details = make("p", null, "row-meta");
       parts.forEach((part, index) => { if (index) details.append(" · "); details.append(part); });
       main.append(details);
     }
-    if (excerpt?.classList.contains("row-recommendation")) main.append(excerpt);
     const marker = make("span", null, "marker"); marker.setAttribute("aria-hidden", "true");
     const aside = make("div", null, "row-aside"); aside.append(stamp(at));
     const controls = make("div", null, "row-actions");
@@ -81,8 +80,9 @@
       : !responded && delivery.reversibility === "costly" ? flag("Costly to reverse", "flag-attention") : null;
     return row({
       key: "delivery-" + delivery.series, state: delivery.unread ? "unread" : "read", closed: settled(delivery),
-      href: `${base}/deliveries/${delivery.id}`, title: delivery.title, flags: [outcome, risk, delivery.category || delivery.origin.agent],
-      excerpt: !responded && delivery.recommended_default ? excerpt(delivery.recommended_default, "Recommended:") : excerpt(delivery.summary),
+      href: `${base}/deliveries/${delivery.id}`, title: delivery.title, flags: [outcome, risk,
+        !responded && delivery.recommended_default ? excerpt(delivery.recommended_default, "Recommended:") : excerpt(delivery.summary),
+        delivery.category || delivery.origin.agent], excerpt: null,
       at: delivery.received_at, actions});
   }
   function operationRow(operation) {
@@ -98,9 +98,8 @@
       excerpt: excerpt(operation.summary), at: operation.received_at,
       actions: [dismissed ? ["Restore", () => dismissOperation(operation, false), "quiet"] : ["Dismiss", () => dismissOperation(operation, true), "quiet"]]});
     if (review.operations.filter(other => other.title === operation.title).length > 1 && operation.subject) {
-      const meta = item.querySelector(".row-meta"), preview = make("span", null, "row-meta-preview");
-      preview.append(...meta.childNodes); meta.classList.add("has-subject");
-      meta.append(preview, make("span", "· " + operation.subject, "row-subject"));
+      const meta = item.querySelector(".row-meta");
+      meta.prepend(make("span", operation.subject, "row-subject"), " · ");
     }
     item.dataset.operationState = operation.state || "unknown";
     const link = item.querySelector(".row-title"), state = STATE_WORDS[operation.state] || "State not reported";
@@ -133,6 +132,7 @@
         .sort((a, b) => Date.parse(b.received_at) - Date.parse(a.received_at));
       if (!entries.length) continue;
       const group = make("div", null, "operation-group"), heading = make("h3", STATE_WORDS[state] || "State not reported", "operation-subhead");
+      heading.dataset.state = state;
       heading.append(make("span", String(entries.length), "count"));
       const list = make("ol", null, "rows"); fill(list, entries, build); group.append(heading, list);
       if (["on_track", "paused", "done"].includes(state)) quiet.append(group); else groups.push(group);
@@ -173,6 +173,9 @@
     const operations = review.operations.filter(operation => wanted(Boolean(operation.dismissed_at)) &&
       matches(query, operation.title, operation.subject, operation.summary, operation.origin.agent, operation.origin.workspace));
     const shown = section("asks", asks, askRow, query) + section("deliveries", deliveries, deliveryRow, query) + section("operations", operations, operationRow, query);
+    for (const [name, count] of [["asks", asks.length], ["deliveries", deliveries.length], ["operations", operations.length]]) {
+      document.querySelector(`.section-index a[href="#${name}"] .count`).textContent = String(count);
+    }
     searched = query;
     fitTitles();
     element("review-source").hidden = review.asks.available || show === "done";
@@ -194,6 +197,7 @@
         : show === "done" ? "Deliveries you accept or dismiss, and operations you dismiss, are kept here."
         : "";
     }
+    updateSection();
     document.title = (awaiting + updated + review.asks.asks.length ? `(${awaiting + updated + review.asks.asks.length}) ` : "") + "Review";
   }
 
@@ -250,6 +254,20 @@
   const timer = setInterval(() => { if (!document.hidden && !pending.size && !window.StatusAsks.editing()) load(); }, 20000);
   addEventListener("pagehide", () => clearInterval(timer));
   addEventListener("pageshow", event => { if (event.persisted) load(); });
-  load();
+  const updateSection = () => {
+    const links = [...document.querySelectorAll(".section-index a")];
+    const visible = links.filter(link => !element(link.hash.slice(1)).hidden);
+    const boundary = document.querySelector(".section-index").getBoundingClientRect().bottom + 1;
+    const current = visible.filter(link => {
+      const section = element(link.hash.slice(1));
+      return section.getBoundingClientRect().top <= Math.max(boundary, parseFloat(getComputedStyle(section).scrollMarginTop) || 0) + 1;
+    }).at(-1) || visible[0];
+    for (const link of links) {
+      if (link === current) link.setAttribute("aria-current", "location"); else link.removeAttribute("aria-current");
+    }
+  };
+  addEventListener("scroll", updateSection, {passive: true});
+  addEventListener("resize", updateSection);
+  load().then(updateSection);
   measure({type: "page_open", view: "review"});
 })();

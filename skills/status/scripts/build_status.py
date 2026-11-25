@@ -249,7 +249,7 @@ def render(document, connection=None, *, page=None, previous=None):
               f'<meta name="viewport" content="width=device-width, initial-scale=1">'
               f'<title>{escape(document["title"])}</title>{head}</head><body><main>',
               page["navigation"] if page else "",
-              f'<article class="sheet"><header class="sheet-header"><h1>{escape(document["title"])}</h1>{state_markup}</header>',
+              f'<article class="sheet"><header class="sheet-header"><h1>{escape(document["title"])}</h1>{state_markup}<p class="report-as-of">{assembled}</p></header>',
               # The opening: what needs the reader and the assessment lead; on a wide page the measures stand beside them.
               '<div class="sheet-opening"><div class="sheet-lead">',
               page.get("after_header", "") if page else ""]
@@ -268,7 +268,8 @@ def render(document, connection=None, *, page=None, previous=None):
         for metric in document["metrics"]:
             detail = f'<dd class="detail text">{escape(metric["detail"])}</dd>' if metric.get("detail") else ""
             source = f'<dd>{provenance(metric)}</dd>' if provenance(metric) else ""
-            output.append(f'<div class="metric"><dt>{escape(metric["label"])}</dt><dd class="value">{escape(metric["value"])}</dd>'
+            value_class = "value qualitative" if len(str(metric["value"] or "")) > 18 else "value"
+            output.append(f'<div class="metric"><dt>{escape(metric["label"])}</dt><dd class="{value_class}">{escape(metric["value"])}</dd>'
                           f'{blocks.metric_extras(metric)}</div>')
             if detail or source:
                 metric_details.append(f'<div><dt>{escape(metric["label"])}</dt>{detail}{source}</div>')
