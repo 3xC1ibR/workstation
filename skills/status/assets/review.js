@@ -3,7 +3,7 @@
   const {make, time, elapsed, listTitle, fitTitles, base, request, measure} = window.StatusControls;
   const element = id => document.getElementById(id);
   let review = null, signature = "", undo = null, noticeTimer = null, revision = 0, searched = "";
-  const WEEK = 7 * 86400e3, olderOpen = {deliveries: false, operations: false};       // the reader's own choice for each Older group
+  const WEEK = 7 * 86400e3, olderOpen = {deliveries: false};       // the reader's own choice for each Older group
   const pending = new Set();
   const view = () => document.querySelector('input[name="view"]:checked').value;
   const plural = (count, noun, many = noun + "s") => `${count} ${count === 1 ? noun : many}`;
@@ -28,12 +28,13 @@
     if (state === "unread") link.setAttribute("aria-label", "Unread: " + title);
     main.append(link);
     const parts = flags.filter(Boolean);
+    if (excerpt && !excerpt.classList.contains("row-recommendation")) parts.push(excerpt);
     if (parts.length) {
       const details = make("p", null, "row-meta");
       parts.forEach((part, index) => { if (index) details.append(" · "); details.append(part); });
       main.append(details);
     }
-    if (excerpt) main.append(excerpt);
+    if (excerpt?.classList.contains("row-recommendation")) main.append(excerpt);
     const marker = make("span", null, "marker"); marker.setAttribute("aria-hidden", "true");
     const aside = make("div", null, "row-aside"); aside.append(stamp(at));
     const controls = make("div", null, "row-actions");
@@ -48,7 +49,6 @@
   const flag = (text, className) => make("span", text, className);
   // How an operation stands, from its latest version: the same words and tones as the report header (report_blocks.STATE_LEVELS).
   const STATE_WORDS = {on_track: "On track", at_risk: "At risk", off_track: "Off track", blocked: "Blocked", paused: "Paused", done: "Done"};
-  const STATE_TONES = {on_track: "positive", at_risk: "attention", off_track: "critical", blocked: "critical", paused: "quiet", done: "positive"};
   function excerpt(text, lead) {
     if (!text) return null;
     const node = make("span", null, "row-excerpt" + (lead ? " row-recommendation" : ""));
@@ -90,17 +90,22 @@
     const item = row({
       key: "operation-" + operation.id, state: operation.unread && !dismissed ? "unread" : "read", closed: dismissed,
       href: `${base}/reports/${operation.latest}`, title: operation.title,
-      flags: dismissed ? [] : [STATE_WORDS[operation.state] ? flag(STATE_WORDS[operation.state], "flag-state tone-" + STATE_TONES[operation.state]) : null,
+      flags: dismissed ? [] : [
               operation.ask_count ? flag(plural(operation.ask_count, "ask") + " open", "flag-needs") : null,
               operation.decision_count ? flag(plural(operation.decision_count, "decision"), "flag-needs") : null,
               operation.needs_you_count ? flag(operation.needs_you_count + " for you to do", "flag-needs") : null,
               operation.response_field_count ? flag(plural(operation.response_field_count, "question") + " for you", "flag-needs") : null],
       excerpt: excerpt(operation.summary), at: operation.received_at,
       actions: [dismissed ? ["Restore", () => dismissOperation(operation, false), "quiet"] : ["Dismiss", () => dismissOperation(operation, true), "quiet"]]});
-    item.dataset.operationState = operation.state || "unknown";
     if (review.operations.filter(other => other.title === operation.title).length > 1 && operation.subject) {
-      item.querySelector(".row-main").append(make("p", operation.subject, "row-subject"));
+      const meta = item.querySelector(".row-meta"), preview = make("span", null, "row-meta-preview");
+      preview.append(...meta.childNodes); meta.classList.add("has-subject");
+      meta.append(preview, make("span", "· " + operation.subject, "row-subject"));
     }
+    item.dataset.operationState = operation.state || "unknown";
+    const link = item.querySelector(".row-title"), state = STATE_WORDS[operation.state] || "State not reported";
+    link.setAttribute("aria-label", `${operation.unread && !dismissed ? "Unread: " : ""}${operation.title} · ${state}`);
+    link.title = `${operation.title} · ${state}`;
     return item;
   }
 
@@ -111,13 +116,39 @@
     if (focusKey) [...(list.querySelector(`[data-key="${focusKey}"]`)?.querySelectorAll("a, button, textarea") || [])][focusIndex]?.focus({preventScroll: true});
   }
   // Operations sort by urgency, then recency; deliveries sort by recency. Older items stay searchable.
+  let quietOperationsOpen = false;
+  function operationGroups(items, build, query) {
+    const node = element("operations"), container = node.querySelector(".operation-groups");
+    const focused = document.activeElement?.closest?.(".row"), focusKey = container.contains(focused) && focused.dataset.key;
+    const focusIndex = focusKey ? [...focused.querySelectorAll("a, button")].indexOf(document.activeElement) : -1;
+    const summaryFocused = document.activeElement === container.querySelector(".operation-disclosure > summary");
+    const quiet = make("details", null, "operation-disclosure");
+    const quietCount = items.filter(item => ["on_track", "paused", "done"].includes(item.state)).length;
+    quiet.append(make("summary", `On track and done · ${quietCount}`));
+    quiet.open = Boolean(query) || quietOperationsOpen;
+    quiet.ontoggle = () => { if (quiet.isConnected && !query) quietOperationsOpen = quiet.open; };
+    const groups = [];
+    for (const state of ["blocked", "off_track", "at_risk", "unknown", "on_track", "paused", "done"]) {
+      const entries = items.filter(item => (STATE_WORDS[item.state] ? item.state : "unknown") === state)
+        .sort((a, b) => Date.parse(b.received_at) - Date.parse(a.received_at));
+      if (!entries.length) continue;
+      const group = make("div", null, "operation-group"), heading = make("h3", STATE_WORDS[state] || "State not reported", "operation-subhead");
+      heading.append(make("span", String(entries.length), "count"));
+      const list = make("ol", null, "rows"); fill(list, entries, build); group.append(heading, list);
+      if (["on_track", "paused", "done"].includes(state)) quiet.append(group); else groups.push(group);
+    }
+    if (quietCount) groups.push(quiet);
+    container.replaceChildren(...groups);
+    if (focusKey) [...(container.querySelector(`[data-key="${focusKey}"]`)?.querySelectorAll("a, button") || [])][focusIndex]?.focus({preventScroll: true});
+    else if (summaryFocused) quiet.querySelector("summary").focus({preventScroll: true});
+    node.querySelector(".count").textContent = String(items.length);
+    node.hidden = !items.length;
+    return items.length;
+  }
   function section(name, items, build, query) {
+    if (name === "operations") return operationGroups(items, build, query);
     const node = element(name), group = node.querySelector(".older"), at = item => Date.parse(item.received_at) || 0;
-    if (group) items.sort((first, second) => {
-      const priority = {blocked: 0, off_track: 0, at_risk: 1, on_track: 2, paused: 3, done: 4};
-      const rank = item => name === "operations" ? (priority[item.state] ?? 2) : 0;
-      return rank(first) - rank(second) || at(second) - at(first);
-    });              // asks keep Ribbon Field's order
+    if (group) items.sort((first, second) => at(second) - at(first)); // asks keep Ribbon Field's order
     let older = group ? items.filter(item => Date.now() - at(item) > WEEK) : [];
     if (older.length === items.length) older = [];                                   // a section holding nothing newer shows its rows directly
     fill(node.querySelector(".rows"), items.filter(item => !older.includes(item)), build);
@@ -203,6 +234,13 @@
     history.replaceState(null, "", view() === "open" ? location.pathname : "?view=" + view()); render();
   });
   element("review-search").addEventListener("input", render);
+  // Keep the expanded search geometry stable through the next click; blur must not move its target.
+  element("review-search").addEventListener("focus", event => { event.target.closest(".search").dataset.expanded = ""; });
+  element("review-search").addEventListener("keydown", event => {
+    if (event.key !== "Escape") return;
+    event.preventDefault(); event.target.value = ""; event.target.blur();
+    delete event.target.closest(".search").dataset.expanded; render();
+  });
   for (const name of Object.keys(olderOpen)) {
     const group = element(name).querySelector(".older");
     group.addEventListener("toggle", () => { if (!element("review-search").value.trim()) olderOpen[name] = group.open; });

@@ -8,7 +8,7 @@ colors:
   surface-quiet: "#eaece6"  # --surface-quiet: row hover, the chosen view, the search field in use, code
   fg: "#203c3b"             # --ink
   fg-muted: "#4d5d5b"       # --ink-secondary: secondary prose
-  fg-faint: "#5f6c68"       # --ink-tertiary: row metadata and ages, at least 4.5:1 on every surface
+  fg-faint: "#56625e"       # --ink-tertiary: row metadata and ages, at least 5.3:1 on every light surface
   border: "#dce0d7"         # --rule: hairlines
   border-strong: "#a9b5ad"  # --rule-strong: control outlines
   danger: "#c0341d"         # --critical: blocking asks, failures
@@ -72,31 +72,50 @@ semantic red, amber and green. Text contrast meets WCAG AA on all surfaces.
 No gradient or glow. Shadows are reserved for floating menus and the mobile
 action strip. Typography uses local Georgia for titles and section headings;
 system sans-serif for operational prose and controls, monospace for code.
+All serif text requests lining and tabular figures. Timestamp subheads are
+15 px semibold sans; section counts are 15 px regular sans on the baseline
+with an 8 px gap. Secondary ink is #56625e or darker in light mode and
+#b3c2ba or lighter in dark mode (at least 7:1). Phone review chrome uses a
+56 px top row, 44 px tabs, 20 px gutters and a 24 px heading.
 Report titles are 36 px, phone titles 24 px; review title 36 px.
 Review and opening section headings are 22 px (24 px phone); report sections are 24 px; prose 16 px; metadata 13 px. Spacing remains the
-4 px scale. Main 672 px, rail 400 px, gutter 48 px, total 1120 px.
+4 px scale. Main 672 px, rail 400 px, gutter 48 px, total 1120 px. The two-column
+layout begins at 1184 px so neither column is compressed below its measure.
 
 ## Layout and hierarchy
 
 - Review: a ruled header and phone section index, then Needs you and Proactive work
   in the main column and Operations on an inset rail. The index is directly
-  reachable on a phone. Open / Done / All is the owner's review state.
+  reachable on a phone. Open / Done / All is the owner's review state. Search stays expanded after
+  focus so the next click cannot shift its target; Escape clears and closes it.
 - Operations: blocked and off-track work first, then at-risk work, other active
   work, and work marked done. Recency orders each priority. All review-open
   operations remain reachable, including completed work. Duplicate titles
-  show their recorded subject to distinguish them. Unread is a small margin
-  stroke and a stronger title, rather than a column of bright dots.
-- Rows: dates have a consistent position on the metadata line, never split.
-  Delivery titles and recommendation previews wrap completely. Provenance,
-  state and recommendation occupy separate visual lines.
+  show their recorded subject to distinguish them. Unread is a 7 px teal dot in a 16 px gutter and a 600-weight title.
+  Severity subheads carry the state; rows retain it in their accessible names.
+  On track, Paused and Done stay in a native disclosure, closed initially; search opens it.
+- Rows: a 16/22 px title and one 13/18 px metadata line, with a fixed 56 px
+  age column aligned to the first title line. Metadata ends in an ellipsized
+  source or excerpt; duplicate operation titles have a subject suffix there.
+  Titles clamp to two lines (deliveries with recommendations use one); recommendations clamp to
+  two lines. Full text remains on the item page or expanded ask. Desktop
+  one-line rows are 57–58 px, deliveries at most 96 px. Phone rows are
+  72–88 px and use 12 px
+  vertical padding, except deliveries with recommendations use 4 px, keeping
+  their title, metadata and two recommendation lines within 88 px. No separate subject or summary row.
 - Expanded asks: title, question and context, then answer choices and controls.
   Send resolves the ask; Reply sends text while leaving it open. The latter is
-  a quiet action; the conversation is a separate link. An empty Send is
+  a quiet action; the conversation is a 13 px link in the header metadata.
+  Send is at least 96 × 40 px, filled teal even when disabled (40% fill);
+  Reply follows it, then Snooze and Dismiss align right with 24 px spacing. An empty Send is
   disabled until there is a choice or written answer. Nothing sends on selection.
 - Reports: state, then the owner's tasks and decisions, followed by the full
   assessment and evidence. Metadata follows the task. Task blocks have an
   inset paper surface and blue-green binding edge. Measures use left-aligned
-  labels and values with small unadorned trend lines and explicit time ranges.
+  13 px labels, 22 px values and 32 px trend lines under one shared date range.
+  Numeric targets have a labelled progress bar; unknown or unverified readings
+  form gaps, including explicitly qualified numeric values. Confidence and
+  provenance follow the summary and changes as a visible quiet footer.
   Complete details and sources follow in an open two-column Measure details
   section (one column on phone), so values can be compared together.
 - Deliveries: full summary left and decision right on desktop. On phones the
@@ -108,7 +127,7 @@ Review and opening section headings are 22 px (24 px phone); report sections are
 ## Components and signature
 
 1. Serif titles paired with precise sans-serif operational text.
-2. A fine double rule and an index with a short blue-green binding mark.
+2. Single hairlines and a compact phone section index.
 3. One paper inset around the active decision, with outlined selectable rows.
 4. An inset operations register with priority ordered, ruled entries.
 5. One primary button per panel; quiet utility actions and a distinct
@@ -164,6 +183,13 @@ unsaved text. Reversible actions offer Undo or Reopen. Reduced motion removes
 transitions; no information depends on animation.
 
 ## Decision record
+
+- 2026-11-25: **Reference atlas refinement, round 2.** Restore compact row
+  rhythm and first-line ages; label severity groups and disclose quieter work.
+  Consolidate ask actions and phone delivery controls, strengthen unread and
+  secondary ink, remove double rules and repeated measure dates. Keep Georgia
+  with lining-figure requests; timestamp numbers use sans. Report evidence
+  stays visible, and uncertain observations never extend a trend.
 
 - 2026-11-25: **Reference-rethink candidate.** Deliberate language-free redesign
   authorized by the owner. Replaces the flat system-font list with an atlas

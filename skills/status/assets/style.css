@@ -127,7 +127,7 @@ button.quiet:hover { background: var(--surface-quiet); color: var(--ink); }
 .response-editor > [role="status"]:empty { display: none; }
 
 /* Report blocks. State is one coloured word; everything else is ink, hairlines, and position. */
-.sheet .count { color: var(--ink-tertiary); font-weight: 400; font-variant-numeric: tabular-nums; margin-inline-start: var(--space-1); }
+.sheet .count { color: var(--ink-tertiary); font-family: var(--sans); font-size: var(--table); font-weight: 400; font-variant-numeric: lining-nums tabular-nums; margin-inline-start: var(--space-2); }
 .state-word { font-weight: var(--weight-strong); }
 .sheet-state { line-height: var(--line-snug); margin-bottom: var(--space-1); max-width: var(--measure); }
 .sheet-state .state-label { margin-inline-start: var(--space-1); }
@@ -286,10 +286,10 @@ line.series-3 { stroke: var(--ink-tertiary); }
   .source a { display: inline-flex; align-items: center; min-height: var(--touch-height); }
 }
 /* A wide page: the opening's lead text in the main column, the measures in the rail beside it. Tables keep the full width. */
-@media (min-width: 1000px) {
+@media (min-width: 1184px) {
   .sheet-opening { display: grid; grid-template-columns: minmax(0, var(--main-width)) minmax(0, var(--rail-width)); column-gap: var(--gutter); align-items: start; }
   /* In the rail a measure is one row: its label, its value at the right, then its particulars. */
-  .sheet-opening > .metrics { grid-template-columns: minmax(0, 1fr); gap: 0; padding: var(--space-4) 0 0; border: 0; }
+  .sheet-opening > .measures-panel { grid-template-columns: minmax(0, 1fr); gap: 0; padding: var(--space-4) 0 0; border: 0; }
   .sheet-opening .metric { display: grid; grid-template-columns: minmax(0, auto) minmax(0, auto); justify-content: space-between; align-items: baseline; column-gap: var(--space-4); padding: var(--space-2) 0; }
   .sheet-opening .metric + .metric { border-top: var(--stroke) solid var(--rule); }
   .sheet-opening .metric dd { grid-column: 1 / -1; }
@@ -308,7 +308,9 @@ line.series-3 { stroke: var(--ink-tertiary); }
 /* Reference desk: the title is editorial; operational text stays precise. */
 h1 { font-family: var(--display); font-weight: var(--weight-medium); letter-spacing: var(--tracking-title); text-wrap: pretty; max-width: var(--title-measure); }
 h2 { font-family: var(--display); font-weight: var(--weight-medium); }
-.sheet-header { padding-bottom: var(--space-5); border-bottom: var(--rule-double) double var(--rule-strong); gap: var(--space-2); }
+h1, h2, .numeric, .value { font-variant-numeric: lining-nums tabular-nums; }
+.block-changes .block-heading { font-family: var(--sans); font-size: var(--table); font-weight: var(--weight-strong); }
+.sheet-header { padding-bottom: var(--space-5); border-bottom: var(--stroke) solid var(--rule-strong); gap: var(--space-2); }
 .sheet-header h1 { margin-bottom: var(--space-2); }
 .sheet-state { max-width: none; }
 .sheet-lead { min-width: 0; }
@@ -327,13 +329,13 @@ h2 { font-family: var(--display); font-weight: var(--weight-medium); }
 .choice:has(input:checked) { background: var(--surface-quiet); border-color: var(--accent); }
 .choice-mark { margin-top: var(--space-1); }
 .choice-text { line-height: var(--line-snug); }
-button.primary:disabled { background: var(--surface-quiet); color: var(--ink-tertiary); border-color: var(--rule-strong); cursor: default; }
+button.primary:disabled { background: color-mix(in srgb, var(--action) var(--disabled-fill), var(--surface)); color: var(--ink); border-color: transparent; cursor: default; }
 .metric .value { color: var(--ink); }
 .spark-point:not(.spark-last) { fill: transparent; }
 .trend-period { display: block; color: var(--ink-tertiary); font-size: var(--meta); }
-.metric-visual:has(.meter-fill[width="0.00%"]) .meter { display: none; }
-@media (min-width: 1000px) {
-  .sheet-opening > .metrics { margin-top: var(--space-5); padding: 0 var(--register-inset); background: var(--surface-register); border-radius: var(--radius); }
+
+@media (min-width: 1184px) {
+  .sheet-opening > .measures-panel { margin-top: var(--space-5); padding: 0 var(--register-inset); background: var(--surface-register); border-radius: var(--radius); }
   .sheet-opening .metric { display: block; padding: var(--space-4) 0; }
   .sheet-opening .metric .value { margin: var(--space-1) 0 var(--space-2); font-size: var(--metric-value); font-weight: var(--weight-medium); line-height: var(--line-snug); text-align: left; }
 }
@@ -348,3 +350,13 @@ button.primary:disabled { background: var(--surface-quiet); color: var(--ink-ter
 @media (max-width: 640px) {
   .metric-evidence > dl { grid-template-columns: minmax(0, 1fr); }
 }
+
+.measures-panel { margin-top: var(--space-5); padding: var(--space-4) var(--register-inset); background: var(--surface-register); border-radius: var(--radius-control); }
+.measures-heading { font: var(--weight-strong) var(--meta)/var(--row-meta-leading) var(--sans); color: var(--ink-secondary); letter-spacing: 0; padding-block: var(--space-4); border-bottom: var(--stroke) solid var(--rule); }
+.measures-panel .metrics { display: block; border: 0; padding: 0; }
+.measures-panel .metric { padding-block: var(--space-4); }
+.measures-panel .metric + .metric { border-top: var(--stroke) solid var(--rule); }
+.measures-panel .metric .value { font-size: var(--metric-value); line-height: var(--line-snug); font-weight: var(--weight-medium); }
+.sparkline { height: var(--spark-height); }
+.metric-target { font-size: var(--meta); color: var(--ink-secondary); }
+.report-context { padding-top: var(--space-4); border-top: var(--stroke) solid var(--rule); }

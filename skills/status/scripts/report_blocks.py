@@ -11,6 +11,7 @@ from __future__ import annotations
 
 from datetime import datetime, timedelta
 import math
+import re
 
 STATE_LEVELS = {
     "on_track": ("On track", "positive"),
@@ -703,33 +704,53 @@ class Blocks:
 
     # Measures: a bar toward the target, a line of earlier values, and the value it had in the last version.
 
+    def measures_heading(self):
+        dates = [at for metric in self.document.get("metrics", []) for at, _ in self._metric_history(metric)]
+        if not dates:
+            return "Measures"
+        dates.sort(key=lambda at: _timestamp(at, "metric time"))
+        first, last = dates[0], dates[-1]
+        period = self._date(first) if self._date(first) == self._date(last) else f"{self._date(first)} – {self._date(last)}"
+        return "Measures · " + self.escape(period)
+
+    @staticmethod
+    def _metric_uncertain(metric):
+        return bool(re.search(r"\b(?:unknown|unverified|unavailable|not verified)\b", metric.get("value", ""), re.I))
+
+    def _metric_observation(self, metric):
+        # A numeric field cannot override an author's explicit uncertainty qualification.
+        return None if self._metric_uncertain(metric) else metric.get("current")
+
     def metric_extras(self, metric):
-        parts = []
-        if "target" in metric and metric["target"]:
+        delta = self._metric_change(metric)
+        parts = [delta] if delta else []
+        if "target" in metric and metric["target"] and self._metric_observation(metric) is not None:
             share = metric["current"] / metric["target"] * 100
+            unit = "$" if "$" in metric.get("value", "") else ""
+            parts.append(f'<span class="metric-target">Target {unit}{self.escape(format_number(metric["target"]))} · {share:.0f}%</span>')
             parts.append(f'<svg class="meter" width="100%" height="6" role="img" aria-label="{share:.0f}% of target">'
                          f'<rect class="meter-track" x="0" y="0" width="100%" height="6" rx="3"/>'
                          f'<rect class="meter-fill" x="0" y="0" width="{percent(share)}" height="6" rx="3"/></svg>')
         history = self._metric_history(metric)
         if len([v for _, v in history if v is not None]) >= 3:
             parts.append(self._sparkline(metric["label"], history))
-        delta = self._metric_change(metric)
-        if delta:
-            parts.append(delta)
         return f'<dd class="metric-visual">{"".join(parts)}</dd>' if parts else ""
 
     def _metric_history(self, metric):
         if metric.get("series"):
-            return [(at, value) for at, value in metric["series"]]
+            history = [(at, value) for at, value in metric["series"]]
+            if self._metric_uncertain(metric):
+                history[-1] = (history[-1][0], None)
+            return history
         if "current" not in metric:
             return []
         history = []
         for version in reversed(self.previous):
             for earlier in version.get("metrics", []):
                 if earlier.get("label") == metric["label"] and "current" in earlier:
-                    history.append((version["generated_at"], earlier["current"]))
+                    history.append((version["generated_at"], self._metric_observation(earlier)))
                     break
-        return history + [(self.document["generated_at"], metric["current"])] if history else []
+        return history + [(self.document["generated_at"], self._metric_observation(metric))] if history else []
 
     def _sparkline(self, label, history):
         values = [v for _, v in history if v is not None]
@@ -740,22 +761,22 @@ class Blocks:
             return 2 + index / max(count - 1, 1) * 96
         def y(value):
             return 24 - (value - low) / span * 20
-        parts = [f'<svg class="sparkline" width="100%" height="28" role="img" aria-label="{self.escape(label)}: '
+        parts = [f'<svg class="sparkline" width="100%" height="32" role="img" aria-label="{self.escape(label)}: '
                  f'{len(values)} observations from {self.escape(format_number(low))} to {self.escape(format_number(high))}">']
         for index in range(count - 1):
             first, second = history[index][1], history[index + 1][1]
             if first is None or second is None:
                 continue
             parts.append(f'<line class="spark" x1="{x(index):.2f}%" x2="{x(index + 1):.2f}%" y1="{y(first):.1f}" y2="{y(second):.1f}"/>')
+        last_verified = max(i for i, (_, value) in enumerate(history) if value is not None)
         for index, (at, value) in enumerate(history):
             if value is None:
                 continue
-            last = " spark-last" if index == count - 1 else ""
+            last = " spark-last" if index == last_verified else ""
             parts.append(f'<circle class="spark-point{last}" cx="{x(index):.2f}%" cy="{y(value):.1f}" r="{2.5 if last else 1.5}">'
                          f'<title>{self.escape(self.time_text(at, full=False))}: {self.escape(format_number(value))}</title></circle>')
         parts.append("</svg>")
-        parts.append(f'<span class="trend-period">{self.escape(self.time_text(history[0][0], full=False))} – '
-                     f'{self.escape(self.time_text(history[-1][0], full=False))}</span>')
+
         return "".join(parts)
 
     def _metric_change(self, metric):
@@ -765,7 +786,7 @@ class Blocks:
         if earlier is None or earlier.get("value") == metric.get("value"):
             return ""
         tone = ""
-        if "current" in metric and "current" in earlier and metric.get("better") and metric["current"] != earlier["current"]:
+        if self._metric_observation(metric) is not None and self._metric_observation(earlier) is not None and metric.get("better") and metric["current"] != earlier["current"]:
             improved = (metric["current"] > earlier["current"]) == (metric["better"] == "higher")
             tone = " tone-positive" if improved else " tone-attention"
         was = "No value" if earlier.get("value") is None else earlier["value"]

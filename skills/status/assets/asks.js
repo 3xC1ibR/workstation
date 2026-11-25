@@ -100,7 +100,7 @@
       within !== "operation" && (ask.thread_title || ask.project_label)].filter(Boolean);
     parts.forEach((part, index) => { if (index) meta.append(" · "); meta.append(part); });
     meta.hidden = !parts.length;
-    // The date occupies the same metadata column as delivery and operation dates.
+    // The age stays beside the first title line; metadata has the full row width.
     const body = make("div", null, "ask-detail"); body.id = `ask-${ask.id}-detail`;
     toggle.setAttribute("aria-controls", body.id);
     main.append(toggle, meta, aside, body);
@@ -178,7 +178,7 @@
       for (const [label, until] of snoozeChoices()) add(menu, label, () => resolve({until: Math.floor(until / 1000)}, "snoozed"), "quiet");
       buttons.append(later);
       if ((ask.resolutions || []).includes("dismissed")) add(buttons, "Dismiss", () => resolve({resolution: "dismissed", ...note()}, "dismissed"), "quiet");
-      panel.append(buttons, discuss());
+      panel.append(buttons);
       return panel;
     }
     // What answering enables, and the place where the work is done, stay beside the controls.
@@ -216,6 +216,11 @@
     function draw() {
       item.dataset.open = String(state.open); toggle.setAttribute("aria-expanded", String(state.open));
       body.hidden = !state.open;
+      main.querySelector(".ask-header-meta")?.remove();
+      if (state.open) {
+        const header = make("div", null, "ask-header-meta");
+        header.append(meta, discuss()); toggle.after(header);
+      } else toggle.after(meta);
       if (item.isConnected) fitTitles(item);             // an open ask shows its whole title
       if (!state.open) { body.replaceChildren(); return; }
       // Show the entire question and context before asking the owner to respond.

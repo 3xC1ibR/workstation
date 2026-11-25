@@ -213,6 +213,29 @@ class ReviewPageBrowserTests(unittest.TestCase):
         expect(page.locator("#operations")).to_be_hidden()
         self.assertEqual(self.failures, [])
 
+    def test_quiet_operations_remain_reachable_and_search_opens_the_disclosure(self):
+        for state in ("blocked", "at_risk", "on_track", "paused", "done"):
+            report = {"title": "Operation " + state, "subject": "Operator", "summary": "Full context.",
+                      "generated_at": "2026-11-22T10:00:00Z", "state": {"level": state}}
+            register(report, render(report), workspace="/project", agent=state, root=self.root)
+        page = self.page
+        page.goto(self.origin + "/")
+        expect(page.locator("#operations .row")).to_have_count(5)
+        group = page.locator(".operation-disclosure")
+        expect(group).not_to_have_attribute("open", "")
+        expect(page.get_by_role("link", name="Unread: Operation blocked · Blocked", exact=True)).to_be_visible()
+        paused = page.locator('[data-operation-state="paused"]')
+        expect(paused).to_be_hidden()
+        page.get_by_role("searchbox").fill("Operation paused")
+        expect(paused).to_be_visible()
+        page.get_by_role("searchbox").fill("")
+        expect(paused).to_be_hidden()
+        page.locator(".operation-disclosure > summary").click()
+        expect(paused).to_be_visible()
+        paused.locator(".row-title").click()
+        expect(page.locator("h1")).to_have_text("Operation paused")
+        self.assertEqual(self.failures, [])
+
     def test_report_answers_detect_a_competing_edit_and_keep_unsaved_input(self):
         report = document()
         identifier = register(report, render(report), workspace="/project", agent="release-owner", root=self.root)

@@ -256,15 +256,15 @@ def render(document, connection=None, *, page=None, previous=None):
     # The owner's work leads; full context follows without hiding material prose.
     output.append(blocks.needs_you())
     output.append(blocks.decisions())
-    output.append(f'<div class="report-context">{subject}{confidence_markup}</div>')
     output.append(f'<p class="assessment text">{prose(document["summary"])}</p>')
     output.append(blocks.changes())
     for notice in document.get("notices", []):
         output.append(f'<aside class="notice"><h2>{escape(notice["title"])}</h2><p class="text">{prose(notice["text"])}</p></aside>')
+    output.append(f'<footer class="report-context">{confidence_markup}{subject}</footer>')
     output.append('</div>')
     metric_details = []
     if document.get("metrics"):
-        output.append('<dl class="metrics">')
+        output.append(f'<aside class="measures-panel" aria-label="Measures"><h2 class="measures-heading">{blocks.measures_heading()}</h2><dl class="metrics">')
         for metric in document["metrics"]:
             detail = f'<dd class="detail text">{escape(metric["detail"])}</dd>' if metric.get("detail") else ""
             source = f'<dd>{provenance(metric)}</dd>' if provenance(metric) else ""
@@ -272,7 +272,7 @@ def render(document, connection=None, *, page=None, previous=None):
                           f'{blocks.metric_extras(metric)}</div>')
             if detail or source:
                 metric_details.append(f'<div><dt>{escape(metric["label"])}</dt>{detail}{source}</div>')
-        output.append('</dl>')
+        output.append('</dl></aside>')
     output.append('</div>')
     if metric_details:
         output.append('<section class="metric-evidence"><h2 class="section-heading">Measure details</h2>'

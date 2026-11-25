@@ -72,7 +72,7 @@ class RenderingTests(unittest.TestCase):
     def test_owner_actions_precede_context_and_changes(self):
         positions = [self.output.index(marker) for marker in
                      ('class="sheet-state"', 'id="block-needs-you"', 'id="block-decisions"',
-                      'class="state-confidence"', 'class="assessment', 'class="block-changes"', 'class="block-phases"', 'class="block-timeline"',
+                      'class="assessment', 'class="block-changes"', 'class="state-confidence"', 'class="block-phases"', 'class="block-timeline"',
                       'class="block-workstreams"', 'class="block-chart"')]
         self.assertEqual(positions, sorted(positions))
 
@@ -145,6 +145,27 @@ class VersionTests(unittest.TestCase):
             self.assertIn('<svg class="sparkline"', output)
             self.assertIn(">Since Nov 23, 10:00 AM</h2>", output)
             self.assertEqual(previous_versions(latest, workspace="/work", agent="lead", operation="other", root=directory), [])
+
+    def test_uncertain_readings_leave_gaps_and_do_not_extend_the_trend(self):
+        previous = [{**base(), "generated_at": f"2026-11-23T{hour:02d}:00:00Z",
+                     "metrics": [{"label": "Orders", "value": str(value), "current": value}]}
+                    for hour, value in ((10, 3), (9, 2), (8, 1))]
+        latest = {**base(), "metrics": [{"label": "Orders", "value": "3 verified; current total unknown",
+                                        "current": 3, "target": 10}]}
+        output = render(latest, previous=previous)
+        self.assertIn("3 verified; current total unknown", output)
+        self.assertIn('cx="66.00%"', output)  # the last verified point, before the unknown reading
+        self.assertNotIn('cx="98.00%"', output)
+        self.assertNotIn('class="meter"', output)
+        self.assertEqual(output.count('class="measures-heading"'), 1)
+        self.assertNotIn('class="trend-period"', output)
+        latest["metrics"][0]["series"] = [[version["generated_at"], value]
+                                           for version, value in zip(reversed(previous), (1, None, 3))] + [[latest["generated_at"], 4]]
+        # Add an earlier verified point so a three-observation trend can be drawn despite the gaps.
+        latest["metrics"][0]["series"].insert(0, ["2026-11-23T07:00:00Z", 0])
+        output = render(latest)
+        self.assertEqual(output.count('<line class="spark"'), 1)
+        self.assertNotIn('cx="98.00%"', output)
 
     def test_the_review_list_receives_state_and_actions_for_the_reader(self):
         with tempfile.TemporaryDirectory() as directory:
