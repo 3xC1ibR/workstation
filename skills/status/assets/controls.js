@@ -100,7 +100,7 @@
       ...(date.getFullYear() === new Date(now).getFullYear() ? {} : {year: "numeric"})});
   }
   // A list title is set without its closing full stop; question marks and ellipses stay.
-  const listTitle = text => String(text).replace(/([^.])\.\s*$/, "$1");
+  const listTitle = text => String(text);
   // The way to the conversation, as one quiet word; its full name stays for assistive technology and the tooltip.
   function discussLink(href) {
     const link = make("a", "Discuss", "quiet-link"); link.href = href;

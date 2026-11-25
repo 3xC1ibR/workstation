@@ -136,11 +136,39 @@ class ReviewPageBrowserTests(unittest.TestCase):
         self.fits()
         self.assertEqual(self.failures, [])
 
+    def test_decision_requires_an_answer_before_send_and_preserves_reply(self):
+        page = self.page
+        def decision_response(route):
+            response = route.fetch()
+            data = response.json()
+            data["asks"]["asks"][0].update(kind="decision", options=["Proceed", "Wait"],
+                                           resolutions=["answered", "dismissed"])
+            route.fulfill(response=response, json=data)
+        page.route("**/api/review*", decision_response)
+        page.goto(self.origin + "/")
+        row = page.locator("#asks .row")
+        row.locator(".ask-toggle").click()
+        send = row.get_by_role("button", name="Send", exact=True)
+        expect(send).to_be_disabled()
+        row.get_by_role("radio", name="Wait", exact=True).check()
+        expect(send).to_be_enabled()
+        self.assertEqual(self.resolutions, [])  # choosing alone sends nothing
+        row.get_by_role("radio", name="Wait", exact=True).click()
+        expect(send).to_be_disabled()
+        row.locator(".ask-note").fill("Use the audit result.")
+        expect(send).to_be_enabled()
+        row.locator(".ask-note").fill("   ")
+        expect(send).to_be_disabled()
+        row.get_by_role("radio", name="Proceed", exact=True).check()
+        send.click()
+        expect(page.locator("#review-notice")).to_contain_text("Answered")
+        self.assertEqual(self.resolutions, [(7, {"resolution": "answered", "option": "Proceed"}, False)])
+
     def test_reply_keeps_the_ask_open_and_marks_it_replied(self):
         page, row = self.page, self.page.locator("#asks .row")
         page.goto(self.origin + "/")
         row.locator(".ask-toggle").click()
-        expect(row.get_by_role("link", name="Reply in conversation")).to_have_attribute("href", "agentcoord://thread/thread-a")
+        expect(row.get_by_role("link", name="Open conversation ↗")).to_have_attribute("href", "agentcoord://thread/thread-a")
         row.get_by_role("button", name="Reply", exact=True).click()
         expect(row.locator(".ask-note")).to_be_focused()                 # nothing to send yet: the field takes the cursor
         self.assertEqual(self.replies, [])

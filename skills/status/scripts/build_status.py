@@ -243,31 +243,40 @@ def render(document, connection=None, *, page=None, previous=None):
     else:
         head = f'<style>{(assets / "tokens.css").read_text()}{(assets / "style.css").read_text()}</style>'
     root = f' data-base="{escape(page["base"])}"' if page else ""
+    state_markup = blocks.state(include_confidence=False)
+    confidence_markup = blocks.state_confidence()
     output = [f'<!doctype html><html lang="en"{root}><head><meta charset="utf-8">'
               f'<meta name="viewport" content="width=device-width, initial-scale=1">'
               f'<title>{escape(document["title"])}</title>{head}</head><body><main>',
               page["navigation"] if page else "",
-              f'<article class="sheet"><header class="sheet-header"><h1>{escape(document["title"])}</h1>{blocks.state()}{subject}</header>',
+              f'<article class="sheet"><header class="sheet-header"><h1>{escape(document["title"])}</h1>{state_markup}</header>',
               # The opening: what needs the reader and the assessment lead; on a wide page the measures stand beside them.
               '<div class="sheet-opening"><div class="sheet-lead">',
               page.get("after_header", "") if page else ""]
-    output.append(f'<p class="assessment text">{prose(document["summary"])}</p>')
-    # Where things stand, then decisions waiting on the reader, then tasks, then what moved since the last version, then exceptions.
-    output.append(blocks.decisions())
+    # The owner's work leads; full context follows without hiding material prose.
     output.append(blocks.needs_you())
+    output.append(blocks.decisions())
+    output.append(f'<div class="report-context">{subject}{confidence_markup}</div>')
+    output.append(f'<p class="assessment text">{prose(document["summary"])}</p>')
     output.append(blocks.changes())
     for notice in document.get("notices", []):
         output.append(f'<aside class="notice"><h2>{escape(notice["title"])}</h2><p class="text">{prose(notice["text"])}</p></aside>')
     output.append('</div>')
+    metric_details = []
     if document.get("metrics"):
         output.append('<dl class="metrics">')
         for metric in document["metrics"]:
             detail = f'<dd class="detail text">{escape(metric["detail"])}</dd>' if metric.get("detail") else ""
             source = f'<dd>{provenance(metric)}</dd>' if provenance(metric) else ""
             output.append(f'<div class="metric"><dt>{escape(metric["label"])}</dt><dd class="value">{escape(metric["value"])}</dd>'
-                          f'{blocks.metric_extras(metric)}{detail}{source}</div>')
+                          f'{blocks.metric_extras(metric)}</div>')
+            if detail or source:
+                metric_details.append(f'<div><dt>{escape(metric["label"])}</dt>{detail}{source}</div>')
         output.append('</dl>')
     output.append('</div>')
+    if metric_details:
+        output.append('<section class="metric-evidence"><h2 class="section-heading">Measure details</h2>'
+                      f'<dl>{"".join(metric_details)}</dl></section>')
     # The shape of the work: its phases, its calendar, its parallel lanes, and its numbers over time.
     output.extend([blocks.phases(), blocks.timeline(), blocks.workstreams(), blocks.charts()])
     if document.get("response_fields"):

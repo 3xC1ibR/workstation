@@ -88,7 +88,7 @@
     const main = make("div", null, "row-main"), toggle = make("button", null, "ask-toggle");
     const stamp = make("time", elapsed(ask.created_at)); stamp.dateTime = ask.created_at; stamp.title = time(ask.created_at);
     const aside = make("span", null, "row-aside"); aside.append(stamp);
-    toggle.type = "button"; toggle.append(make("span", listTitle(ask.title), "row-title"), aside);       // the whole heading line toggles; the margin chevron shows it
+    toggle.type = "button"; toggle.append(make("span", listTitle(ask.title), "row-title"));       // the whole heading line toggles; the margin chevron shows it
     // A decision is the ordinary ask, so only the other kinds are named. Inside an operation's report its own name is left out.
     const kind = ask.kind && ask.kind !== "decision" ? ask.kind[0].toUpperCase() + ask.kind.slice(1) : "";
     const effort = ask.effort_minutes ? `${ask.effort_minutes} min` : "";
@@ -100,11 +100,10 @@
       within !== "operation" && (ask.thread_title || ask.project_label)].filter(Boolean);
     parts.forEach((part, index) => { if (index) meta.append(" · "); meta.append(part); });
     meta.hidden = !parts.length;
-    // At phone width the age ends this line, joined to the word before it so that it never stands alone on a line.
-    if (parts.length) { const age = make("span", "\u00a0·\u00a0", "row-age"); age.append(stamp.cloneNode(true)); meta.append(age); }
+    // The date occupies the same metadata column as delivery and operation dates.
     const body = make("div", null, "ask-detail"); body.id = `ask-${ask.id}-detail`;
     toggle.setAttribute("aria-controls", body.id);
-    main.append(toggle, meta, body);
+    main.append(toggle, meta, aside, body);
     item.append(marker, main);
 
     async function resolve(payload, action) {
@@ -128,15 +127,19 @@
         const button = make("button", label, className || ""); button.type = "button"; button.disabled = state.busy; button.onclick = handler;
         parent.append(button); return button;
       };
+      let sendButton = null;
+      const updateAvailability = () => {
+        if (sendButton) sendButton.disabled = state.busy || (!state.option && !state.text.trim());
+      };
       const decision = (ask.resolutions || []).includes("answered"), options = ask.options || [];
       if (options.length) panel.append(createChoices(`ask-${ask.id}-choice`, "Choices", options.map(option => ({value: option, label: option})),
-        state.option, state.busy, option => { state.option = option; }));
+        state.option, state.busy, option => { state.option = option; updateAvailability(); }));
       const field = createLine("ask-note", state.text, !decision ? "Note for the agent" : options.length ? "Other answer or note" : "Your answer",
-        decision ? "Your answer or a note" : "Note for the agent", 8000, text => { state.text = text; });
+        decision ? "Your answer or a note" : "Note for the agent", 8000, text => { state.text = text; updateAvailability(); });
       field.disabled = state.busy;
       panel.append(field);
       const buttons = make("div", null, "ask-buttons"), note = () => (state.text.trim() ? {note: state.text.trim()} : {});
-      // "Send answer" sends the chosen row with the words as its note, or the words alone. With neither it leads to where an answer goes.
+      // Send resolves the chosen option or written answer. It is unavailable until one exists.
       const answer = () => {
         if (state.option) resolve({resolution: "answered", option: state.option, ...note()}, "answered");
         else if (state.text.trim()) resolve({resolution: "answered", answer: state.text.trim()}, "answered");
@@ -145,7 +148,7 @@
       let primary = "primary";                 // the first resolution is the panel's one solid button
       for (const resolution of ask.resolutions || []) {
         if (resolution === "dismissed") continue;
-        if (resolution === "answered") add(buttons, LABELS.answered, answer, primary);
+        if (resolution === "answered") sendButton = add(buttons, LABELS.answered, answer, primary);
         else add(buttons, LABELS[resolution] || resolution.replace(/_/g, " "), () => resolve({resolution, ...note()}, resolution), primary);
         primary = "";
       }
@@ -166,7 +169,8 @@
           changed("Replied in the conversation. The ask stays open until the agent acts.", null);
         } catch (error) { state.busy = false; state.error = error.message; draw(); }
       };
-      const replyButton = add(buttons, "Reply", reply);
+      const replyButton = add(buttons, "Reply", reply, "quiet");
+      updateAvailability();
       replyButton.title = "Send your words to the agent's conversation and keep the ask open";
       buttons.append(make("span", null, "spacer"));
       const later = make("details", null, "ask-snooze"), menu = make("div", null, "ask-snooze-choices");
@@ -174,8 +178,7 @@
       for (const [label, until] of snoozeChoices()) add(menu, label, () => resolve({until: Math.floor(until / 1000)}, "snoozed"), "quiet");
       buttons.append(later);
       if ((ask.resolutions || []).includes("dismissed")) add(buttons, "Dismiss", () => resolve({resolution: "dismissed", ...note()}, "dismissed"), "quiet");
-      buttons.append(discuss());
-      panel.append(buttons);
+      panel.append(buttons, discuss());
       return panel;
     }
     // What answering enables, and the place where the work is done, stay beside the controls.
@@ -184,8 +187,7 @@
       const line = make("p", null, "ask-lead");
       if (ask.unblocks) linked(line, "Unblocks: " + ask.unblocks, publicUrl);
       if (/^https?:\/\//.test(ask.link || "")) {
-        let host = ask.link; try { host = new URL(ask.link).hostname.replace(/^www\./, ""); } catch { /* keep the address as written */ }
-        const where = linkTo(make("a", "Open " + host), ask.link, publicUrl); where.title = ask.link;
+        const where = linkTo(make("a", ask.link), ask.link, publicUrl); where.title = ask.link;
         if (ask.unblocks) line.append(" ");
         line.append(where);
       }
@@ -193,7 +195,7 @@
     }
     // The conversation itself is one step away for anything the controls here do not cover.
     const discuss = () => {
-      const link = make("a", "Reply in conversation", "quiet-link"); link.href = ask.thread_link;
+      const link = make("a", "Open conversation ↗", "quiet-link conversation-link"); link.href = ask.thread_link;
       link.title = "Open this conversation in Ribbon Field";
       return link;
     };
@@ -216,12 +218,13 @@
       body.hidden = !state.open;
       if (item.isConnected) fitTitles(item);             // an open ask shows its whole title
       if (!state.open) { body.replaceChildren(); return; }
-      // The response comes first, directly under the title; the whole question and its context follow.
-      const content = [lead(), !connection ? make("p", "Checking Ribbon Field…", "note") : ["ready", "local"].includes(connection.state) ? controls() : unavailable()].filter(Boolean);
-      if (state.error) { const alert = make("p", state.error, "failure"); alert.setAttribute("role", "alert"); content.push(alert); }
-      if (ask.replied_at) content.push(make("p", `You replied in the conversation ${elapsed(ask.replied_at)}. The ask stays open until the agent acts.`, "note ask-replied"));
+      // Show the entire question and context before asking the owner to respond.
+      const content = [lead()].filter(Boolean);
       if (ask.detail) content.push(prose(ask.detail, "ask-text", publicUrl));
       if (ask.context) content.push(prose(ask.context, "ask-text ask-context", publicUrl));
+      content.push(!connection ? make("p", "Checking Ribbon Field…", "note") : ["ready", "local"].includes(connection.state) ? controls() : unavailable());
+      if (state.error) { const alert = make("p", state.error, "failure"); alert.setAttribute("role", "alert"); content.push(alert); }
+      if (ask.replied_at) content.push(make("p", `You replied in the conversation ${elapsed(ask.replied_at)}. The ask stays open until the agent acts.`, "note ask-replied"));
       const focused = body.contains(document.activeElement) && document.activeElement.className;
       body.replaceChildren(...content);
       if (focused && focused.includes("ask-note")) body.querySelector(".ask-note")?.focus();

@@ -1,34 +1,34 @@
 ---
 name: Status review page
 colors:
-  primary: "#1c1c1e"        # --action: the one solid button of a panel
-  accent: "#1f5fd6"         # --accent: unread marker, links, keyboard focus
-  bg: "#ffffff"             # --canvas
-  surface: "#ffffff"        # --surface: the page itself, menus and controls
-  surface-quiet: "#f3f3f5"  # --surface-quiet: row hover, the chosen view, the search field in use, code
-  fg: "#1c1c1e"             # --ink
-  fg-muted: "#505057"       # --ink-secondary: secondary prose
-  fg-faint: "#6c6c73"       # --ink-tertiary: row metadata and ages, at least 4.5:1 on every surface
-  border: "#e7e7ea"         # --rule: hairlines
-  border-strong: "#c8c8ce"  # --rule-strong: control outlines
+  primary: "#244c4e"        # --action: the one solid button of a panel
+  accent: "#205d64"         # --accent: unread marker, links, keyboard focus
+  bg: "#f6f5f0"             # --canvas
+  surface: "#fffefa"        # --surface: the page itself, menus and controls
+  surface-quiet: "#eaece6"  # --surface-quiet: row hover, the chosen view, the search field in use, code
+  fg: "#203c3b"             # --ink
+  fg-muted: "#4d5d5b"       # --ink-secondary: secondary prose
+  fg-faint: "#5f6c68"       # --ink-tertiary: row metadata and ages, at least 4.5:1 on every surface
+  border: "#dce0d7"         # --rule: hairlines
+  border-strong: "#a9b5ad"  # --rule-strong: control outlines
   danger: "#c0341d"         # --critical: blocking asks, failures
   warning: "#9a5300"        # --attention: notices, stale or overdue, earlier version
   success: "#17693f"        # --positive: accepted
 typography:
-  title:   { fontFamily: system-ui, fontSize: 30px, fontWeight: 700, lineHeight: 1.25 }
-  heading: { fontFamily: system-ui, fontSize: 20px, fontWeight: 700, lineHeight: 1.25 }
+  title:   { fontFamily: Georgia, fontSize: 36px, fontWeight: 500, lineHeight: 1.25 }
+  heading: { fontFamily: Georgia, fontSize: 24px, fontWeight: 500, lineHeight: 1.25 }
   reading: { fontFamily: system-ui, fontSize: 16px, lineHeight: 1.6 }
   table:   { fontFamily: system-ui, fontSize: 15px, lineHeight: 1.5 }
   meta:    { fontFamily: system-ui, fontSize: 13px, lineHeight: 1.5 }
 layout:
   page: 1120px        # --page-width
-  main: 640px         # --main-width, also --measure
-  rail: 416px         # --rail-width
-  gutter: 64px        # --gutter
+  main: 672px         # --main-width, also --measure
+  rail: 400px         # --rail-width
+  gutter: 48px        # --gutter
 rounded:
   sm: 4px
-  control: 8px
-  container: 10px
+  control: 6px
+  container: 12px
 spacing:
   1: 4px
   2: 8px
@@ -50,175 +50,82 @@ components:
 # Status review page design contract
 
 Before any UI change, read this contract and follow the interface-design skill.
-Implementation values live in `assets/tokens.css`; this file mirrors them and
-holds the rules. Add a token in both places.
+Style values live in `assets/tokens.css`.
 
-## Overview
+## Direction and posture
 
-One standalone page where the owner reviews two kinds of agent work: **operations**
-(long-running efforts with a living report) and **proactive work** (finished,
-unrequested work an agent delivers). It also shows what agents are asking of
-him in Ribbon Field, without owning those asks. He opens it a few times a day,
-on a desktop and on a phone, to decide what to answer, read, or dismiss.
+A private reference desk for the owner's agent work. The visual reference is a
+cloth-bound reference atlas: warm paper, blue-green ink, generous serif titles,
+fine rules, and an index on the fore-edge. Transient posture: find what needs a
+decision, understand it, act, and leave. No new domain concepts are introduced.
 
-Direction: a **calm task list**. Ink on a white page; hairlines and space do the
-grouping; colour only states something; the only outlined things are controls.
-Posture: transient. It must read at a glance, so chrome is minimal and every
-row is a title, one quiet line, and an age. Light and dark themes follow the
-system. Reference applications: **Things** for calm lists and **Linear Inbox**
-for triage.
+The seed is `165cdb7e754718beab8f990789ba1d41c7cf2a9d4b5f74dd844c58865250fec2ef012825f9aaf3f7376c0bffabf1209785e8acffad263f36e396230ec42255e1`.
+Its 16 / 44 / 74 repetitions suggest a firm spatial rhythm; `165c` suggests the
+blue-green ink. The outside craft supplies the typography and ruled index.
 
-## Colors
+## Palette and typography
 
-Colour carries state, never decoration. Most of every screen is ink on paper.
+Warm paper canvas, clean paper surface, muted green-grey inset surfaces. Dark
+mode uses deep green-black canvas and slightly lifted green-black surfaces.
+Primary controls use blue-green ink, inverted in dark mode. State words retain
+semantic red, amber and green. Text contrast meets WCAG AA on all surfaces.
+No gradient or glow. Shadows are reserved for floating menus and the mobile
+action strip. Typography uses local Georgia for titles and section headings;
+system sans-serif for operational prose and controls, monospace for code.
+Report titles are 36 px, phone titles 24 px; review title 36 px.
+Review and opening section headings are 22 px (24 px phone); report sections are 24 px; prose 16 px; metadata 13 px. Spacing remains the
+4 px scale. Main 672 px, rail 400 px, gutter 48 px, total 1120 px.
 
-- **Ink** is also the action colour: the one solid button of a panel is ink on
-  paper (paper on ink in the dark theme), not the accent.
-- **Accent** marks unread items, links in text, and keyboard focus. Nothing else.
-- **Critical** marks the word "Blocking", a failed request, an "Irreversible"
-  decision, and the state words "Off track" and "Blocked" with a worse change's
-  mark. Nothing else is red.
-- **Attention** marks stale or overdue asks, an inactive agent, stale
-  observations, an unavailable source, a "Costly to reverse" decision, "Low
-  confidence", and the notice on an earlier version.
-- **Positive** marks an accepted delivery, the state words "On track" and
-  "Done", and a better or resolved change. Dismissed is neutral, not red.
-- **Attention** also marks "At risk", an overdue item for the reader, a
-  deadline in a timeline, and a measure that moved the wrong way.
-- **Charts are ink.** Series are told apart by dashes and a legend, never by
-  hue, because hue on this page means state.
-- A tint appears only behind the text whose state it marks (failure, earlier
-  version). The quiet surface is the ground of a hovered row, the chosen view,
-  the search field in use, and code.
-- Every text colour is at least 4.5:1 on the canvas and on the quiet surface, in
-  both themes.
+## Layout and hierarchy
 
-## Typography
+- Review: a ruled header and phone section index, then Needs you and Proactive work
+  in the main column and Operations on an inset rail. The index is directly
+  reachable on a phone. Open / Done / All is the owner's review state.
+- Operations: blocked and off-track work first, then at-risk work, other active
+  work, and work marked done. Recency orders each priority. All review-open
+  operations remain reachable, including completed work. Duplicate titles
+  show their recorded subject to distinguish them. Unread is a small margin
+  stroke and a stronger title, rather than a column of bright dots.
+- Rows: dates have a consistent position on the metadata line, never split.
+  Delivery titles and recommendation previews wrap completely. Provenance,
+  state and recommendation occupy separate visual lines.
+- Expanded asks: title, question and context, then answer choices and controls.
+  Send resolves the ask; Reply sends text while leaving it open. The latter is
+  a quiet action; the conversation is a separate link. An empty Send is
+  disabled until there is a choice or written answer. Nothing sends on selection.
+- Reports: state, then the owner's tasks and decisions, followed by the full
+  assessment and evidence. Metadata follows the task. Task blocks have an
+  inset paper surface and blue-green binding edge. Measures use left-aligned
+  labels and values with small unadorned trend lines and explicit time ranges.
+  Complete details and sources follow in an open two-column Measure details
+  section (one column on phone), so values can be compared together.
+- Deliveries: full summary left and decision right on desktop. On phones the
+  complete summary precedes the choices, with a Decision anchor beside the
+  timestamp. The response actions stay
+  within reach in a fixed bottom strip while awaiting a response; the document
+  has space below for the strip. Choices align to the first text line.
 
-System sans-serif for everything; monospace only for code and file paths.
-Five sizes: title 30 px (26 px at phone width), report headings 20 px, text
-16 px, tables 15 px, metadata and desktop controls 13 px. Controls use 16 px at
-phone width. List section headings ("Needs you", "Operations") are set at text
-size in bold on a hairline, with a count in regular grey. Numbers use tabular
-figures.
+## Components and signature
 
-A row title is 16 px at 1.35: medium weight for an ask and for an unread item,
-regular for a read one. Metadata is one grey in every state; only a state word
-is coloured. An ask's title is the question itself and is shown whole at every
-width. A delivery's or operation's title too long for its lines ends at a
-whole word (the script fits it), never inside a figure, and the full title
-stays in its tooltip and accessible name. A list title is shown without its closing full stop. No
-uppercase tracked labels, and no reference numerals on sections.
+1. Serif titles paired with precise sans-serif operational text.
+2. A fine double rule and an index with a short blue-green binding mark.
+3. One paper inset around the active decision, with outlined selectable rows.
+4. An inset operations register with priority ordered, ruled entries.
+5. One primary button per panel; quiet utility actions and a distinct
+   conversation link. Choices use native radio semantics and outlined rows.
 
-Prose (the assessment, notices, section text, ask text) keeps the 640 px measure
-at line height 1.6. A line that begins with a number is set as a step with its
-number hanging; a web address in text is linked as written and may break after
-a slash.
+Controls use 44 px touch targets on phones, visible focus, and reduced motion.
+Tables, charts, versions, asks, response editors, selection messages, undo,
+search and all object actions remain available. Agent-built content remains
+inside a sandboxed iframe, without allow-same-origin, with a visible outline.
+Only local assets are used. No network font dependency.
 
-## Layout
+## Trust and text
 
-The page is 1120 px wide: a **main column of 640 px**, a 64 px gutter, and a
-**rail of 416 px**. Below 1000 px everything is one column; at phone width the
-page inset is 24 px. Spacing uses the 4 px scale.
-
-- **Review page.** What asks for a decision takes the main column (asks, then
-  proactive work); the living reports take the rail, in every view. Each
-  section is one list, newest first; asks keep Ribbon Field's order. Items with
-  nothing new for seven days wait in one closed native "Older" group with a
-  count at the end of their section; a search that matches inside opens it, and
-  a section holding nothing newer shows its rows directly.
-- **Row.** A title (a delivery's or operation's on one line, two at phone
-  width; an ask's whole) with its age in a fixed right column ("now", "52m", "15h", then "Nov 9"), and one line beneath:
-  state words, then what it costs (kind and effort, for an ask other than a
-  decision), then the source or an excerpt. A delivery's excerpt is
-  "Recommended: ..." while it is open. Rows bleed 20 px past the column so the
-  hover tint and focus ring share one box while text stays on the column edge.
-  At phone width the title takes the row's full width and the age ends the
-  line beneath, which wraps: an ask's in full, an excerpt to two lines. The
-  age never stands alone on a line. Row actions appear on hover or keyboard focus; a touch user responds
-  on the item's page.
-- **Margin mark.** One mark hangs left of the text column: an 8 px accent disc
-  for an unread delivery or operation, a chevron for an ask (it opens in place).
-- **Open ask.** It opens in place between two hairlines on the column. Order:
-  title, the line beneath, what answering unblocks and the place to act, the
-  response, then the whole question and its context, in ink. Nothing in it is
-  boxed except its controls.
-- **Report.** Navigation, title, state (with optional confidence and its basis),
-  one quiet line (subject, "As of ..."), then the opening: the operation's asks,
-  the assessment, any decisions waiting on the reader (recommendation, why,
-  options with tradeoffs, reversibility, confidence, assumptions), "For you to
-  do", "Since the last version", and notices in the main column, with the
-  measures in the rail as rows (label, value at the right, particulars beneath).
-  Sections follow at full width with prose at the measure. A table of two
-  columns keeps the main column and wraps at phone width; every wider table
-  takes the page's 1120 px and scrolls sideways under its first column, with
-  edge shadows, only when that is not enough.
-- **Delivery.** Title and one quiet line (origin, time, and optional
-  reversibility and confidence), then the summary in the main column with the
-  response in the rail beside it (it follows the summary below 1000 px). A
-  write-up of prose alone continues in the main column and the response stays
-  in view beside it. Wide content (a write-up with tables, an interactive
-  document, another application) takes the page's whole width below the rail.
-
-## Elevation & Depth
-
-Flat. Layers, bottom to top: canvas; row actions; menus (version history,
-snooze, response choices); one transient notice. No shadows on surfaces; a
-menu is outlined. The only gradient is the edge shadow of a scrolling table,
-which states that the table continues.
-
-## Shapes
-
-Containers 10 px, controls 8 px, small insets 4 px. One-pixel rules. Chevrons
-are drawn with two borders; the search glyph is the page's one drawn icon.
-
-## Components
-
-| Component | Variants | Use for | Do not use for |
-|---|---|---|---|
-| Row | ask (collapsed, open), unread, read, closed | One operation, delivery, or ask in a list | Anything with more than two row actions |
-| Button | standard, primary, quiet | Primary: the one solid button of a panel, never greyed out. Standard: a second resolution (Decline, Not done). Quiet: snooze, dismiss, change, undo | A primary button on a list row |
-| Choices | - | Options of an ask or a delivery as rows: one is chosen, then sent with the panel's primary button; choosing the chosen row clears it. A tag ("Recommended") takes its own line under the option's text | Sending on a single tap |
-| Answer field | - | One outlined field for an answer or a note, a line tall (44 px at phone width), growing with what is written | A field ruled only underneath: it was a weak target |
-| Action line | - | Primary at the left, quiet words at the right ending on the rule's edge; "Discuss" leads to the conversation | A second row of actions |
-| View switch | - | Open / Done / All as three words, the chosen one on the quiet surface | Navigation between pages |
-| Search | idle, in use | A glyph and a word until used; the glyph alone at phone width | A filter menu |
-| Older group | - | Items with nothing new for seven days, as a native disclosure with a count | Hiding asks |
-| Report sheet | portable, served | A status report and a delivery's detail | Lists |
-| Notice | - | A material exception in a report: a strong first line and a paragraph directly under the assessment | Routine information |
-| Measure | tile, rail row; with a bar toward its target, a trend line, and its last value | A metric with its provenance | Prose |
-| State word | on track, at risk, off track, blocked, paused, done | How an operation or a lane stands: under a report's title, on its review row, beside a workstream | Decoration, or anything that is not a state |
-| Report blocks | decisions, for you to do, since the last version, phases, timeline (axis for a fixed window, list by day with a Now rule), workstreams, line chart, bar chart | Decision packets (question, recommendation, contrastive options, reversibility, confidence, assumptions), the briefing questions, and the shape of the work; drawn without script, positions in SVG percentages | Content that only one report needs: that is an interactive document |
-| Response panel | awaiting, accepted, dismissed, earlier version | The owner's response to a delivery | Report response fields |
-| Response editor | - | Agent-defined questions inside a report, with "Save responses" as its primary | Delivery responses |
-| Version history | - | Earlier versions of an operation report or of a delivery | Anything else |
-| Embedded document | retained document, application; unavailable on this address | Content an agent built, in a sandboxed frame inside an item's page or the embedded view. Its outline is the trust boundary: the one outlined region | Anything the page itself renders; agent markup is never written into a page |
-| Response proposal | - | A response the embedded document proposes, inside the response panel with Confirm and Ignore | Recording a response without the owner's Confirm |
-| Selection panel | actions (Explain, Question…), composer, sent, failed | Text the owner selected on a report or delivery, sent to the publishing agent's conversation; a menu under the selection | Text on the review list, or inside an embedded document (its frame is sealed) |
-| Transient notice | with Undo | Confirming a change that removed a row from view | States the page already shows |
-
-## Do's and Don'ts
-
-- Never use eyebrow labels: no small uppercase or tracked label above a heading
-  or value.
-- One solid button per panel, and it is never greyed out: with nothing to send
-  it leads to where an answer goes.
-- Nothing is boxed except controls and an agent's embedded document.
-- Every reversible action offers Undo or Reopen instead of a confirmation. An
-  ask's resolution is not reversible, so a choice is chosen and then sent.
-- Omit an empty section. Say plainly when a source is unavailable; never show
-  an unavailable source as an empty list.
-- No decorative gradients, shadows, glass effects, decorative icons, entrance
-  animation, or cards inside cards.
-- Do not copy Ribbon Field asks or answers into this store. Resolve them through
-  Ribbon Field from the page, on both addresses.
-- Never truncate text without a way to read all of it: in place for asks, on the
-  item's page for deliveries and operations.
-- Show an agent's text as written: titles, addresses and provenance are not
-  rewritten, shortened to a domain, or hidden.
-- Material findings in a report are never collapsed. Only background detail may
-  start collapsed, and print expands it.
-- Style values live only in `assets/tokens.css`; `drift_check.py diff` stays clean.
+Agent text, titles, full addresses, provenance, summary and material findings
+are preserved verbatim. No text is shortened without a complete accessible
+reading route. Background metadata may be disclosed, but material prose is
+never collapsed. Section names and the lexicon below remain unchanged.
 
 ## Conceptual model
 
@@ -249,36 +156,24 @@ are drawn with two borders; the search glyph is the page's one drawn icon.
 | Do it | Accept the recommended default or a listed option | approve, submit |
 | Selection message | Selected text sent to the agent behind an item, with Explain or the owner's own words | comment, ask, feedback |
 
-## Motion
-
-Only a 120 ms transition on control colours, the search field's width, and the
-ask chevron. Nothing moves on load.
-
 ## States
 
-- **Empty:** one sentence in grey ("No reports or deliveries yet", "All
-  reviewed", "No matches").
-- **Loading:** the counts announcement says "Loading…"; lists stay empty.
-- **Failure:** a critical-tinted message above the lists; unsaved input stays.
-- **Source unavailable:** "Asks unavailable" in the attention colour, with the
-  reason, under the header.
-- **Earlier version:** an attention notice with a link to the latest version.
-- **Counts:** the header's counts line is an announcement for assistive
-  technology; sighted readers have the section counts.
-
-## Signature details
-
-1. Ink on a white page in a main column and a rail; hairlines and space do the
-   grouping, and nothing is boxed but controls.
-2. One answer form everywhere: choices as rows, an outlined field for words,
-   one solid ink button, quiet words at the right.
-3. An ask is answered where it is listed, between two hairlines, with the
-   response directly under its title.
-4. A delivery row leads its second line with "Recommended:" so the default is
-   readable without opening the item.
-5. The margin mark: an accent disc for unread, a chevron for an ask.
+Empty, loading, failure, source-unavailable, earlier-version and accepted states
+remain explicit. Counts announce to assistive technology. Errors preserve
+unsaved text. Reversible actions offer Undo or Reopen. Reduced motion removes
+transitions; no information depends on animation.
 
 ## Decision record
+
+- 2026-11-25: **Reference-rethink candidate.** Deliberate language-free redesign
+  authorized by the owner. Replaces the flat system-font list with an atlas
+  reference desk: serif hierarchy, paper surfaces, a section index, prioritized
+  operations and context-before-controls asks. Tasks precede report narrative;
+  phone deliveries retain the full summary before choices, with a Decision
+  shortcut and persistent actions.
+  All capabilities and trust boundaries are preserved. Prior rules requiring
+  response-before-context, no containers, no serif or never-disabled buttons
+  are superseded by this decision.
 
 - 2026-11-23: **Reports and deliveries become decision packets.** The owner
   wants to work at the report level rather than the thread level: each report

@@ -27,12 +27,13 @@
     link.href = href;
     if (state === "unread") link.setAttribute("aria-label", "Unread: " + title);
     main.append(link);
-    const parts = [...flags, excerpt].filter(Boolean);
+    const parts = flags.filter(Boolean);
     if (parts.length) {
       const details = make("p", null, "row-meta");
       parts.forEach((part, index) => { if (index) details.append(" · "); details.append(part); });
       main.append(details);
     }
+    if (excerpt) main.append(excerpt);
     const marker = make("span", null, "marker"); marker.setAttribute("aria-hidden", "true");
     const aside = make("div", null, "row-aside"); aside.append(stamp(at));
     const controls = make("div", null, "row-actions");
@@ -50,7 +51,7 @@
   const STATE_TONES = {on_track: "positive", at_risk: "attention", off_track: "critical", blocked: "critical", paused: "quiet", done: "positive"};
   function excerpt(text, lead) {
     if (!text) return null;
-    const node = make("span", null, "row-excerpt");
+    const node = make("span", null, "row-excerpt" + (lead ? " row-recommendation" : ""));
     if (lead) node.append(make("strong", lead + " "));
     node.append(text);
     return node;
@@ -86,7 +87,7 @@
   }
   function operationRow(operation) {
     const dismissed = Boolean(operation.dismissed_at);
-    return row({
+    const item = row({
       key: "operation-" + operation.id, state: operation.unread && !dismissed ? "unread" : "read", closed: dismissed,
       href: `${base}/reports/${operation.latest}`, title: operation.title,
       flags: dismissed ? [] : [STATE_WORDS[operation.state] ? flag(STATE_WORDS[operation.state], "flag-state tone-" + STATE_TONES[operation.state]) : null,
@@ -96,6 +97,11 @@
               operation.response_field_count ? flag(plural(operation.response_field_count, "question") + " for you", "flag-needs") : null],
       excerpt: excerpt(operation.summary), at: operation.received_at,
       actions: [dismissed ? ["Restore", () => dismissOperation(operation, false), "quiet"] : ["Dismiss", () => dismissOperation(operation, true), "quiet"]]});
+    item.dataset.operationState = operation.state || "unknown";
+    if (review.operations.filter(other => other.title === operation.title).length > 1 && operation.subject) {
+      item.querySelector(".row-main").append(make("p", operation.subject, "row-subject"));
+    }
+    return item;
   }
 
   function fill(list, items, build) {
@@ -104,10 +110,14 @@
     list.replaceChildren(...items.map(build));
     if (focusKey) [...(list.querySelector(`[data-key="${focusKey}"]`)?.querySelectorAll("a, button, textarea") || [])][focusIndex]?.focus({preventScroll: true});
   }
-  // One list, newest first. Items with nothing new for a week go to the closed Older group; a search that matches inside opens it.
+  // Operations sort by urgency, then recency; deliveries sort by recency. Older items stay searchable.
   function section(name, items, build, query) {
     const node = element(name), group = node.querySelector(".older"), at = item => Date.parse(item.received_at) || 0;
-    if (group) items.sort((first, second) => at(second) - at(first));              // asks keep Ribbon Field's order
+    if (group) items.sort((first, second) => {
+      const priority = {blocked: 0, off_track: 0, at_risk: 1, on_track: 2, paused: 3, done: 4};
+      const rank = item => name === "operations" ? (priority[item.state] ?? 2) : 0;
+      return rank(first) - rank(second) || at(second) - at(first);
+    });              // asks keep Ribbon Field's order
     let older = group ? items.filter(item => Date.now() - at(item) > WEEK) : [];
     if (older.length === items.length) older = [];                                   // a section holding nothing newer shows its rows directly
     fill(node.querySelector(".rows"), items.filter(item => !older.includes(item)), build);

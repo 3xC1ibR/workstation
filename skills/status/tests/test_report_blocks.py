@@ -69,10 +69,10 @@ class RenderingTests(unittest.TestCase):
         self.document = json.loads(EXAMPLE.read_text())
         self.output = render(self.document)
 
-    def test_the_four_questions_come_in_order(self):
+    def test_owner_actions_precede_context_and_changes(self):
         positions = [self.output.index(marker) for marker in
-                     ('class="sheet-state"', 'class="state-confidence"', 'class="assessment', 'id="block-decisions"',
-                      'id="block-needs-you"', 'class="block-changes"', 'class="block-phases"', 'class="block-timeline"',
+                     ('class="sheet-state"', 'id="block-needs-you"', 'id="block-decisions"',
+                      'class="state-confidence"', 'class="assessment', 'class="block-changes"', 'class="block-phases"', 'class="block-timeline"',
                       'class="block-workstreams"', 'class="block-chart"')]
         self.assertEqual(positions, sorted(positions))
 

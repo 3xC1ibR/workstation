@@ -33,7 +33,7 @@ REVERSIBILITY_LEVELS = {
 PHASE_STATES = {"done": "Done", "active": "Now", "upcoming": "Upcoming", "blocked": "Blocked", "skipped": "Skipped"}
 # Marks say whether a change is good or bad, never which way a number moved (a falling error rate is better).
 CHANGE_DIRECTIONS = {"better": ("+", "Better"), "worse": ("−", "Worse"), "new": ("•", "New"),
-                     "resolved": ("✓", "Resolved"), "unchanged": ("=", "Unchanged")}
+                     "resolved": ("✓", "Resolved"), "unchanged": ("–", "Unchanged")}
 EVENT_KINDS = {"event", "scheduled", "deadline", "milestone"}
 CHART_KINDS = {"line", "bar"}
 CHANGED_SINCE = "Since the last version"
@@ -283,15 +283,19 @@ class Blocks:
         return f'<span class="decision-flag tone-{tone}">{word}</span>{detail}'
 
     # The header's state line: the one word that says how the operation stands, then the author's reason and confidence.
-    def state(self):
+    def state(self, *, include_confidence=True):
         state = self.document.get("state")
         if not state:
             return ""
         label = f' <span class="state-label">{self.escape(state["label"])}</span>' if state.get("label") else ""
-        confidence = ""
-        if state.get("confidence"):
-            confidence = f'<p class="state-confidence">{self._confidence_span(state["confidence"], state.get("confidence_basis"))}</p>'
+        confidence = self.state_confidence() if include_confidence else ""
         return f'<p class="sheet-state">{self.state_word(state["level"])}{label}</p>{confidence}'
+
+    def state_confidence(self):
+        state = self.document.get("state") or {}
+        if not state.get("confidence"):
+            return ""
+        return f'<p class="state-confidence">{self._confidence_span(state["confidence"], state.get("confidence_basis"))}</p>'
 
     def decisions(self):
         items = self.document.get("decisions", [])
@@ -750,6 +754,8 @@ class Blocks:
             parts.append(f'<circle class="spark-point{last}" cx="{x(index):.2f}%" cy="{y(value):.1f}" r="{2.5 if last else 1.5}">'
                          f'<title>{self.escape(self.time_text(at, full=False))}: {self.escape(format_number(value))}</title></circle>')
         parts.append("</svg>")
+        parts.append(f'<span class="trend-period">{self.escape(self.time_text(history[0][0], full=False))} – '
+                     f'{self.escape(self.time_text(history[-1][0], full=False))}</span>')
         return "".join(parts)
 
     def _metric_change(self, metric):
