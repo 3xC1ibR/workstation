@@ -1,10 +1,10 @@
 /* Design tokens for the review page and its reports. DESIGN.md mirrors these values. */
 :root {
-  --canvas: #f5f5f0; --surface: #ffffff; --surface-quiet: #e9eee8;
-  --ink: #202925; --ink-secondary: #4c5852; --ink-tertiary: #56615a;
-  --rule: #dce1d9; --rule-strong: #acb7ad;
-  --accent: #27634f;
-  --action: #202925; --action-ink: #ffffff; --action-hover: #34463b;
+  --canvas: #f6f5f1; --surface: #ffffff; --surface-quiet: #ecebe6;
+  --ink: #1d1d1f; --ink-secondary: #4a4a50; --ink-tertiary: #5a5a60;
+  --rule: #e0dfda; --rule-strong: #b4b3ad;
+  --accent: #2c56c4;
+  --action: #1d1d1f; --action-ink: #ffffff; --action-hover: #3a3a3f;
   --attention: #9a5300; --attention-tint: #fcf1de;
   --critical: #c0341d; --critical-tint: #fcebe7;
   --positive: #17693f;
@@ -33,10 +33,10 @@
   --display: var(--sans); --display-weight: 650;
   --review-title: 30px; --section-title: 20px; --section-leading: 1.2;
   --title-measure: 1000px; --index-height: 44px;
-  --binding-width: 22px; --register-inset: 24px; --decision-inset: 24px;
-  --paper-shadow: 0 8px 24px #2029250f; --action-shadow: 0 -4px 20px #20292514;
+ --register-inset: 24px; --decision-inset: 24px;
+  --paper-shadow: 0 8px 24px #1d1d1f0f; --action-shadow: 0 -4px 20px #1d1d1f14;
   --action-strip-height: 76px; --metric-value: 24px; --metric-qualitative: 20px;
-  --surface-register: #eceee8;
+  --surface-register: #efeee9;
   --row-title-leading: 22px; --row-meta-leading: 20px; --unread-gutter: 16px;
   --primary-width: 96px; --primary-height: 40px; --utility-text: 14px;
   --disabled-fill: 40%; --phone-header-height: 56px; --phone-primary-width: 180px;
@@ -45,14 +45,14 @@
 }
 @media (prefers-color-scheme: dark) {
   :root {
-    --canvas: #131915; --surface: #1b231e; --surface-quiet: #2b3730;
-    --ink: #edf1e9; --ink-secondary: #bac6bc; --ink-tertiary: #a9b8ac;
-    --rule: #344139; --rule-strong: #65776a;
-    --accent: #a0d7b9;
-    --action: #edf1e9; --action-ink: #131915; --action-hover: #ffffff;
+    --canvas: #141416; --surface: #1c1c1f; --surface-quiet: #2a2a2e;
+    --ink: #ededee; --ink-secondary: #c4c4c9; --ink-tertiary: #a8a8ae;
+    --rule: #2f2f33; --rule-strong: #5f5f66;
+    --accent: #93b2fb;
+    --action: #ededee; --action-ink: #141416; --action-hover: #ffffff;
     --attention: #f0a94e; --attention-tint: #33250f;
     --critical: #ff8a75; --critical-tint: #3a1b16;
-    --positive: #8dd8ac; --surface-register: #18201b;
+    --positive: #6fcf97; --surface-register: #19191c;
     --paper-shadow: 0 8px 24px #00000020; --action-shadow: 0 -4px 20px #00000020;
   }
 }

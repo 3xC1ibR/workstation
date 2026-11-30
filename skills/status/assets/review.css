@@ -239,7 +239,6 @@ a.row-title:focus-visible, .row[data-open="false"] .ask-toggle:focus-visible { o
 .segmented input:checked + span { background: var(--action); color: var(--action-ink); }
 .section-index { display: flex; gap: var(--space-6); align-items: center; min-height: var(--index-height); border-bottom: var(--stroke) solid var(--rule); }
 .section-index a { display: inline-flex; align-items: center; min-height: var(--touch-height); color: var(--ink-secondary); font-size: var(--meta); font-weight: var(--weight-medium); }
-.section-index a::before { content: ""; width: var(--binding-width); margin-right: var(--space-2); border-top: var(--focus) solid var(--accent); }
 .review-section { scroll-margin-top: var(--space-5); }
 .review-section > h2, .context-asks > h2 { font-family: var(--display); font-size: var(--section-title); font-weight: var(--display-weight); line-height: var(--section-leading); padding-bottom: var(--space-4); margin-bottom: 0; }
 .count { font-family: var(--sans); font-size: var(--table); font-weight: 400; vertical-align: baseline; margin-left: var(--space-2); font-variant-numeric: lining-nums tabular-nums; }
@@ -312,7 +311,6 @@ a.row-title:focus-visible, .row[data-open="false"] .ask-toggle:focus-visible { o
   .review-header:has(.search:is(:focus-within, [data-expanded])) .segmented { justify-self: end; }
   .review-header .search:is(:focus-within, [data-expanded]) { grid-column: 1 / -1; }
   .section-index { justify-content: space-between; gap: var(--space-2); }
-  .section-index a::before { display: none; }
   .section-index a[aria-current] { border-bottom: var(--focus) solid var(--accent); }
   .row:has(.row-meta) > .row-aside { grid-row: 1; }
   .row:has(.row-meta) a.row-title { grid-column: 1; }
