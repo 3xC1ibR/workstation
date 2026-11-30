@@ -1,22 +1,22 @@
 ---
 name: Status review page
 colors:
-  primary: "#244c4e"        # --action: the one solid button of a panel
-  accent: "#205d64"         # --accent: unread marker, links, keyboard focus
-  bg: "#f6f5f0"             # --canvas
-  surface: "#fffefa"        # --surface: the page itself, menus and controls
-  surface-quiet: "#eaece6"  # --surface-quiet: row hover, the chosen view, the search field in use, code
-  fg: "#203c3b"             # --ink
-  fg-muted: "#4d5d5b"       # --ink-secondary: secondary prose
-  fg-faint: "#56625e"       # --ink-tertiary: row metadata and ages, at least 5.3:1 on every light surface
-  border: "#dce0d7"         # --rule: hairlines
-  border-strong: "#a9b5ad"  # --rule-strong: control outlines
+  primary: "#1d1d1f"        # --action: the one solid button of a panel (graphite; ink-white in dark)
+  accent: "#2c56c4"         # --accent: unread marker, links, keyboard focus
+  bg: "#f6f5f1"             # --canvas: ivory
+  surface: "#ffffff"        # --surface: the page itself, menus and controls
+  surface-quiet: "#ecebe6"  # --surface-quiet: row hover, the chosen view, the search field in use, code
+  fg: "#1d1d1f"             # --ink: graphite
+  fg-muted: "#4a4a50"       # --ink-secondary: secondary prose
+  fg-faint: "#5a5a60"       # --ink-tertiary: row metadata and ages, at least 5.7:1 on every light surface
+  border: "#e0dfda"         # --rule: hairlines
+  border-strong: "#b4b3ad"  # --rule-strong: control outlines
   danger: "#c0341d"         # --critical: blocking asks, failures
   warning: "#9a5300"        # --attention: notices, stale or overdue, earlier version
   success: "#17693f"        # --positive: accepted
 typography:
-  title:   { fontFamily: Georgia, fontSize: 36px, fontWeight: 500, lineHeight: 1.25 }
-  heading: { fontFamily: Georgia, fontSize: 24px, fontWeight: 500, lineHeight: 1.25 }
+  title:   { fontFamily: system-ui, fontSize: 32px, fontWeight: 650, lineHeight: 1.25 }
+  heading: { fontFamily: system-ui, fontSize: 20px, fontWeight: 650, lineHeight: 1.25 }
   reading: { fontFamily: system-ui, fontSize: 16px, lineHeight: 1.6 }
   table:   { fontFamily: system-ui, fontSize: 15px, lineHeight: 1.5 }
   meta:    { fontFamily: system-ui, fontSize: 13px, lineHeight: 1.5 }
@@ -54,31 +54,32 @@ Style values live in `assets/tokens.css`.
 
 ## Direction and posture
 
-A private reference desk for the owner's agent work. The visual reference is a
-cloth-bound reference atlas: warm paper, blue-green ink, generous serif titles,
-fine rules, and an index on the fore-edge. Transient posture: find what needs a
+A private reference desk for the owner's agent work, in ivory and graphite:
+a warm ivory ground, neutral graphite ink, bold sans-serif titles, fine rules,
+and a compact section index. Transient posture: find what needs a
 decision, understand it, act, and leave. No new domain concepts are introduced.
 
-The seed is `165cdb7e754718beab8f990789ba1d41c7cf2a9d4b5f74dd844c58865250fec2ef012825f9aaf3f7376c0bffabf1209785e8acffad263f36e396230ec42255e1`.
-Its 16 / 44 / 74 repetitions suggest a firm spatial rhythm; `165c` suggests the
-blue-green ink. The outside craft supplies the typography and ruled index.
+The layout came from the reference-atlas candidate, whose seed is `165cdb7e754718beab8f990789ba1d41c7cf2a9d4b5f74dd844c58865250fec2ef012825f9aaf3f7376c0bffabf1209785e8acffad263f36e396230ec42255e1`.
+Its 16 / 44 / 74 repetitions suggest a firm spatial rhythm. That rhythm and
+the ruled index carry into the ivory-and-graphite language.
 
 ## Palette and typography
 
-Warm paper canvas, clean paper surface, muted green-grey inset surfaces. Dark
-mode uses deep green-black canvas and slightly lifted green-black surfaces.
-Primary controls use blue-green ink, inverted in dark mode. State words retain
-semantic red, amber and green. Text contrast meets WCAG AA on all surfaces.
+Ivory canvas, white surfaces, neutral warm-grey inset surfaces. Dark mode uses a
+neutral near-black canvas (#141416) and slightly lifted graphite surfaces; no
+neutral carries a hue. Primary controls are graphite, inverted in dark mode.
+The one accent is a restrained blue for unread, links and focus. State words
+retain semantic red, amber and green; green appears nowhere else. Text contrast meets WCAG AA on all surfaces.
 No gradient or glow. Shadows are reserved for floating menus and the mobile
-action strip. Typography uses local Georgia for titles and section headings;
-system sans-serif for operational prose and controls, monospace for code.
-All serif text requests lining and tabular figures. Timestamp subheads are
+action strip. Typography is the system sans-serif throughout (titles and section headings at
+650 weight via --display and --display-weight), monospace for code. Numbers
+request lining and tabular figures. Timestamp subheads are
 15 px semibold sans; section counts are 15 px regular sans on the baseline
-with an 8 px gap. Secondary ink is #56625e or darker in light mode and
-#b3c2ba or lighter in dark mode (at least 7:1). Phone review chrome uses a
+with an 8 px gap. Secondary ink is #5a5a60 or darker in light mode and
+#a8a8ae or lighter in dark mode (at least 6:1 on every surface). Phone review chrome uses a
 56 px top row, 44 px tabs, 20 px gutters and a 24 px heading.
-Report titles are 36 px, phone titles 24 px; review title 36 px.
-Review and opening section headings are 22 px (24 px phone); report sections are 24 px; prose 16 px; metadata 13 px. Spacing remains the
+Report titles are 32 px, phone titles 24 px; review title 30 px.
+Review and opening section headings are 20 px (24 px phone); report sections are 24 px; prose 16 px; metadata 13 px. Spacing remains the
 4 px scale. Main 592 px, rail 480 px (432 px inside its padding), gutter 48 px, total 1120 px. The two-column
 layout begins at 1184 px so neither column is compressed below its measure.
 
@@ -91,7 +92,7 @@ layout begins at 1184 px so neither column is compressed below its measure.
 - Operations: blocked and off-track work first, then at-risk work, other active
   work, and work marked done. Recency orders each priority. All review-open
   operations remain reachable, including completed work. Duplicate titles
-  show their recorded subject to distinguish them. Unread is a 7 px teal dot in a 16 px gutter; every list title stays at 500 weight.
+  show their recorded subject to distinguish them. Unread is a 7 px accent-blue dot in a 16 px gutter; every list title stays at 500 weight.
   Severity subheads use 14/20 px at 600 weight, critical for Blocked and Off track, attention for At risk, with neutral counts; rows retain it in their accessible names.
   On track, Paused and Done stay in a native disclosure, closed initially; search opens it.
 - Rows: desktop titles are 16/22 px at 500 weight, one line with ellipsis;
@@ -114,11 +115,11 @@ layout begins at 1184 px so neither column is compressed below its measure.
   Choices are 40 px minimum rows (44 px on phone) with hairline dividers and
   radios aligned to the first text line. Only the text field is boxed; its
   ruled footer offers Reply without resolving. Send remains the one primary action,
-  96 × 40 px minimum, filled teal (40% fill when disabled). Snooze and Dismiss
+  96 × 40 px minimum, filled graphite (40% fill when disabled). Snooze and Dismiss
   form a separate trailing group with 44 px targets. Selection never sends.
 - Reports: state and exact As of time, then the owner's tasks and decisions,
   followed by the full assessment and evidence. Task blocks have an inset
-  paper surface and blue-green binding edge. A single task or decision has neither a count
+  surface and a graphite edge. A single task or decision has neither a count
   nor a numeral; two or more have both. Measures use 13 px labels, 24 px numeric
   values and 20 px/500 qualitative values longer than 18 characters. Trends
   span the panel text width, 32 px tall, 12 px below the value, with one shared
@@ -135,7 +136,7 @@ layout begins at 1184 px so neither column is compressed below its measure.
 
 ## Components and signature
 
-1. Serif titles paired with precise sans-serif operational text.
+1. Bold sans-serif titles in graphite on ivory, with one blue accent.
 2. Single hairlines and a compact phone section index.
 3. One paper inset around the active decision, with ruled ask choices and outlined delivery choices.
 4. An inset operations register with priority ordered, ruled entries.
@@ -192,6 +193,15 @@ unsaved text. Reversible actions offer Undo or Reopen. Reduced motion removes
 transitions; no information depends on animation.
 
 ## Decision record
+
+- 2026-11-30: **Ivory and graphite.** After seeing the deployed atlas, the owner
+  asked to try the sans-serif ivory-and-graphite runner-up, then found its first
+  palette too green. The refined layout is kept; Georgia gives way to the system
+  sans (headings at 650 weight through a new --display-weight token); neutrals
+  are hue-free graphite and warm ivory in both themes; the accent is a restrained
+  blue; green is reserved for positive state words; the decorative bars before
+  the section links are removed. Supersedes the serif and blue-green rules of the
+  reference-atlas entries below.
 
 - 2026-11-25: **Refinement round 3.** Restore complete ask titles at every
   width; regularize list rows and widen Operations; collapse phone heading
