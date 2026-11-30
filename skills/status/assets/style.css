@@ -306,8 +306,8 @@ line.series-3 { stroke: var(--ink-tertiary); }
 }
 
 /* Reference desk: the title is editorial; operational text stays precise. */
-h1 { font-family: var(--display); font-weight: var(--weight-medium); letter-spacing: var(--tracking-title); text-wrap: pretty; max-width: var(--title-measure); }
-h2 { font-family: var(--display); font-weight: var(--weight-medium); }
+h1 { font-family: var(--display); font-weight: var(--display-weight); letter-spacing: var(--tracking-title); text-wrap: pretty; max-width: var(--title-measure); }
+h2 { font-family: var(--display); font-weight: var(--display-weight); }
 h1, h2, .numeric, .value { font-variant-numeric: lining-nums tabular-nums; }
 .block-changes .block-heading { font-family: var(--sans); font-size: var(--table); font-weight: var(--weight-strong); }
 .sheet-header { padding-bottom: var(--space-5); border-bottom: var(--stroke) solid var(--rule-strong); gap: var(--space-2); }
@@ -315,7 +315,7 @@ h1, h2, .numeric, .value { font-variant-numeric: lining-nums tabular-nums; }
 .sheet-state { max-width: none; }
 .sheet-lead { min-width: 0; }
 .sheet .sheet-lead > .block-needs-you, .sheet .sheet-lead > .block-decisions { margin-top: var(--space-5); padding: var(--decision-inset); background: var(--surface); border: var(--stroke) solid var(--rule); border-left: var(--accent-edge) solid var(--accent); border-radius: var(--radius-control); }
-.block-heading { font-family: var(--display); font-size: var(--section-title); font-weight: var(--weight-medium); border-bottom: 0; padding-bottom: var(--space-3); }
+.block-heading { font-family: var(--display); font-size: var(--section-title); font-weight: var(--display-weight); border-bottom: 0; padding-bottom: var(--space-3); }
 .todo-title { font-weight: var(--weight-strong); margin-bottom: var(--space-1); }
 .todo li { padding: 0; }
 .todo li + li { padding-top: var(--space-3); margin-top: var(--space-3); }

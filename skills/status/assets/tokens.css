@@ -1,17 +1,17 @@
 /* Design tokens for the review page and its reports. DESIGN.md mirrors these values. */
 :root {
-  --canvas: #f6f5f0; --surface: #fffefa; --surface-quiet: #eaece6;
-  --ink: #203c3b; --ink-secondary: #4d5d5b; --ink-tertiary: #56625e;
-  --rule: #dce0d7; --rule-strong: #a9b5ad;
-  --accent: #205d64;
-  --action: #244c4e; --action-ink: #ffffff; --action-hover: #163d40;
+  --canvas: #f5f5f0; --surface: #ffffff; --surface-quiet: #e9eee8;
+  --ink: #202925; --ink-secondary: #4c5852; --ink-tertiary: #56615a;
+  --rule: #dce1d9; --rule-strong: #acb7ad;
+  --accent: #27634f;
+  --action: #202925; --action-ink: #ffffff; --action-hover: #34463b;
   --attention: #9a5300; --attention-tint: #fcf1de;
   --critical: #c0341d; --critical-tint: #fcebe7;
   --positive: #17693f;
   --space-1: 4px; --space-2: 8px; --space-3: 12px; --space-4: 16px;
   --space-5: 24px; --space-6: 32px; --space-7: 48px; --space-8: 72px;
   /* Sizes: metadata and controls, tables, text, section headings, the page title. */
-  --meta: 13px; --table: 15px; --reading: 16px; --heading: 24px; --title: 36px;
+  --meta: 13px; --table: 15px; --reading: 16px; --heading: 24px; --title: 32px;
   --line-tight: 1.25; --line-snug: 1.35; --line: 1.5; --line-reading: 1.6;
   --weight-medium: 500; --weight-strong: 600; --weight-title: 500;
   --tracking-title: -.022em; --tracking-heading: -.012em;
@@ -30,13 +30,13 @@
   --quick: 120ms;
   --sans: -apple-system, BlinkMacSystemFont, "SF Pro Text", "Inter", "Segoe UI", system-ui, sans-serif;
   --mono: ui-monospace, "SF Mono", Menlo, Consolas, monospace;
-  --display: Georgia, "Times New Roman", serif;
-  --review-title: 36px; --section-title: 22px; --section-leading: 1.2;
+  --display: var(--sans); --display-weight: 650;
+  --review-title: 30px; --section-title: 20px; --section-leading: 1.2;
   --title-measure: 1000px; --index-height: 44px;
   --binding-width: 22px; --register-inset: 24px; --decision-inset: 24px;
-  --paper-shadow: 0 8px 24px #14282912; --action-shadow: 0 -4px 20px #14282912;
+  --paper-shadow: 0 8px 24px #2029250f; --action-shadow: 0 -4px 20px #20292514;
   --action-strip-height: 76px; --metric-value: 24px; --metric-qualitative: 20px;
-  --surface-register: #eeefe9;
+  --surface-register: #eceee8;
   --row-title-leading: 22px; --row-meta-leading: 20px; --unread-gutter: 16px;
   --primary-width: 96px; --primary-height: 40px; --utility-text: 14px;
   --disabled-fill: 40%; --phone-header-height: 56px; --phone-primary-width: 180px;
@@ -45,14 +45,14 @@
 }
 @media (prefers-color-scheme: dark) {
   :root {
-    --canvas: #141f20; --surface: #1b292a; --surface-quiet: #233334;
-    --ink: #eceee5; --ink-secondary: #bdc8bf; --ink-tertiary: #b3c2ba;
-    --rule: #344546; --rule-strong: #667c77;
-    --accent: #a1d4d2;
-    --action: #b5d8d2; --action-ink: #142829; --action-hover: #cce8e3;
+    --canvas: #131915; --surface: #1b231e; --surface-quiet: #2b3730;
+    --ink: #edf1e9; --ink-secondary: #bac6bc; --ink-tertiary: #a9b8ac;
+    --rule: #344139; --rule-strong: #65776a;
+    --accent: #a0d7b9;
+    --action: #edf1e9; --action-ink: #131915; --action-hover: #ffffff;
     --attention: #f0a94e; --attention-tint: #33250f;
     --critical: #ff8a75; --critical-tint: #3a1b16;
-    --positive: #6fcf97; --surface-register: #192728;
+    --positive: #8dd8ac; --surface-register: #18201b;
     --paper-shadow: 0 8px 24px #00000020; --action-shadow: 0 -4px 20px #00000020;
   }
 }
