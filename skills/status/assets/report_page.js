@@ -1,22 +1,65 @@
 "use strict";
-// Navigation for a report served by the Status service: version history, dismissal, and the operation's asks.
+// Navigation for a report served by the Status service: version history, unified triage, and the operation's asks.
 (() => {
-  const {make, request, measure, localizeTimes} = window.StatusControls;
+  const {make, shortDate, createSnooze, request, measure, localizeTimes} = window.StatusControls;
   const configuration = JSON.parse(document.getElementById("status-configuration").textContent);
   localizeTimes();
   measure({type: "item_open", view: "operation", item_kind: "operation", item: configuration.report});
-  const dismiss = document.getElementById("operation-dismiss");
-  let dismissed = configuration.dismissed;
-  function label() { dismiss.textContent = dismissed ? "Restore to Review" : "Dismiss"; dismiss.title = dismissed ? "" : "Hide this operation from Review until its next version"; }
-  if (configuration.latest) {
-    dismiss.hidden = false; label();
-    dismiss.onclick = async () => {
-      dismiss.disabled = true;
-      try { await request("/api/dismiss", {id: configuration.report, dismissed: !dismissed}); dismissed = !dismissed; label(); }
-      catch (error) { dismiss.textContent = error.message; }
-      finally { dismiss.disabled = false; }
-    };
+
+  const triageBar = document.getElementById("operation-triage");
+  let triage = configuration.triage || (configuration.dismissed ? {type: "dismissed"} : null);
+  let busy = false, triageError = "";
+
+  function triageLabel(record) {
+    if (!record) return "";
+    if (record.type === "absorbed") return "Absorbed";
+    if (record.type === "later") return "Saved for later";
+    if (record.type === "snoozed") return `Snoozed until ${shortDate(record.snooze_until)}`;
+    return "Dismissed";
   }
+
+  async function applyTriage(action, extra = {}) {
+    if (busy) return;
+    busy = true; triageError = ""; renderTriage();
+    try {
+      const updated = await request("/api/operation-triage", {id: configuration.report, action, ...extra});
+      triage = updated.triage || null;
+    } catch (error) {
+      triageError = error.message;
+    } finally {
+      busy = false; renderTriage();
+    }
+  }
+
+  function renderTriage() {
+    if (!triageBar || !configuration.latest) return;
+    triageBar.hidden = false;
+    const nodes = [];
+    const add = (label, handler, title) => {
+      const button = make("button", label, "quiet");
+      button.type = "button"; button.disabled = busy;
+      if (title) button.title = title;
+      button.onclick = handler;
+      nodes.push(button);
+    };
+    if (triage) {
+      const status = make("span", triageLabel(triage), triage.type === "absorbed" ? "outcome-accepted" : "triage-status");
+      nodes.push(status);
+      if (triage.type === "later" || triage.type === "snoozed") {
+        add("Absorb", () => applyTriage("absorb"), "Mark useful work done without negative signal");
+      }
+      add("Reopen", () => applyTriage("reopen"), "Return this operation to Open");
+    } else {
+      add("Absorb", () => applyTriage("absorb"), "Mark useful work done without negative signal");
+      add("Later", () => applyTriage("later"), "Move to Later reading list");
+      nodes.push(createSnooze(until => applyTriage("snooze", {snooze_until: until}), busy));
+      add("Dismiss", () => applyTriage("dismiss"), "Hide from Open until next version (negative signal)");
+    }
+    if (triageError) nodes.push(make("span", triageError, "failure-text"));
+    triageBar.replaceChildren(...nodes);
+  }
+  renderTriage();
+
   const history = document.querySelector(".version-history");
   document.addEventListener("click", event => { if (history?.open && !history.contains(event.target)) history.open = false; });
   document.addEventListener("keydown", event => { if (event.key === "Escape" && history?.open) { history.open = false; history.querySelector("summary").focus(); } });

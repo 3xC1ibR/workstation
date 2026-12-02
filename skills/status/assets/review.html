@@ -18,30 +18,40 @@
       <form class="review-controls" role="search">
         <div class="segmented" role="radiogroup" aria-label="Show">
           <label><input type="radio" name="view" value="open" checked><span>Open</span></label>
+          <label><input type="radio" name="view" value="later"><span>Later</span></label>
           <label><input type="radio" name="view" value="done"><span>Done</span></label>
           <label><input type="radio" name="view" value="all"><span>All</span></label>
         </div>
-        <label class="search"><svg viewBox="0 0 16 16" aria-hidden="true"><circle cx="7" cy="7" r="4.25"/><path d="M10.25 10.25 13.5 13.5"/></svg><input id="review-search" type="search" placeholder="Search" aria-label="Search titles, summaries, agents and projects"></label>
+        <label class="search"><svg viewBox="0 0 16 16" aria-hidden="true"><circle cx="7" cy="7" r="4.25"/><path d="M10.25 10.25 13.5 13.5"/></svg><input id="review-search" type="search" placeholder="Search" aria-label="Search titles, summaries, domains, agents and projects"></label>
       </form>
       <p id="review-counts" class="announcement" aria-live="polite">Loading…</p>
     </header>
+    <div id="review-filters" class="filter-bar" role="region" aria-label="Filter items"></div>
     <nav class="section-index" aria-label="Review sections">
-      <a href="#asks" aria-current="location">Needs you <span class="count"></span></a><a href="#deliveries" aria-label="Proactive work">Proactive <span class="count"></span></a><a href="#operations">Operations <span class="count"></span></a>
+      <a href="#asks" aria-current="location">Needs you <span class="count"></span></a><a href="#staff-work" aria-label="Staff work ready for decision">Decisions <span class="count"></span></a><a href="#explore" aria-label="Prototypes and exploratory">Explore <span class="count"></span></a><a href="#standing">Standing <span class="count"></span></a>
     </nav>
     <p id="review-error" class="failure" role="alert" hidden></p>
     <p id="review-coverage" class="note" hidden></p>
     <p id="review-source" class="source-note" role="status" hidden></p>
-    <section id="asks" class="review-section" aria-labelledby="asks-heading" hidden>
+    <section id="asks" class="review-section review-main-section" aria-labelledby="asks-heading" hidden>
       <h2 id="asks-heading">Needs you <span class="count"></span></h2>
       <ol class="rows"></ol>
     </section>
-    <section id="deliveries" class="review-section" aria-labelledby="deliveries-heading" hidden>
-      <h2 id="deliveries-heading">Proactive work <span class="count"></span></h2>
+    <section id="staff-work" class="review-section review-main-section section-decisions" aria-labelledby="staff-work-heading" hidden>
+      <h2 id="staff-work-heading">Staff work ready for decision <span class="count"></span></h2>
       <ol class="rows"></ol>
       <details class="older" hidden><summary>Older <span class="count"></span></summary><ol class="rows"></ol></details>
     </section>
-    <section id="operations" class="review-section" aria-labelledby="operations-heading" hidden>
-      <h2 id="operations-heading">Operations <span class="count"></span></h2>
+    <section id="explore" class="review-section review-main-section section-explore" aria-labelledby="explore-heading" hidden>
+      <h2 id="explore-heading">Prototypes &amp; exploratory <span class="count"></span></h2>
+      <ol class="rows"></ol>
+      <details class="older" hidden><summary>Older <span class="count"></span></summary><ol class="rows"></ol></details>
+    </section>
+    <section id="snoozed" class="review-section review-main-section section-snoozed" aria-label="Snoozed items" hidden>
+      <details class="snoozed-disclosure"><summary>Snoozed <span class="count"></span></summary><ol class="rows"></ol></details>
+    </section>
+    <section id="standing" class="review-section" aria-labelledby="standing-heading" hidden>
+      <h2 id="standing-heading">Standing <span class="count"></span></h2>
       <div class="operation-groups"></div>
     </section>
     <div id="review-empty" class="empty-state" hidden><h2></h2><p></p></div>

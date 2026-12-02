@@ -34,7 +34,8 @@ def read_deliveries(parser, args):
                 continue
             results.append({key: delivery.get(key) for key in (
                 "id", "title", "origin", "received_at", "status", "read_at", "response", "discussed_at", "history",
-                "recommended_default", "decision", "key", "series", "version", "version_count", "interactive", "document_state")})
+                "recommended_default", "decision", "key", "series", "version", "version_count", "interactive",
+                "document_state", "work_type", "domain", "impact", "deadline", "total_minutes")})
     except (ValueError, OSError) as error:
         parser.error(str(error))
     print(json.dumps({"deliveries": results, "unreadable": listing["unreadable"]}, ensure_ascii=False, indent=2))
@@ -64,6 +65,7 @@ def main():
     try:
         since = timestamp(args.since) if args.since else None
         listing = {"reports": [reports._manifest(args.report)], "unreadable": 0} if args.report else reports.list()
+        operations_by_id = {op["id"]: op for op in reports.operations()["operations"]}
         results = []
         for report in listing["reports"]:
             if any(value is not None and report["origin"].get(key) != value for key, value in (
@@ -71,13 +73,16 @@ def main():
                 continue
             # What the operation's interactive document saved belongs to every version of the operation.
             state = states.summary(report["operation_id"]) if report["interactive"] else None
-            if not args.report and not report.get("response_field_count") and not (state and state["version"] == report["id"]):
-                continue                            # a listing names saved state once, on the version that saved it
+            op = operations_by_id.get(report["operation_id"])
+            triage = op["triage"] if op and op["latest"] == report["id"] else None
+            if not args.report and not report.get("response_field_count") and not (state and state["version"] == report["id"]) and not triage:
+                continue                            # a listing names saved state or triage once, on the version that holds it
             response = reports.responses(report["id"])
-            changed = [value for value in (response["updated_at"], state and state["saved_at"]) if value]
+            changed = [value for value in (response["updated_at"], state and state["saved_at"], triage and triage["at"]) if value]
             if since and not any(timestamp(value) > since for value in changed):
                 continue
-            results.append({**response, "operation": report["operation_id"], "interactive": report["interactive"], "document_state": state})
+            results.append({**response, "operation": report["operation_id"], "interactive": report["interactive"],
+                            "document_state": state, "triage": triage})
     except (ValueError, OSError) as error:
         parser.error(str(error))
     print(json.dumps({"responses": results, "unreadable": listing["unreadable"]}, ensure_ascii=False, indent=2))

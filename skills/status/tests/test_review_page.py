@@ -265,7 +265,7 @@ class DeliveryTests(Workspace):
 
     def test_publish_command_prints_identifier_and_reports_invalid_input(self):
         source = self.root / "delivery.json"
-        source.write_text(json.dumps(delivery()))
+        source.write_text(json.dumps(delivery(reversibility="reversible", confidence="high")))
         body = self.root / "delivery.md"
         body.write_text("# Finished\n\nDetails.")
         command = [sys.executable, "-B", str(SCRIPTS / "publish_delivery.py"), str(source), "--document", str(body),
@@ -501,14 +501,14 @@ class DeliveryVersionTests(Workspace):
 
     def test_publish_command_publishes_versions_and_reports_conflicting_options(self):
         source = self.root / "delivery.json"
-        source.write_text(json.dumps(delivery()))
+        source.write_text(json.dumps(delivery(reversibility="reversible", confidence="high")))
         command = [sys.executable, "-B", str(SCRIPTS / "publish_delivery.py"), str(source), "--workspace", "/work", "--inbox", str(self.root)]
         first = json.loads(subprocess.run(command + ["--key", "plan"], check=True, capture_output=True, text=True).stdout)
-        source.write_text(json.dumps(delivery(summary="Second.")))
+        source.write_text(json.dumps(delivery(summary="Second.", reversibility="reversible", confidence="high")))
         second = json.loads(subprocess.run(command + ["--key", "plan"], check=True, capture_output=True, text=True).stdout)
         self.assertEqual((first["version_number"], second["version_number"], first["series"]), (1, 2, second["series"]))
         plain = json.loads(subprocess.run(command, check=True, capture_output=True, text=True).stdout)
-        source.write_text(json.dumps(delivery(summary="Third.")))
+        source.write_text(json.dumps(delivery(summary="Third.", reversibility="reversible", confidence="high")))
         replaced = json.loads(subprocess.run(command + ["--replaces", plain["delivery"]], check=True, capture_output=True, text=True).stdout)
         self.assertEqual((replaced["series"], replaced["version_number"]), (plain["delivery"], 2))
         for arguments in (["--key", "plan", "--replaces", plain["delivery"]], ["--replaces", second["delivery"]], ["--key", "Not Valid"]):
@@ -736,7 +736,7 @@ class InteractiveDocumentTests(Workspace):
     def test_commands_publish_a_document_or_an_address(self):
         page, source = self.root / "plan.html", self.root / "delivery.json"
         page.write_text(INTERACTIVE)
-        source.write_text(json.dumps(delivery()))
+        source.write_text(json.dumps(delivery(reversibility="reversible", confidence="high")))
         command = [sys.executable, "-B", str(SCRIPTS / "publish_delivery.py"), str(source), "--workspace", "/work", "--inbox", str(self.root)]
         published = json.loads(subprocess.run(command + ["--interactive", str(page)], check=True, capture_output=True, text=True).stdout)["delivery"]
         self.assertEqual(self.deliveries.interactive_document(published), INTERACTIVE)

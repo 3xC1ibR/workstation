@@ -16,6 +16,7 @@ import re
 
 from build_status import render, validate
 import interactive_documents
+from triage_metadata import METADATA_FIELDS, compute_report_timing
 
 OPERATION_KEY = re.compile(r"[a-z0-9]+(-[a-z0-9]+)*\Z")
 
@@ -55,6 +56,9 @@ def register(document, html, *, workspace, agent=None, provider=None, thread_id=
                 "summary": document["summary"], "generated_at": document["generated_at"],
                 "received_at": datetime.now(timezone.utc).isoformat(), "origin": origin,
                 "response_field_count": len(document.get("response_fields", []))}
+    for field in METADATA_FIELDS:
+        if field in document:
+            manifest[field] = document[field]
     # The review list shows how an operation stands and what it asks of the reader; a report without them keeps its record shape.
     if document.get("state"):
         manifest["state"] = document["state"]["level"]

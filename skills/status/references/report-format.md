@@ -6,7 +6,20 @@ Each build is one version of its operation's living report; see
 [review-page.md](review-page.md) for operation identity and `--operation`.
 
 Required: `title`, `subject`, `generated_at` (ISO 8601 with timezone), `summary`.
-Optional `timezone` defaults to `UTC` and accepts an IANA name. Collections:
+Optional `timezone` defaults to `UTC` and accepts an IANA name.
+
+### Classification and timing (optional, recommended)
+
+| Field | Contents |
+| --- | --- |
+| `work_type` | `staff_work` (finished, verified, ready for yes/no or merge/deploy), `prototype` (branch/playground/demo to try), `exploratory` (audit/research/findings, optional read), or `standing` (recurring health/ops monitor; default for living operation pulses). |
+| `domain` | Fixed set: `income` (HoldCo/consulting), `infra` (Ribbon Field/Stoic/workstation), `research` (math/empirical labs), `learning` (Mandarin/study), `life` (Chicago/personal), `meta` (proactive/workflow). |
+| `impact` | `high`, `medium`, or `low`. |
+| `impact_note` | Short clause (max 300 characters) explaining why it matters; requires `impact`. |
+| `effort_minutes` | Whole minutes (`0`–`1440`) of user action time beyond reading. Reading time is auto-computed from the report text; if omitted, effort is summed from `needs_you`/`decisions` effort fields. |
+| `deadline` | ISO 8601 timestamp with timezone; if omitted, inferred from the earliest `due` in `needs_you`/`decisions`. |
+
+Collections:
 
 | Field | Contents |
 | --- | --- |

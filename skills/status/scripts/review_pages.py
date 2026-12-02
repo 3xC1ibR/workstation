@@ -16,6 +16,7 @@ from urllib.parse import urlsplit
 import interactive_documents
 import markdown_text
 from report_blocks import CONFIDENCE_LEVELS, REVERSIBILITY_LEVELS
+from triage_metadata import DOMAINS, IMPACT_LEVELS, WORK_TYPES
 
 ASSETS = Path(__file__).resolve().parents[1] / "assets"
 WEB_LINK = re.compile(r"https?://[^\s]+\Z")
@@ -138,7 +139,7 @@ def version_navigation(base, label, address, versions, current, controls=""):
 def report_navigation(base, operation, report):
     """Navigation above a served report. The operation's asks are placed separately, under the report's title (OPERATION_ASKS)."""
     return version_navigation(base, "Report", lambda index, version: "/reports/" + version, operation["versions"], report,
-                              '<button id="operation-dismiss" class="quiet" type="button" hidden></button>')
+                              '<div id="operation-triage" class="page-triage" hidden></div>')
 
 
 def delivery_route(series, version, latest):
@@ -230,7 +231,26 @@ def delivery_page(addresses, delivery, body, embedded="", public_url=None):
     version_address = lambda index, version: delivery_route(delivery["series"], version, index == 0)
     navigation = (version_navigation(base, "Delivery", version_address, delivery["versions"], delivery["id"]) if delivery["version_count"] > 1
                   else f'<nav class="page-navigation" aria-label="Delivery"><a class="back-link" href="{escape(base)}/">Review</a></nav>')
+    header_parts = []
+    if delivery.get("domain") in DOMAINS:
+        header_parts.append(f'<span>{escape(DOMAINS[delivery["domain"]])}</span>')
+    if delivery.get("work_type") in WORK_TYPES:
+        header_parts.append(f'<span>{escape(WORK_TYPES[delivery["work_type"]])}</span>')
+    if delivery.get("total_minutes"):
+        header_parts.append(f'<span>~{int(delivery["total_minutes"])}m</span>')
+    if origin_text(delivery) and (delivery.get("category") or "").strip().lower() != (delivery.get("domain") or ""):
+        header_parts.append(f'<span>{origin_text(delivery)}</span>')
+    header_parts.append(moment_tag(delivery["received_at"]))
     packet_parts = []
+    if delivery.get("impact") == "high":
+        word, tone = IMPACT_LEVELS["high"]
+        note = f": {escape(delivery['impact_note'])}" if delivery.get("impact_note") else ""
+        packet_parts.append(f'<span><span class="tone-{tone}">{word}</span>{note}</span>')
+    elif delivery.get("impact_note") and delivery.get("impact") in IMPACT_LEVELS:
+        word, tone = IMPACT_LEVELS[delivery["impact"]]
+        packet_parts.append(f'<span><span class="tone-{tone}">{word}</span>: {escape(delivery["impact_note"])}</span>')
+    if delivery.get("deadline"):
+        packet_parts.append(f'<span><span class="tone-attention">Due {moment_tag(delivery["deadline"])}</span></span>')
     if delivery.get("reversibility"):
         word, tone = REVERSIBILITY_LEVELS[delivery["reversibility"]]
         note = f" ({escape(delivery['reversibility_note'])})" if delivery.get("reversibility_note") else ""
@@ -243,7 +263,7 @@ def delivery_page(addresses, delivery, body, embedded="", public_url=None):
     content = (
         f'{navigation}'
         f'<article class="sheet delivery"><header class="sheet-header"><h1>{escape(delivery["title"])}</h1>'
-        f'<p class="sheet-meta">{f"<span>{origin_text(delivery)}</span>" if origin_text(delivery) else ""}{moment_tag(delivery["received_at"])}<a class="decision-jump" href="#delivery-decision">Decision ↓</a></p>'
+        f'<p class="sheet-meta">{"".join(header_parts)}<a class="decision-jump" href="#delivery-decision">Decision ↓</a></p>'
         f'{packet_meta}</header>'
         f'<p class="assessment text">{escape(delivery["summary"])}</p>'
         f'<section id="delivery-decision" class="response-panel" aria-label="Your response">{recommendation}{question}'

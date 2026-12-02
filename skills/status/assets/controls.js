@@ -211,5 +211,84 @@
     if (target.search || target.hash || !APPLICATION_ADDRESS.test(path)) return null;
     return {kind: "application", href: `${base}/embedded?address=${path}` + (item ? `&from=${item}` : "")};
   }
-  window.StatusControls = {make, time, moment, elapsed, listTitle, fitTitles, discussLink, addressText, createChoices, createLine, createPicker, pickers, base, request, measure, localizeTimes, destination};
+  const WORK_TYPES = {staff_work: "Staff work", prototype: "Prototype", exploratory: "Exploratory", standing: "Standing"};
+  const DOMAINS = {income: "Income", infra: "Infra", research: "Research", learning: "Learning", life: "Life", meta: "Meta"};
+  const TRIAGE_WORDS = {accepted: "Accepted", absorbed: "Absorbed", later: "Later", snoozed: "Snoozed", dismissed: "Dismissed"};
+  const shortDate = value => {
+    const date = new Date(value);
+    if (Number.isNaN(date.getTime())) return "";
+    return date.toLocaleDateString(undefined, {month: "short", day: "numeric",
+      ...(date.getFullYear() === new Date().getFullYear() ? {} : {year: "numeric"})});
+  };
+  function localNineAM(daysAhead) {
+    const target = new Date();
+    target.setHours(9, 0, 0, 0);
+    target.setDate(target.getDate() + daysAhead);
+    return target.toISOString();
+  }
+  function snoozePresets() {
+    const today = new Date().getDay();                 // 0 = Sun, 6 = Sat
+    const untilWeekend = today === 6 ? 7 : (6 - today);
+    const untilMonday = today === 1 ? 7 : ((8 - today) % 7 || 7);
+    return [
+      {label: "Tomorrow", until: localNineAM(1)},
+      {label: "This weekend", until: localNineAM(untilWeekend)},
+      {label: "Next week", until: localNineAM(untilMonday)},
+    ];
+  }
+  function createSnooze(onChoose, disabled = false) {
+    const menu = make("details", null, "ask-snooze triage-snooze");
+    const summary = make("summary", "Snooze");
+    summary.setAttribute("aria-label", "Snooze until a later date");
+    const choices = make("div", null, "ask-snooze-choices");
+    for (const preset of snoozePresets()) {
+      const button = make("button", preset.label, "quiet");
+      button.type = "button";
+      button.disabled = disabled;
+      button.onclick = event => { event.stopPropagation(); menu.open = false; onChoose(preset.until); };
+      choices.append(button);
+    }
+    const custom = make("div", null, "snooze-custom");
+    const picker = make("input", null, "snooze-date");
+    picker.type = "date";
+    picker.disabled = disabled;
+    const minDate = new Date(); minDate.setDate(minDate.getDate() + 1);
+    picker.min = `${minDate.getFullYear()}-${String(minDate.getMonth() + 1).padStart(2, "0")}-${String(minDate.getDate()).padStart(2, "0")}`;
+    picker.value = picker.min;
+    picker.setAttribute("aria-label", "Snooze until date");
+    const apply = make("button", "Set", "quiet");
+    apply.type = "button";
+    apply.disabled = disabled;
+    apply.onclick = event => {
+      event.stopPropagation();
+      if (!picker.value) return;
+      const [year, month, day] = picker.value.split("-").map(Number);
+      const chosen = new Date(year, month - 1, day, 9, 0, 0, 0);
+      menu.open = false;
+      onChoose(chosen.toISOString());
+    };
+    custom.append(picker, apply);
+    choices.append(custom);
+    menu.append(summary, choices);
+    menu.addEventListener("toggle", () => {
+      if (!menu.open) return;
+      for (const other of document.querySelectorAll(".triage-snooze[open]")) if (other !== menu) other.open = false;
+    });
+    return menu;
+  }
+  document.addEventListener("click", event => {
+    for (const menu of document.querySelectorAll(".triage-snooze[open]")) {
+      if (!menu.contains(event.target)) menu.open = false;
+    }
+  });
+  document.addEventListener("keydown", event => {
+    if (event.key !== "Escape") return;
+    for (const menu of document.querySelectorAll(".triage-snooze[open]")) {
+      menu.open = false;
+      menu.querySelector("summary")?.focus();
+    }
+  });
+  window.StatusControls = {make, time, moment, elapsed, shortDate, listTitle, fitTitles, discussLink, addressText,
+    createChoices, createLine, createPicker, createSnooze, pickers, base, request, measure, localizeTimes, destination,
+    WORK_TYPES, DOMAINS, TRIAGE_WORDS};
 })();

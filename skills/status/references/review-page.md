@@ -7,12 +7,22 @@ reports and deliveries and states that asks are unavailable.
 
 - **Needs you:** open asks from Ribbon Field, blocking first. Open one to read
   it in full and answer it; the answer goes to Ribbon Field, which stores it.
-- **Proactive work:** one row per delivery with its latest version, newest
-  first. A delivery leaves Open once he has responded and has seen its latest
-  version; a newer version brings it back. See [deliveries.md](deliveries.md).
-- **Operations:** one row per operation with its latest version. A row is unread
-  until that version is opened. Dismiss hides it until its next version.
-- **Open / Done / All** and search apply to the whole page.
+- **Staff work ready for decision:** finished, verified deliveries and reports
+  (`work_type: "staff_work"`) ordered by priority (deadline, impact,
+  reversibility, unread status).
+- **Prototypes & exploratory:** demos, playgrounds, audits, and research
+  (`work_type: "prototype"` or `"exploratory"`), visually separated from
+  decision-ready work.
+- **Standing:** recurring health/ops monitors (`work_type: "standing"`) in the
+  desktop inset rail (fourth section on phone), grouped by state with quiet
+  `On track and done` collapsed.
+- **Unified triage across reports and deliveries:** Act/Respond (`Do it` /
+  answer / `Discuss`), **Absorb** (useful work done without negative signal),
+  **Later** (moves to the `Later` reading list), **Snooze** (collapses under
+  `Snoozed` inside `Open` until the wake date or a new version), and **Dismiss**
+  (explicit negative signal).
+- **Open / Later / Done / All**, search, and compact filter pills (`domain`,
+  `work_type`, and time available `≤ 5m` / `≤ 15m`) apply to the whole page.
 
 Opening an operation shows its latest report with a version menu for earlier
 versions and, above the report, the open asks from that operation's

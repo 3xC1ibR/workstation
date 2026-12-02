@@ -20,6 +20,13 @@ import tempfile
 
 import interactive_documents
 from status_fields import validate_fields, validate_values
+from triage_metadata import (
+    METADATA_FIELDS,
+    OPERATION_TRIAGE_ACTIONS,
+    enrich_operation,
+    is_snooze_active,
+    parse_timestamp,
+)
 
 class StatusError(ValueError):
     """An unreadable or unsupported status inbox record."""
@@ -137,19 +144,68 @@ class StatusReports:
                 raise StatusError("The report's dismissal record is invalid.") from error
         return {**manifest, "dismissed_at": dismissed_at, "operation_id": operation_identity(manifest), "interactive": interactive}
 
+    def _raw_triage(self, operation_id):
+        path = self.root / "operation-triage" / (operation_id + ".json")
+        if not (path.exists() or path.is_symlink()):
+            return None
+        try:
+            record = json.loads(self._read(path, 16384))
+            if (not isinstance(record, dict)
+                    or record.get("type") not in {"absorbed", "later", "snoozed", "dismissed"}
+                    or not isinstance(record.get("version"), str) or not IDENTIFIER.fullmatch(record["version"])):
+                raise ValueError("Invalid operation triage")
+            moment(record["at"])
+            if record["type"] == "snoozed":
+                moment(record["snooze_until"])
+            elif record.get("snooze_until") is not None:
+                raise ValueError("Unexpected snooze_until")
+            note = record.get("note")
+            if note is not None and not isinstance(note, str):
+                raise ValueError("Invalid triage note")
+            return {"type": record["type"], "at": record["at"], "version": record["version"],
+                    "snooze_until": record.get("snooze_until"), "note": note}
+        except (ValueError, KeyError, TypeError, AttributeError):
+            return None
+
+    def _effective_triage(self, operation_id, latest, *, now=None):
+        triage = self._raw_triage(operation_id)
+        if triage is not None:
+            if triage["type"] != "later" and triage["version"] != latest["id"]:
+                triage = None
+            elif triage["type"] == "snoozed" and not is_snooze_active(triage, now=now):
+                triage = None
+        if triage is None and latest["dismissed_at"]:
+            triage = {"type": "dismissed", "at": latest["dismissed_at"], "version": latest["id"],
+                      "snooze_until": None, "note": None}
+        return triage
+
+    def _raw_document(self, identifier):
+        """Read report.json quickly without full schema validation for legacy timing enrichment."""
+        path = self.root / "reports" / identifier / "report.json"
+        if not path.exists() or path.is_symlink():
+            return None
+        try:
+            data = json.loads(self._read(path, 8 * 1024 * 1024))
+            return data if isinstance(data, dict) else None
+        except (StatusError, ValueError):
+            return None
+
     def operations(self):
         """Group retained reports into operations, newest version first."""
         listing = self.list()
         groups = {}
         for report in listing["reports"]:          # already newest first
             groups.setdefault(report["operation_id"], []).append(report)
+        now = datetime.now(timezone.utc)
         operations = []
         for identifier, versions in groups.items():
             latest, opened = versions[0], self._opened(identifier)
-            operations.append({
+            triage = self._effective_triage(identifier, latest, now=now)
+            dismissed_at = latest["dismissed_at"] or (triage["at"] if triage and triage["type"] == "dismissed" else None)
+            base_op = {
                 "id": identifier, "title": latest["title"], "subject": latest["subject"], "summary": latest["summary"],
                 "origin": latest["origin"], "latest": latest["id"], "generated_at": latest["generated_at"],
-                "received_at": latest["received_at"], "dismissed_at": latest["dismissed_at"],
+                "received_at": latest["received_at"], "dismissed_at": dismissed_at, "triage": triage,
                 "response_field_count": latest.get("response_field_count") or 0, "interactive": latest["interactive"],
                 "state": latest.get("state") if isinstance(latest.get("state"), str) else None,
                 "decision_count": latest.get("decision_count") if type(latest.get("decision_count")) is int else 0,
@@ -158,7 +214,12 @@ class StatusReports:
                 "threads": sorted({version["origin"].get("thread_id") for version in versions} - {None}),
                 "versions": [{"id": version["id"], "title": version["title"], "generated_at": version["generated_at"],
                               "received_at": version["received_at"], "dismissed_at": version["dismissed_at"]}
-                             for version in versions]})
+                             for version in versions]}
+            for field in METADATA_FIELDS | {"read_minutes", "total_minutes"}:
+                if field in latest:
+                    base_op[field] = latest[field]
+            doc = None if latest.get("read_minutes") else self._raw_document(latest["id"])
+            operations.append(enrich_operation(base_op, document=doc, now=now))
         return {"operations": operations, "unreadable": listing["unreadable"]}
 
     def operation(self, identifier):
@@ -288,19 +349,63 @@ class StatusReports:
     def dismiss(self, identifier, dismissed):
         if type(dismissed) is not bool:
             raise StatusError("Choose dismissed: true or false.")
-        self._manifest(identifier)
+        manifest = self._manifest(identifier)
         directory = self.root / "dismissed"
         directory.mkdir(parents=True, exist_ok=True)
         destination = directory / (identifier + ".json")
+        triage_path = self.root / "operation-triage" / (manifest["operation_id"] + ".json")
         if dismissed:
-            descriptor, temporary = tempfile.mkstemp(prefix=".pending-", dir=directory)
-            try:
-                with os.fdopen(descriptor, "w") as target:
-                    json.dump({"dismissed_at": datetime.now(timezone.utc).isoformat()}, target)
-                os.replace(temporary, destination)
-            finally:
-                if os.path.exists(temporary):
-                    os.unlink(temporary)
+            now = datetime.now(timezone.utc).isoformat()
+            write_json(destination, {"dismissed_at": now})
+            write_json(triage_path, {"type": "dismissed", "at": now, "version": identifier, "snooze_until": None, "note": None})
         else:
             destination.unlink(missing_ok=True)
+            existing = self._raw_triage(manifest["operation_id"])
+            if existing and existing["type"] == "dismissed" and existing["version"] == identifier:
+                triage_path.unlink(missing_ok=True)
         return self._manifest(identifier)
+
+    def triage(self, identifier, action, *, snooze_until=None, note=None):
+        """Record unified triage state (absorb, later, snooze, dismiss, reopen) on an operation's latest version."""
+        if action not in OPERATION_TRIAGE_ACTIONS:
+            raise StatusError("Choose absorb, later, snooze, dismiss, or reopen.")
+        if note is not None and (not isinstance(note, str) or len(note) > 4000):
+            raise StatusError("A note is text of at most 4000 characters.")
+        note = note.strip() or None if note else None
+        if action == "snooze":
+            try:
+                parsed = parse_timestamp(snooze_until, "snooze_until")
+            except ValueError as error:
+                raise StatusError("Snooze requires a timezone-aware ISO 8601 wake time.") from error
+            snooze_until = parsed.isoformat()
+        elif snooze_until is not None:
+            raise StatusError("snooze_until applies only when snoozing.")
+        # Accept either the latest report ID or the operation ID.
+        try:
+            manifest = self._manifest(identifier)
+            operation = self.operation(manifest["operation_id"])
+            if operation["latest"] != identifier:
+                raise ResponseConflict("A newer version of this report has arrived. Open the latest version before triaging.")
+        except StatusError as report_error:
+            try:
+                operation = self.operation(identifier)
+            except StatusError:
+                raise report_error
+        latest_id = operation["latest"]
+        triage_dir = self.root / "operation-triage"
+        triage_dir.mkdir(parents=True, exist_ok=True)
+        triage_path = triage_dir / (operation["id"] + ".json")
+        dismiss_path = self.root / "dismissed" / (latest_id + ".json")
+        now = datetime.now(timezone.utc).isoformat()
+        if action == "reopen":
+            dismiss_path.unlink(missing_ok=True)
+            triage_path.unlink(missing_ok=True)
+        elif action == "dismiss":
+            write_json(dismiss_path, {"dismissed_at": now})
+            write_json(triage_path, {"type": "dismissed", "at": now, "version": latest_id, "snooze_until": None, "note": note})
+        else:
+            dismiss_path.unlink(missing_ok=True)
+            triage_type = {"absorb": "absorbed", "later": "later", "snooze": "snoozed"}[action]
+            write_json(triage_path, {"type": triage_type, "at": now, "version": latest_id,
+                                     "snooze_until": snooze_until if action == "snooze" else None, "note": note})
+        return self.operation(operation["id"])

@@ -102,11 +102,16 @@ work) rather than forcing every update into one rigid template.
 
 Every decision-bearing report or delivery must satisfy the seven criteria in
 `references/decision-packet.md`: completed staff work (advise, do not delegate
-homework), BLUF without duplication, contrastive options with honest tradeoffs,
-explicit **reversibility** (`reversible`, `costly`, `irreversible`), calibrated
-**confidence** separated from outcome probability, linchpin assumptions and
-falsifiers (`if_wrong`) for costly/irreversible calls, and zero hidden scope
-between what the reader approves and what the body explains.
+homework), plain-English BLUF without duplication (explain what things
+physically do before naming codenames or asking for choices), contrastive
+options with honest tradeoffs, explicit **reversibility** (`reversible`,
+`costly`, `irreversible`), calibrated **confidence** separated from outcome
+probability (and never set to `high` merely because local unit tests passed),
+linchpin assumptions and falsifiers (`if_wrong`) for costly/irreversible calls,
+and zero hidden scope between what the reader approves and what the body
+explains. For **exploratory R&D, research, or unsolicited prototypes**, skip
+empty decision ceremony: lead with the 1–2 strongest results in plain English,
+attach secondary prototypes/brainstorms, and omit multi-way option matrices.
 
 For operation reports, answer the reader's questions in order, each in its own
 block:
@@ -131,11 +136,16 @@ survive shell quoting. Keep metric labels stable so the page can show each
 measure's trend and last value. Start from
 [references/briefing-example.json](references/briefing-example.json).
 
-Both `build_status.py` and `publish_delivery.py` print advisory checks; fix
-them or have a reason. Do not add a separate model-judge pass before
-publishing—rely on the criteria in `references/decision-packet.md` and
-`scripts/report_checks.py`. For an operation's first report or a structural
-layout change, verify the rendered page with `scripts/capture_report.py`.
+Both `build_status.py` and `publish_delivery.py` run `scripts/report_checks.py`
+**before** publishing: mechanical defects (hard summary cap, duplicated options,
+missing `recommended_default`, missing `reversibility`/`confidence` on a
+decision, raw IDs in headers, chat-reply residue, unexplained targets) **block**
+publication unless `--force` is passed; style and readability warnings stay
+advisory. Run with `--check` to preflight without writing. Do not add a separate
+model-judge pass before publishing—rely on the criteria in
+`references/decision-packet.md` and `scripts/report_checks.py`. For an
+operation's first report or a structural layout change, verify the rendered page
+with `scripts/capture_report.py`.
 
 ## Messages from the review page
 
@@ -249,10 +259,34 @@ make an application embeddable.
 When you finish work the user did not request, publish it to the proactive feed
 instead of writing a report. Follow [references/decision-packet.md](references/decision-packet.md)
 and [references/deliveries.md](references/deliveries.md): give the title, a crisp
-summary (at most 80 words), your `recommended_default`, `decision` with distinct
-alternatives (never duplicating `recommended_default`), `reversibility` and
-`confidence` with their basis, links, and a category. Every action bundled into
-approval must be explained in `--document`:
+plain-English summary (at most 80 words; hard cap 95), links, and classification
+metadata so the review page can group, prioritize, and filter it accurately:
+
+- **`work_type`**: `staff_work` (finished, verified, ready for yes/no or
+  merge/deploy), `prototype` (branch/playground/demo to try), `exploratory`
+  (audit/research/findings, optional read), or `standing` (recurring health/ops
+  monitor).
+- **`domain`**: `income` (HoldCo/consulting), `infra` (Ribbon Field/Stoic/workstation),
+  `research` (math/empirical labs), `learning` (Mandarin/study), `life`
+  (Chicago/personal), or `meta` (proactive/workflow).
+- **`impact`** (`high` | `medium` | `low`, optional `impact_note`),
+  **`effort_minutes`** (action minutes beyond reading; reading time is computed
+  automatically), and **`deadline`** (optional ISO 8601 with timezone).
+
+Match the decision fields to the work:
+
+- **Decision-bearing delivery (`work_type: "staff_work"`)** (PR to merge, spend,
+  infra/schedule change): add `recommended_default`, `decision` with distinct
+  alternatives (never duplicating `recommended_default`), and both
+  `reversibility` and `confidence` with their basis. Every action bundled into
+  approval must be explained in `--document`.
+- **Exploratory sprint, research, or unsolicited prototype
+  (`work_type: "prototype"` or `"exploratory"`)**: omit `decision` ceremony
+  unless there is a real decision gate. Lead with what the 1–2 strongest results
+  physically do in plain English; when a sprint produces multiple prototypes or
+  brainstorms, put only the 1–2 strongest in the main summary/body and attach the
+  rest (`--attach`). Never open `--document` with an options table before
+  explaining what the things are.
 
 ```sh
 python3 -B <skill-directory>/scripts/publish_delivery.py /absolute/path/delivery.json \
@@ -262,19 +296,28 @@ python3 -B <skill-directory>/scripts/publish_delivery.py /absolute/path/delivery
 ```
 
 The command prints the delivery identifier and its page address; give the user
-`url` when it is present, otherwise `local_url`. The user can
-read it, accept the recommended default or one of your options ("Do it"),
-dismiss it with a reason, or discuss it in the linked conversation. Read his
-responses on your next wake:
+`url` when it is present, otherwise `local_url`. The user can read it, accept
+the recommended default or one of your options ("Do it"), mark it **Absorbed**
+(useful work done with no further action), save it to **Later** (reading list),
+**Snooze** it until a date, **Dismiss** it with a reason, or **Discuss** it in
+the linked conversation. Read his responses on your next wake:
 
 ```sh
 python3 -B <skill-directory>/scripts/read_responses.py --deliveries --agent stable-agent-name --since <last-read-time>
 ```
 
-An acceptance is his approval of exactly the recommended default or option he
-chose; it does not extend to anything else. A dismissal with a reason is input
-for what you propose next. See [references/deliveries.md](references/deliveries.md)
-for the JSON shape, retained documents, and the response record.
+Treat triage outcomes differently:
+- **`accepted`**: explicit approval of exactly the recommended default or option
+  he chose; it does not extend to anything else.
+- **`absorbed`**: positive/neutral completion — useful work noted, no further
+  action needed. Never treat `absorbed` as a rejection.
+- **`later` / `snoozed`**: deferred for later review; do not re-propose or treat
+  as rejected.
+- **`dismissed`**: explicit negative signal (with optional reason) — use it to
+  adjust what you propose next.
+
+See [references/deliveries.md](references/deliveries.md) for the JSON shape,
+retained documents, and the response record.
 
 When work you delivered changes (a correction, new information, a revised
 plan), publish a **new version of the same delivery** with `--key <stable-key>`

@@ -17,6 +17,7 @@ from zoneinfo import ZoneInfo
 
 from status_fields import validate_fields
 from report_blocks import Blocks, METRIC_NUMBERS, TOP_LEVEL, validate_blocks, validate_metric_numbers
+from triage_metadata import DOMAINS, IMPACT_LEVELS, METADATA_FIELDS, WORK_TYPES, compute_report_timing, validate_metadata
 
 
 FIELDS = {
@@ -47,8 +48,9 @@ def check_fields(record, required, optional, location):
 
 def validate(document):
     required = {"title", "subject", "generated_at", "summary"}
-    check_fields(document, required, set(FIELDS) | TOP_LEVEL | {"timezone", "response_fields"}, "report")
+    check_fields(document, required, set(FIELDS) | TOP_LEVEL | METADATA_FIELDS | {"timezone", "response_fields"}, "report")
     validate_fields(document.get("response_fields", []))
+    validate_metadata(document)
     for key in required | ({"timezone"} & document.keys()):
         if not isinstance(document[key], str) or not document[key].strip():
             raise ValueError(f"{key} must be nonempty text")
@@ -245,11 +247,32 @@ def render(document, connection=None, *, page=None, previous=None):
     root = f' data-base="{escape(page["base"])}"' if page else ""
     state_markup = blocks.state(include_confidence=False)
     confidence_markup = blocks.state_confidence()
+    meta_source = {**compute_report_timing(document), **document, **(page.get("meta") or {} if page else {})}
+    meta_parts = []
+    if meta_source.get("domain") in DOMAINS:
+        meta_parts.append(f'<span>{escape(DOMAINS[meta_source["domain"]])}</span>')
+    if meta_source.get("work_type") in WORK_TYPES:
+        meta_parts.append(f'<span>{escape(WORK_TYPES[meta_source["work_type"]])}</span>')
+    if meta_source.get("total_minutes"):
+        meta_parts.append(f'<span>~{int(meta_source["total_minutes"])}m</span>')
+    if meta_source.get("impact") == "high":
+        word, tone = IMPACT_LEVELS["high"]
+        note = f": {escape(meta_source['impact_note'])}" if meta_source.get("impact_note") else ""
+        meta_parts.append(f'<span><span class="tone-{tone}">{word}</span>{note}</span>')
+    elif meta_source.get("impact_note") and meta_source.get("impact") in IMPACT_LEVELS:
+        word, tone = IMPACT_LEVELS[meta_source["impact"]]
+        meta_parts.append(f'<span><span class="tone-{tone}">{word}</span>: {escape(meta_source["impact_note"])}</span>')
+    if meta_source.get("deadline"):
+        try:
+            meta_parts.append(f'<span><span class="tone-attention">Due {escape(time_text(meta_source["deadline"], full=False))}</span></span>')
+        except ValueError:
+            pass
+    packet_meta = f'<p class="sheet-meta packet-meta">{"".join(meta_parts)}</p>' if meta_parts else ""
     output = [f'<!doctype html><html lang="en"{root}><head><meta charset="utf-8">'
               f'<meta name="viewport" content="width=device-width, initial-scale=1">'
               f'<title>{escape(document["title"])}</title>{head}</head><body><main>',
               page["navigation"] if page else "",
-              f'<article class="sheet"><header class="sheet-header"><h1>{escape(document["title"])}</h1>{state_markup}<p class="report-as-of">{assembled}</p></header>',
+              f'<article class="sheet"><header class="sheet-header"><h1>{escape(document["title"])}</h1>{state_markup}<p class="report-as-of">{assembled}</p>{packet_meta}</header>',
               # The opening: what needs the reader and the assessment lead; on a wide page the measures stand beside them.
               '<div class="sheet-opening"><div class="sheet-lead">',
               page.get("after_header", "") if page else ""]
@@ -350,10 +373,24 @@ def previous_versions(document, *, workspace, agent=None, thread_id=None, operat
     return documents
 
 
+def _print_report_checks(blocking, advisory, *, forced=False):
+    if blocking:
+        heading = ("Report checks (blocking issues overridden with --force; see references/decision-packet.md and references/briefing.md):"
+                   if forced else
+                   "Report checks FAILED (blocking; fix before publishing or pass --force; see references/decision-packet.md and references/briefing.md):")
+        print(heading, file=sys.stderr)
+        for line in blocking:
+            print(f"- [BLOCKING] {line}", file=sys.stderr)
+    if advisory:
+        print("Report checks (advisory; see references/decision-packet.md and references/briefing.md):", file=sys.stderr)
+        for line in advisory:
+            print(f"- {line}", file=sys.stderr)
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("document", type=Path)
-    parser.add_argument("--output", required=True, type=Path)
+    parser.add_argument("--output", type=Path, help="Output HTML path (required unless --check is set)")
     parser.add_argument("--workspace", default=os.getcwd(), help="Origin workspace shown in the shared Status inbox")
     parser.add_argument("--agent", help="Stable agent name, when known")
     parser.add_argument("--provider", help="Producing provider, when known")
@@ -361,10 +398,14 @@ def main():
     parser.add_argument("--operation", help="Stable operation key; later reports with the same key become new versions of one living report. "
                         "Defaults to the workspace with the agent name, then the conversation.")
     parser.add_argument("--no-register", action="store_true", help="Build a preview or test fixture without adding it to the inbox")
+    parser.add_argument("--check", action="store_true", help="Validate and run report checks without writing HTML or registering")
+    parser.add_argument("--force", action="store_true", help="Build and publish despite blocking report checks (explain why in the conversation)")
     parser.add_argument("--viewer-url", default=os.environ.get("AGENT_STATUS_URL", "http://127.0.0.1:8766"), help="Local Status service used by the portable page's response editor")
     from register_status import add_interactive_arguments, inbox_directory, interactive_arguments, register
     add_interactive_arguments(parser)
     args = parser.parse_args()
+    if not args.check and args.output is None:
+        parser.error("the following arguments are required: --output")
     if args.no_register and (args.interactive or args.embed):
         parser.error("--interactive and --embed belong to the registered report; they have no effect with --no-register.")
     try:
@@ -372,15 +413,23 @@ def main():
         validate(document)
         previous = [] if args.no_register else previous_versions(
             document, workspace=args.workspace, agent=args.agent, thread_id=args.thread_id, operation=args.operation)
+    except (ValueError, KeyError, OSError) as error:
+        parser.error(str(error))
+    from report_checks import check_report_gates
+    blocking, advisory = check_report_gates(document, operation=bool(args.operation or previous))
+    if args.check:
+        _print_report_checks(blocking, advisory, forced=False)
+        if not blocking and not advisory:
+            print("Report checks passed.")
+        sys.exit(2 if blocking else 0)
+    if blocking and not args.force:
+        _print_report_checks(blocking, advisory, forced=False)
+        sys.exit(2)
+    try:
         result = render(document, previous=previous)
     except (ValueError, KeyError, OSError) as error:
         parser.error(str(error))
-    from report_checks import check
-    advice = check(document, operation=bool(args.operation or previous))
-    if advice:
-        print("Report checks (advisory; see references/decision-packet.md and references/briefing.md):", file=sys.stderr)
-        for line in advice:
-            print(f"- {line}", file=sys.stderr)
+    _print_report_checks(blocking, advisory, forced=args.force)
     args.output.parent.mkdir(parents=True, exist_ok=True)
     args.output.write_text(result, encoding="utf-8")
     print(args.output.resolve())

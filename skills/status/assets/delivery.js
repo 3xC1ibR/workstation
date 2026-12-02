@@ -1,6 +1,6 @@
 "use strict";
 (() => {
-  const {make, time, moment, discussLink, createChoices, createLine, request, measure, localizeTimes} = window.StatusControls;
+  const {make, time, moment, shortDate, discussLink, createChoices, createLine, createSnooze, request, measure, localizeTimes} = window.StatusControls;
   const configuration = JSON.parse(document.getElementById("status-configuration").textContent);
   localizeTimes();
   for (const button of document.querySelectorAll(".copy-path")) button.onclick = async () => {
@@ -22,13 +22,18 @@
                    ...options.map(option => ({value: option, label: option}))];
   let chosen = delivery.recommended_default ? RECOMMENDED : null;
 
-  async function respond(action, choice, proposedNote) {
+  async function respond(action, choice, proposedNote, snoozeUntil) {
     if (busy) return;
     busy = true; failed = ""; render();
     try {
       const note = action === "discuss" || action === "reopen" ? undefined : proposedNote || noteText.trim() || undefined;
-      delivery = await request("/api/delivery-response", {id: delivery.id, action, ...(choice ? {choice} : {}), ...(note ? {note} : {})});
-      if (action === "accept" || action === "dismiss") { noteText = ""; proposal = null; }
+      delivery = await request("/api/delivery-response", {
+        id: delivery.id, action,
+        ...(choice ? {choice} : {}),
+        ...(note ? {note} : {}),
+        ...(snoozeUntil ? {snooze_until: snoozeUntil} : {}),
+      });
+      if (["accept", "absorb", "later", "snooze", "dismiss"].includes(action)) { noteText = ""; proposal = null; }
     } catch (error) { failed = error.message + " Your note is still here."; }
     finally { busy = false; render(); }
   }
@@ -65,6 +70,14 @@
     return block;
   }
 
+  function outcomeMeta(response) {
+    if (response.type === "accepted") return {label: "Accepted", className: "outcome-accepted", verb: "accepted"};
+    if (response.type === "absorbed") return {label: "Absorbed", className: "outcome-accepted", verb: "marked absorbed"};
+    if (response.type === "later") return {label: "Saved for later", className: "outcome-quiet", verb: "moved to Later"};
+    if (response.type === "snoozed") return {label: `Snoozed until ${shortDate(response.snooze_until)}`, className: "outcome-quiet", verb: "snoozed"};
+    return {label: "Dismissed", className: "outcome-dismissed", verb: "dismissed"};
+  }
+
   function render() {
     const response = delivery.response, content = [], quiet = make("div", null, "response-quiet");
     const add = (parent, label, handler, className) => { const button = make("button", label, className || ""); button.type = "button"; button.disabled = busy; button.onclick = handler; parent.append(button); };
@@ -74,16 +87,20 @@
     if (recommendation) recommendation.hidden = Boolean(acceptedDefault || (!response && delivery.latest && choices.length > 1));     // said once
     if (response) {
       const outcome = make("div", null, "response-outcome"), line = make("p");
+      const meta = outcomeMeta(response);
       const accepted = response.type === "accepted";
       const when = make("time", moment(response.at)); when.dateTime = response.at; when.title = time(response.at);
-      line.append(make("span", accepted ? "Accepted" : "Dismissed", accepted ? "outcome-accepted" : "outcome-dismissed"), " ", when,
+      line.append(make("span", meta.label, meta.className), " ", when,
         accepted ? `: ${acceptedDefault ? delivery.recommended_default || "the recommended default" : response.choice}` : "");
       outcome.append(line);
       if (response.version !== delivery.id) {              // what the response refers to stays beside it, ahead of the action that changes it
         const given = delivery.response_version_number ? `version ${delivery.response_version_number}` : "an earlier version";
-        outcome.append(make("p", `You ${accepted ? "accepted" : "dismissed"} ${given}; this is version ${delivery.number}.`, "response-version"));
+        outcome.append(make("p", `You ${meta.verb} ${given}; this is version ${delivery.number}.`, "response-version"));
       }
-      if (delivery.latest) add(quiet, "Change response", () => respond("reopen"), "quiet");
+      if (delivery.latest) {
+        if (response.type === "later" || response.type === "snoozed") add(quiet, "Absorb", () => respond("absorb"), "quiet");
+        add(quiet, "Reopen", () => respond("reopen"), "quiet");
+      }
       outcome.append(quiet); content.push(outcome);
       if (response.note) content.push(make("p", "Your note: " + response.note, "note text"));
     } else if (delivery.latest) {
@@ -93,6 +110,9 @@
       field.disabled = busy; content.push(field);
       const buttons = make("div", null, "response-buttons");
       if (choices.length) add(buttons, "Do it", () => { if (chosen) respond("accept", chosen); else panel.querySelector(".choice input").focus(); }, "primary");
+      add(quiet, "Absorb", () => respond("absorb"), "quiet");
+      add(quiet, "Later", () => respond("later"), "quiet");
+      quiet.append(createSnooze(until => respond("snooze", undefined, undefined, until), busy));
       add(quiet, "Dismiss", () => respond("dismiss"), "quiet");
       buttons.append(quiet); content.push(buttons);
     }

@@ -244,6 +244,96 @@ class CheckTests(unittest.TestCase):
         }
         self.assertEqual(check_delivery(clean, body="## Options\n\nAll 5 resources listed."), [])
 
+    def test_url_next_to_preposition_does_not_trigger_shell_eaten_dollar(self):
+        report_doc = {
+            **base(),
+            "state": {"level": "done", "label": "Running locally"},
+            "summary": "Playground runs at http://127.0.0.1:4317 and in full below. Nothing is waiting on you.",
+            "actions": [{"action": "Explore playground", "owner": "you"}],
+        }
+        self.assertEqual(check(report_doc), [])
+        delivery_doc = {
+            "title": "Demo ready",
+            "summary": "Demo runs at https://example.com/demo and includes all fixtures.",
+        }
+        self.assertEqual(check_delivery(delivery_doc), [])
+
+    def test_exploratory_showcase_omits_decision_ceremony_and_holiday_lab_antipatterns_are_flagged(self):
+        from report_checks import check_delivery_gates
+        exploratory = {
+            "title": "You made 802 git commits in 14 days: prototype commit-vs-outcome dashboard",
+            "summary": "Six local repos had 802 commits in 14 days. I built a local dashboard comparing daily commits against real-world milestones.",
+            "category": "Projects",
+        }
+        self.assertEqual(check_delivery_gates(exploratory, body="## What It Does\n\nPlots commits next to external milestones."), ([], []))
+
+        jargon_heavy = {
+            "title": "Holiday Lab: Radical Agency Actuators",
+            "summary": "Built Dynamic Instruction Gate, Reversible Browser Tab Quarantine, and Ulysses Actuator Bus for focus.",
+            "recommended_default": "Run the demo locally.",
+            "decision": {"question": "Which prototype?", "options": ["Build Seed 3 (Hyperstition Escrow) next", "Archive"]},
+            "reversibility": "reversible",
+            "confidence": "moderate",
+        }
+        premature_body = "# Lab\n\n## Options & Tradeoffs\n\n| Option | Upside |\n\n## What Was Done\n\nBuilt scripts."
+        blocking, advisory = check_delivery_gates(jargon_heavy, body=premature_body)
+        self.assertEqual(blocking, [])
+        joined = " ".join(advisory)
+        self.assertIn("Seed 3", joined)
+        self.assertIn("Title-Case names", joined)
+        self.assertIn("places 'Options & Tradeoffs' before 'What Was Done'", joined)
+
+    def test_cli_blocks_mechanical_defects_unless_forced_and_supports_check_mode(self):
+        import subprocess
+        scripts = Path(__file__).resolve().parents[1] / "scripts"
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            bad_delivery = root / "delivery.json"
+            bad_delivery.write_text(json.dumps({
+                "title": "Missing metadata",
+                "summary": "Ready to merge.",
+                "recommended_default": "Merge PR #1.",
+                "decision": {"question": "Merge?", "options": ["Hold"]},
+            }))
+            publish_cmd = [sys.executable, "-B", str(scripts / "publish_delivery.py"), str(bad_delivery),
+                           "--workspace", "/work", "--inbox", str(root / "inbox")]
+            blocked = subprocess.run(publish_cmd, capture_output=True, text=True)
+            self.assertEqual(blocked.returncode, 2)
+            self.assertIn("[BLOCKING]", blocked.stderr)
+            self.assertFalse((root / "inbox" / "deliveries").exists())
+
+            checked = subprocess.run(publish_cmd + ["--check"], capture_output=True, text=True)
+            self.assertEqual(checked.returncode, 2)
+            self.assertFalse((root / "inbox" / "deliveries").exists())
+
+            forced = subprocess.run(publish_cmd + ["--force"], capture_output=True, text=True)
+            self.assertEqual(forced.returncode, 0, forced.stderr)
+            self.assertIn("overridden with --force", forced.stderr)
+            self.assertTrue(json.loads(forced.stdout)["delivery"])
+
+            bad_report = root / "status.json"
+            bad_report.write_text(json.dumps({
+                **base(),
+                "state": {"level": "blocked", "label": "Need choice"},
+                "needs_you": [{"action": "Choose a vendor"}],
+            }))
+            html_out = root / "status.html"
+            build_cmd = [sys.executable, "-B", str(scripts / "build_status.py"), str(bad_report),
+                         "--output", str(html_out), "--no-register"]
+            blocked_report = subprocess.run(build_cmd, capture_output=True, text=True)
+            self.assertEqual(blocked_report.returncode, 2)
+            self.assertIn("[BLOCKING]", blocked_report.stderr)
+            self.assertFalse(html_out.exists())
+
+            checked_report = subprocess.run([sys.executable, "-B", str(scripts / "build_status.py"),
+                                             str(bad_report), "--no-register", "--check"], capture_output=True, text=True)
+            self.assertEqual(checked_report.returncode, 2)
+            self.assertFalse(html_out.exists())
+
+            forced_report = subprocess.run(build_cmd + ["--force"], capture_output=True, text=True)
+            self.assertEqual(forced_report.returncode, 0, forced_report.stderr)
+            self.assertTrue(html_out.is_file())
+
 
 if __name__ == "__main__":
     unittest.main()

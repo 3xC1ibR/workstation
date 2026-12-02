@@ -19,6 +19,11 @@ python3 -B <skill-directory>/scripts/publish_delivery.py /absolute/path/delivery
 {
   "title": "Ribbon Field CI is green again (draft PR #3)",
   "summary": "Every CI run on main had failed since Oct 28. On the draft PR all three jobs pass; it fixes three bugs, one of which affects travel networks.",
+  "work_type": "staff_work",
+  "domain": "infra",
+  "impact": "high",
+  "impact_note": "Unblocks merges on main and fixes travel-network reconnects.",
+  "effort_minutes": 5,
   "recommended_default": "Review and merge PR #3, then close Beads agent-coord-dqo3.",
   "decision": {"question": "Merge it, or tell me what to change?", "options": ["Hold: I want changes first"]},
   "reversibility": "reversible",
@@ -38,13 +43,20 @@ python3 -B <skill-directory>/scripts/publish_delivery.py /absolute/path/delivery
 | --- | --- | --- |
 | `title` | yes | What it is, at most 300 characters. |
 | `summary` | yes | Crisp BLUF paragraph (target ≤80 words; max 2000 characters): what was done and the bottom line. Put evidence and option tables in `--document`. |
+| `work_type` | no | `staff_work` (finished, verified, ready for yes/no or merge/deploy), `prototype` (branch/playground/demo to try), `exploratory` (audit/research/findings, optional read), or `standing` (recurring health/ops monitor). Controls review-page grouping. |
+| `domain` | no | Fixed set: `income`, `infra`, `research`, `learning`, `life`, or `meta`. Controls review-page domain filter pills. |
+| `impact` | no | `high`, `medium`, or `low`. High-impact items rise in priority order and show a subtle header note. |
+| `impact_note` | no | Short clause (max 300 characters) explaining why it matters; requires `impact`. |
+| `effort_minutes` | no | Whole minutes (`0`–`1440`) of user action time beyond reading. Reading time is auto-computed from the delivery and `--document` to form `total_minutes`. |
+| `effort` | no | Optional human string (e.g., `"10 min"`) parsed if `effort_minutes` is omitted. |
+| `deadline` | no | ISO 8601 timestamp with timezone when the decision or window expires. |
 | `recommended_default` | no | What happens if he chooses **Do it**. One concrete action you are ready to carry out or have prepared for him. Must match `--document` with zero hidden targets. |
 | `decision` | no | `question`: the single decision. `options`: up to 6 **distinct** alternatives to `recommended_default` (never duplicate `recommended_default`). |
 | `reversibility` | no | `reversible`, `costly`, or `irreversible`. Irreversible deliveries flag `Irreversible` on the review list and withhold one-click hover **Do it** so the reader opens the packet first. |
 | `reversibility_note` | no | Short clause (max 300 characters) stating rollback path or cost; requires `reversibility`. |
 | `confidence` | no | `high`, `moderate`, or `low`: quality of evidence and analysis, separate from outcome probability. |
 | `confidence_basis` | no | Short clause (max 300 characters) naming what was verified vs. inferred; requires `confidence`. |
-| `category` | no | Short label such as People, Money, Health, Learning, Travel, Projects, Tools. |
+| `category` | no | Legacy short label such as People, Money, Health, Learning, Travel, Projects, Tools (prefer `domain`). |
 | `links` | no | Up to 20 `{label, target}`. Targets are `http(s)` addresses, `agentcoord://` links, or absolute file paths. |
 | `thread` | no | `agentcoord://thread/<id>` for **Discuss**. Defaults to `--thread-id`, which defaults to the publishing conversation. |
 | `created_at` | no | When the work was finished, ISO 8601 with a timezone. Defaults to the publication time. |
@@ -66,9 +78,29 @@ opens only on the Mac and is the fallback. Publishing
 the same delivery again returns the same identifier. Each published version is
 immutable.
 
-Write for a reader deciding in a minute: lead with what it is, state the
-recommended default as an action, and ask at most one decision. Offer **Do it**
-only for something within your authority once he accepts it.
+Write for a reader scanning in under a minute: lead with **what it is and why
+it matters in plain English** before naming internal codenames or presenting
+options. Match the shape to the work:
+
+- **Decision-bearing delivery (`work_type: "staff_work"`)** (a PR to merge,
+  spend to approve, infra/schedule to change): state `recommended_default` as
+  one concrete action within your authority, ask at most one `decision` with
+  distinct alternatives, and include both `reversibility` and `confidence` with
+  their basis.
+- **Exploratory prototype, R&D sprint, or research showcase
+  (`work_type: "prototype"` or `"exploratory"`)**: omit `decision` ceremony (and
+  omit `recommended_default` unless there is one obvious next step). Lead
+  `--document` with what the 1–2 strongest results physically do and show the
+  demo or evidence first; move secondary prototypes and brainstorm matrices to
+  `--attach` or a bottom appendix. Never open `--document` with an options table
+  before explaining what the things are.
+
+`publish_delivery.py` runs `scripts/report_checks.py` **before** publishing.
+Mechanical defects (hard summary cap >95 words, `decision` without
+`recommended_default`, duplicate options, missing `reversibility`/`confidence`
+when asking for a decision, raw IDs in headers, chat-reply residue, unexplained
+targets) exit non-zero without publishing unless `--force` is passed. Use
+`--check` to run checks without publishing.
 
 `--interactive /absolute/path/file.html` or `--embed /path/` adds one
 interactive document, shown inside the delivery's page under the response
@@ -115,7 +147,7 @@ page shows the latest version, a version menu, and an "earlier version" notice
 on older ones. When a new version arrives after he read or responded, the row
 is unread again and returns to Open, and the page states which version his
 response was given on ("You accepted version 1; this is version 2") with
-**Change response** still available. A response is always given on the latest
+**Reopen** still available. A response is always given on the latest
 version and is validated against that version's default and options.
 
 Publish a new version when the same piece of work changed: a correction, new
@@ -131,9 +163,12 @@ accepted.
 | --- | --- | --- |
 | Read | Opening the delivery | `read_at` (first opening only) |
 | Do it | **Do it** accepts `recommended_default`; an option button accepts that option; an optional note | `response.type` `accepted`, `response.choice` `recommended_default` or the option text |
-| Dismiss | **Dismiss**, with an optional reason | `response.type` `dismissed`, reason in `response.note` |
-| Discuss | **Discuss in Ribbon Field** opens `thread` | `discussed_at` |
-| Reopen | **Change response** or Undo | `response` returns to null |
+| Absorb | **Absorb** marks useful work done with no further action (clears queue without a negative signal) | `response.type` `absorbed`, optional `response.note` |
+| Later | **Later** moves an interesting prototype or deep read to the Later reading list | `response.type` `later`, optional `response.note` |
+| Snooze | **Snooze** hides the item in a collapsed Snoozed group until `snooze_until`, then wakes it automatically | `response.type` `snoozed`, `response.snooze_until` |
+| Dismiss | **Dismiss** rejects or flags unhelpful work (explicit negative signal for proactive agents) | `response.type` `dismissed`, reason in `response.note` |
+| Discuss | **Discuss** opens `thread` in Ribbon Field | `discussed_at` |
+| Reopen | **Reopen** or Undo | `response` returns to null |
 
 Responses belong to the delivery, across its versions. `response` and every
 `history` event record the `version` they were given on, with the time.

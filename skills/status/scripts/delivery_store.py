@@ -26,6 +26,15 @@ from document_state import DocumentStates
 import interactive_documents
 from report_blocks import CONFIDENCE_LEVELS, REVERSIBILITY_LEVELS
 from status_store import IDENTIFIER, ResponseConflict, StatusError, moment, read_text, write_json
+from triage_metadata import (
+    DELIVERY_ACTIONS,
+    METADATA_FIELDS,
+    compute_delivery_timing,
+    enrich_delivery,
+    is_snooze_active,
+    parse_timestamp,
+    validate_metadata,
+)
 
 DOCUMENT_LIMIT = 2 * 1024 * 1024
 ATTACHMENT_LIMIT = 2 * 1024 * 1024
@@ -33,13 +42,14 @@ ATTACHMENT_COUNT = 12
 TEXT_SUFFIXES = {".md", ".markdown", ".txt", ".log", ".json", ".jsonl", ".csv", ".tsv", ".yaml", ".yml", ".py", ".sh", ".sql", ".diff", ".patch"}
 THREAD_LINK = re.compile(r"agentcoord://thread/[A-Za-z0-9_-]{1,128}\Z")
 LINK_TARGET = re.compile(r"(https?://[^\s]+|agentcoord://[^\s]+|/[^\0]*)\Z")
-ACTIONS = {"read", "accept", "dismiss", "discuss", "reopen"}
+ACTIONS = DELIVERY_ACTIONS
 RECOMMENDED = "recommended_default"
 DELIVERY_KEY = re.compile(r"[a-z0-9]+(-[a-z0-9]+)*\Z")           # the same rule as an operation key
 STATE_FIELDS = {"read_at", "read_version", "response", "discussed_at", "history"}
 EARLIER_STATE_FIELDS = STATE_FIELDS - {"read_version"}            # records written before deliveries had versions
-DOCUMENT_FIELDS = {"title", "summary", "recommended_default", "decision", "reversibility", "reversibility_note",
-                   "confidence", "confidence_basis", "category", "links", "thread", "created_at"}
+DOCUMENT_FIELDS = ({"title", "summary", "recommended_default", "decision", "reversibility", "reversibility_note",
+                    "confidence", "confidence_basis", "category", "links", "thread", "created_at", "effort"}
+                   | METADATA_FIELDS)
 
 
 def series_identity(manifest):
@@ -71,6 +81,7 @@ def validate(document):
     text(document.get("summary"), "summary", 2000, required=True)
     text(document.get("recommended_default"), "recommended_default", 1000)
     text(document.get("category"), "category", 60)
+    validate_metadata(document, allow_effort_text=True)
     if "reversibility" in document and document["reversibility"] not in REVERSIBILITY_LEVELS:
         raise ValueError(f"reversibility must be one of {sorted(REVERSIBILITY_LEVELS)}")
     if "reversibility_note" in document:
@@ -169,9 +180,12 @@ def publish(document, *, workspace, agent=None, provider=None, thread_id=None, b
         return identifier
     received = datetime.now(timezone.utc).isoformat()
     thread = document.get("thread") or (f"agentcoord://thread/{thread_id}" if thread_id and THREAD_LINK.match(f"agentcoord://thread/{thread_id}") else None)
+    timing = compute_delivery_timing(document, body=body)
     manifest = {"version": 1, "id": identifier, **document, "thread": thread,
                 "created_at": document.get("created_at", received), "received_at": received, "origin": origin,
-                "has_document": body is not None, "attachments": [name for name, _ in files]}
+                "has_document": body is not None, "attachments": [name for name, _ in files],
+                "read_minutes": timing["read_minutes"], "effort_minutes": timing["effort_minutes"],
+                "total_minutes": timing["total_minutes"]}
     if interactive:
         manifest["interactive"] = interactive
     if key or series:
@@ -293,18 +307,34 @@ class Deliveries:
                 raise StatusError("The delivery's saved responses cannot be read.") from error
         return state
 
+    def _body_for_timing(self, manifest):
+        if manifest.get("read_minutes") and manifest.get("total_minutes"):
+            return None
+        if not manifest.get("has_document"):
+            return None
+        try:
+            return read_text(self._directory(manifest["id"]) / "document.md", DOCUMENT_LIMIT)
+        except StatusError:
+            return None
+
     def _record(self, manifest, versions):
         series = series_identity(manifest)
         state, latest = self.state(series), versions[0]
         numbers = {version["id"]: len(versions) - index for index, version in enumerate(versions)}
         response, unread = state["response"], state["read_version"] != latest["id"]
-        return {**manifest, **state, "status": response["type"] if response else "new" if unread else "read",
-                "unread": unread, "series": series, "key": manifest.get("key"), "version": latest["id"],
-                "version_count": len(versions), "number": numbers[manifest["id"]], "latest": manifest["id"] == latest["id"],
-                "response_version_number": numbers.get(response["version"]) if response else None,
-                "first_received_at": versions[-1]["received_at"],
-                "versions": [{"id": version["id"], "received_at": version["received_at"]} for version in versions],
-                "document_state": self.states.summary(series) if any(version["interactive"] for version in versions) else None}
+        # Snoozed items automatically wake when their wake time passes or a newer version arrives.
+        if response and response.get("type") == "snoozed":
+            if response.get("version") != latest["id"] or not is_snooze_active(response):
+                response = None
+        record = {**manifest, **state, "response": response, "triage": response,
+                  "status": response["type"] if response else "new" if unread else "read",
+                  "unread": unread, "series": series, "key": manifest.get("key"), "version": latest["id"],
+                  "version_count": len(versions), "number": numbers[manifest["id"]], "latest": manifest["id"] == latest["id"],
+                  "response_version_number": numbers.get(response["version"]) if response else None,
+                  "first_received_at": versions[-1]["received_at"],
+                  "versions": [{"id": version["id"], "received_at": version["received_at"]} for version in versions],
+                  "document_state": self.states.summary(series) if any(version["interactive"] for version in versions) else None}
+        return enrich_delivery(record, body=self._body_for_timing(manifest))
 
     def record(self, identifier):
         """The delivery an identifier names, with the user's response state: the latest version for a series
@@ -343,7 +373,7 @@ class Deliveries:
             raise StatusError("This attachment is unavailable.")
         return manifest["attachments"][index], read_text(self._directory(identifier) / "attachments" / str(index), ATTACHMENT_LIMIT)
 
-    def respond(self, identifier, action, *, choice=None, note=None):
+    def respond(self, identifier, action, *, choice=None, note=None, snooze_until=None):
         """Record one user response on the latest version, with its time, and return the updated record.
 
         `identifier` names the version the user was looking at. A response to
@@ -353,7 +383,7 @@ class Deliveries:
         """
         manifest = self.manifest(identifier)
         if action not in ACTIONS:
-            raise StatusError("Choose read, accept, dismiss, discuss, or reopen.")
+            raise StatusError("Choose read, accept, absorb, later, snooze, dismiss, discuss, or reopen.")
         if note is not None and (not isinstance(note, str) or len(note) > 4000):
             raise StatusError("A note is text of at most 4000 characters.")
         note = note.strip() or None if note else None
@@ -365,6 +395,13 @@ class Deliveries:
                 raise StatusError("Choose the recommended default or one of the delivery's options.")
         elif choice is not None:
             raise StatusError("A choice applies only when accepting.")
+        if action == "snooze":
+            try:
+                snooze_until = parse_timestamp(snooze_until, "snooze_until").isoformat()
+            except ValueError as error:
+                raise StatusError("Snooze requires a timezone-aware ISO 8601 wake time.") from error
+        elif snooze_until is not None:
+            raise StatusError("snooze_until applies only when snoozing.")
         if action == "discuss" and not manifest.get("thread"):
             raise StatusError("This delivery has no linked Ribbon Field thread.")
         series = series_identity(manifest)
@@ -386,6 +423,16 @@ class Deliveries:
             elif action == "accept":
                 state["response"] = {"type": "accepted", "choice": choice, "note": note, "at": now, "version": identifier}
                 event.update(choice=choice, note=note)
+            elif action == "absorb":
+                state["response"] = {"type": "absorbed", "choice": None, "note": note, "at": now, "version": identifier}
+                event.update(note=note)
+            elif action == "later":
+                state["response"] = {"type": "later", "choice": None, "note": note, "at": now, "version": identifier}
+                event.update(note=note)
+            elif action == "snooze":
+                state["response"] = {"type": "snoozed", "choice": None, "note": note, "snooze_until": snooze_until,
+                                     "at": now, "version": identifier}
+                event.update(snooze_until=snooze_until, note=note)
             elif action == "dismiss":
                 state["response"] = {"type": "dismissed", "choice": None, "note": note, "at": now, "version": identifier}
                 event.update(note=note)
@@ -396,7 +443,7 @@ class Deliveries:
             else:
                 state["response"] = None
             state["read_at"] = state["read_at"] or now
-            if action != "reopen":                  # withdrawing a response says nothing about having read a newer version
+            if action not in {"reopen", "snooze", "later"}:   # snoozing/deferring says nothing about having read the item
                 state["read_version"] = identifier
             state["history"] = (state["history"] + [event])[-200:]
             write_json(directory / (series + ".json"), state)

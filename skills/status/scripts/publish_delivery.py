@@ -8,9 +8,23 @@ import os
 from pathlib import Path
 import sys
 
-from delivery_store import Deliveries, publish
+from delivery_store import Deliveries, publish, validate
 from register_status import add_interactive_arguments, inbox_directory, interactive_arguments
-from report_checks import check_delivery
+from report_checks import check_delivery_gates
+
+
+def _print_checks(blocking, advisory, *, forced=False):
+    if blocking:
+        heading = ("Delivery checks (blocking issues overridden with --force; see references/decision-packet.md and references/deliveries.md):"
+                   if forced else
+                   "Delivery checks FAILED (blocking; fix before publishing or pass --force; see references/decision-packet.md and references/deliveries.md):")
+        print(heading, file=sys.stderr)
+        for line in blocking:
+            print(f"- [BLOCKING] {line}", file=sys.stderr)
+    if advisory:
+        print("Delivery checks (advisory; see references/decision-packet.md and references/deliveries.md):", file=sys.stderr)
+        for line in advisory:
+            print(f"- {line}", file=sys.stderr)
 
 
 def main():
@@ -25,6 +39,8 @@ def main():
     parser.add_argument("--thread-id", default=os.environ.get("AGENT_COORD_SESSION_ID") or os.environ.get("CODEX_THREAD_ID"),
                         help="Ribbon Field conversation for discussion; defaults to the current conversation")
     parser.add_argument("--inbox", type=Path, default=inbox_directory())
+    parser.add_argument("--check", action="store_true", help="Validate and run delivery checks without publishing")
+    parser.add_argument("--force", action="store_true", help="Publish despite blocking delivery checks (explain why in the conversation)")
     versions = parser.add_mutually_exclusive_group()
     versions.add_argument("--key", help="Stable key of a living delivery (lowercase letters, digits, hyphens); every delivery published "
                           "with it is a new version of the same delivery, and the user's responses stay with it")
@@ -33,7 +49,20 @@ def main():
     arguments = parser.parse_args()
     try:
         document = json.loads(arguments.delivery.read_text(encoding="utf-8"))
+        validate(document)
         body = arguments.document.read_text(encoding="utf-8") if arguments.document else None
+    except (ValueError, KeyError, OSError) as error:
+        parser.error(str(error))
+    blocking, advisory = check_delivery_gates(document, body=body)
+    if arguments.check:
+        _print_checks(blocking, advisory, forced=False)
+        if not blocking and not advisory:
+            print("Delivery checks passed.")
+        sys.exit(2 if blocking else 0)
+    if blocking and not arguments.force:
+        _print_checks(blocking, advisory, forced=False)
+        sys.exit(2)
+    try:
         root = arguments.inbox.expanduser()
         identifier = publish(document, workspace=arguments.workspace, agent=arguments.agent, provider=arguments.provider,
                              thread_id=arguments.thread_id, body=body, attachments=arguments.attach, root=root,
@@ -41,11 +70,7 @@ def main():
         record = Deliveries(root).version(identifier)
     except (ValueError, KeyError, OSError) as error:
         parser.error(str(error))
-    advice = check_delivery(document, body=body)
-    if advice:
-        print("Delivery checks (advisory; see references/decision-packet.md and references/deliveries.md):", file=sys.stderr)
-        for line in advice:
-            print(f"- {line}", file=sys.stderr)
+    _print_checks(blocking, advisory, forced=arguments.force)
     # `url` opens on every device and comes first when the service has a recorded tailnet address; `local_url` is the fallback on this Mac.
     from status_server import DEFAULT_PORT, saved_public_url
     result, public = {"delivery": identifier, "series": record["series"], "version_number": record["number"]}, saved_public_url(root)

@@ -29,7 +29,7 @@ ASSETS = Path(__file__).resolve().parents[1] / "assets"
 SERVICE = "workstation-status"
 LABEL = "com.workstation.status"
 DEFAULT_PORT = 8766
-VERSION = 5
+VERSION = 6
 PAGE_CSP = ("default-src 'none'; script-src 'self'; style-src 'self'; connect-src 'self'; img-src data:; "
             "base-uri 'none'; form-action 'none'; frame-ancestors 'none'")
 FILES = {"/tokens.css": "text/css", "/style.css": "text/css", "/review.css": "text/css", "/controls.js": "text/javascript",
@@ -38,8 +38,9 @@ FILES = {"/tokens.css": "text/css", "/style.css": "text/css", "/review.css": "te
          "/embedded_host.js": "text/javascript", "/document_bridge.js": "text/javascript", "/selection_messages.js": "text/javascript"}
 DOCUMENT_HELPER = "/document_bridge.js"            # loaded by sandboxed documents, whose origin is opaque
 POSTS = {"/api/dismiss": ({"id", "dismissed"}, set(), 4096),
+         "/api/operation-triage": ({"id", "action"}, {"snooze_until", "note"}, 8192),
          "/api/responses": ({"id", "revision", "values"}, set(), 4 * 1024 * 1024),
-         "/api/delivery-response": ({"id", "action"}, {"choice", "note"}, 16 * 1024),
+         "/api/delivery-response": ({"id", "action"}, {"choice", "note", "snooze_until"}, 16 * 1024),
          "/api/document-state": ({"kind", "id", "state"}, set(), 80 * 1024),
          "/api/events": ({"type"}, {"view", "item_kind", "item", "action", "narrow"}, 4096),
          "/api/ask-resolution": ({"id", "body"}, {"snooze"}, 16 * 1024),
@@ -185,6 +186,8 @@ def make_server(root, port=DEFAULT_PORT, *, public_url=None, ask_reader=None, as
             shared = shared_workspaces(operations["operations"])
             for operation in operations["operations"]:
                 operation["ask_count"] = len(for_operation(listing["asks"], operation, shared)) if listing["available"] else None
+                if operation["ask_count"] and operation.get("impact") == "medium":
+                    operation["impact"] = "high"
                 operation["version_count"] = len(operation.pop("versions"))
             return {"operations": operations["operations"], "deliveries": delivered["deliveries"], "asks": listing,
                     "unreadable": operations["unreadable"] + delivered["unreadable"], "public_url": self.public_url()}
@@ -214,7 +217,7 @@ def make_server(root, port=DEFAULT_PORT, *, public_url=None, ask_reader=None, as
             fields, interactive = document.get("response_fields"), manifest["interactive"]
             latest = operation["latest"] == identifier
             configuration = {"report": identifier, "operation": operation["id"], "latest": latest,
-                             "dismissed": bool(manifest["dismissed_at"])}
+                             "dismissed": bool(manifest["dismissed_at"]), "triage": operation["triage"]}
             try:
                 session = self.conversation("report", identifier)
             except ValueError:
@@ -240,7 +243,9 @@ def make_server(root, port=DEFAULT_PORT, *, public_url=None, ask_reader=None, as
             later = [version["id"] for version in operation["versions"]]
             previous = [earlier for earlier in (reports.document(version) for version in later[later.index(identifier) + 1:][:20])
                         if earlier is not None]
+            meta = {key: operation.get(key) for key in ("domain", "work_type", "impact", "impact_note", "deadline", "total_minutes")}
             return render(document, previous=previous, page={"base": base, "scripts": scripts, "configuration": configuration,
+                                          "meta": meta,
                                           "navigation": review_pages.report_navigation(base, operation, identifier),
                                           "after_header": review_pages.OPERATION_ASKS, "after_responses": embedded,
                                           "resolve": lambda target: self.addresses().internal(target, identifier)}), policy
@@ -432,6 +437,10 @@ def make_server(root, port=DEFAULT_PORT, *, public_url=None, ask_reader=None, as
                     self.send(200, reports.save_responses(identifier if cors else body["id"], body["values"], body["revision"]), cors=cors)
                 elif path == "/api/dismiss":
                     self.send(200, reports.dismiss(body["id"], body["dismissed"]))
+                elif path == "/api/operation-triage":
+                    operation = reports.triage(body["id"], body["action"], snooze_until=body.get("snooze_until"), note=body.get("note"))
+                    usage.record("response", item_kind="operation", item=operation["latest"], action=body["action"], remote=self.remote())
+                    self.send(200, operation)
                 elif path == "/api/ask-reply":
                     if self.remote():
                         raise PermissionError("On the tailnet address, replies go through Ribbon Field's paired-device sign-in.")
@@ -450,7 +459,8 @@ def make_server(root, port=DEFAULT_PORT, *, public_url=None, ask_reader=None, as
                     asks.invalidate()
                     self.send(200, result)
                 elif path == "/api/delivery-response":
-                    record = deliveries.respond(body["id"], body["action"], choice=body.get("choice"), note=body.get("note"))
+                    record = deliveries.respond(body["id"], body["action"], choice=body.get("choice"), note=body.get("note"),
+                                                snooze_until=body.get("snooze_until"))
                     if body["action"] != "read":
                         usage.record("response", item_kind="delivery", item=body["id"], action=body["action"], remote=self.remote())
                     record.pop("document_state")

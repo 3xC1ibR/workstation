@@ -16,15 +16,19 @@ judge whether the packet is ready to publish.
 Do not force every report into the same shape. Pick the posture that matches
 what the principal actually needs from this update:
 
-| Posture | When to use | Lead with |
-| --- | --- | --- |
-| **Decision packet** | The principal must choose among alternatives, approve spend/risk, or authorize an irreversible step (e.g., AWS cost cuts, choosing a vendor/entity, launching a paid test) | Verdict + BLUF, then `decisions` (or `recommended_default` + `decision`), contrastive options, reversibility, confidence, key assumptions |
-| **Operation pulse** | Routine material change on an active operation with no strategic decision needed | `state` + BLUF, `changes`, `needs_you` (pure tasks, if any), key `metrics` with targets/trends, `workstreams` or `timeline` |
-| **Blocker / escalation** | An operation is `blocked`, `off_track`, or a core assumption broke | `state` (`blocked`/`off_track`), what broke and what it costs, `decisions` with pivot/stop/fix options and a clear recommendation |
-| **Research / completed work** | Proactive research, finished PR, or synthesis with no urgent branch | BLUF of what was done and verified, `recommended_default` (if actionable), key takeaways, evidence and links; omit empty decision ceremony |
+| Posture | `work_type` | When to use | Lead with |
+| --- | --- | --- | --- |
+| **Decision packet** | `staff_work` | The principal must choose among alternatives, approve spend/risk, or authorize an irreversible step (e.g., AWS cost cuts, choosing a vendor/entity, launching a paid test) | Verdict + BLUF, then `decisions` (or `recommended_default` + `decision`), contrastive options, reversibility, confidence, key assumptions |
+| **Operation pulse** | `standing` | Routine material change on an active operation with no strategic decision needed | `state` + BLUF, `changes`, `needs_you` (pure tasks, if any), key `metrics` with targets/trends, `workstreams` or `timeline` |
+| **Blocker / escalation** | `staff_work` or `standing` | An operation is `blocked`, `off_track`, or a core assumption broke | `state` (`blocked`/`off_track`), what broke and what it costs, `decisions` with pivot/stop/fix options and a clear recommendation |
+| **Research / exploratory showcase** | `prototype` or `exploratory` | Proactive research, exploratory lab sprint, unsolicited prototype, or synthesis with no urgent decision gate | Plain-English hook + what the 1–2 strongest results physically do, concrete demo/evidence/links; move extra prototypes or brainstorms to attachments/appendix and **omit `decision` ceremony** |
+
+Always tag the item's `work_type`, `domain` (`income` | `infra` | `research` | `learning` | `life` | `meta`), `impact` (`high` | `medium` | `low`), `effort_minutes`, and `deadline` (when applicable) so the review page groups, prioritizes, and filters it accurately.
 
 A single operation report may shift postures across versions as the work moves
-from execution to a decision gate.
+from execution to a decision gate. **Do not force exploratory R&D into a
+Decision Packet:** a principal cannot approve an unfamiliar prototype before
+understanding the premise and seeing whether it resonates.
 
 ## 2. Seven criteria every decision-bearing packet must satisfy
 
@@ -46,11 +50,22 @@ reject—not an open question that forces him to research options.
 - **The Lerch test:** *If you were the principal, would you sign this decision
   today without opening another tab or thread?*
 
-### Criterion 2 — BLUF and single-source-of-truth (say each fact once)
-Lead with the governing answer and bottom line (at most 60 words for an
-operation `summary`, 80 words for a proactive delivery `summary`). Put
-supporting numbers, timelines, and option comparisons in their dedicated blocks
-or write-up—never duplicate a 150-word stat dump in both `summary` and body.
+### Criterion 2 — Plain-English BLUF and single-source-of-truth (comprehension before choices)
+Lead with the governing answer and bottom line in everyday words (at most 60
+words for an operation `summary`, 80 words for a proactive delivery `summary`).
+Put supporting numbers, timelines, and option comparisons in their dedicated
+blocks or write-up—never duplicate a 150-word stat dump in both `summary` and
+body.
+- **Plain English before options (the Cold-Reader Test):** BLUF fails if you hit
+  the word budget by packing unexplained codenames or cross-domain metaphors
+  into the summary and immediately opening `--document` with an **Options &
+  Tradeoffs** table. Before publishing, ask:
+  1. *Could a reader who forgot this thread explain what each item physically
+     does from the title and summary alone?*
+  2. *If you deleted every clever metaphor or invented codename, would it get
+     shorter and clearer?*
+  3. *Is there a real decision here, or just an exploratory demo that shouldn't
+     have a decision table at all?*
 - Every option in `decision.options` must be a **distinct alternative** to
   `recommended_default` (the review page already shows `recommended_default` as
   the first choice).
@@ -85,11 +100,13 @@ actionable delivery with one of three levels:
 
 ### Criterion 5 — Calibrated confidence, separate from probability (ICD 203)
 Following ODNI ICD 203 Standard 2, **never conflate confidence in your
-analysis with the likelihood of an event**.
+analysis with the likelihood of an event**, and **never rate `confidence: "high"`
+just because local unit tests or linters passed**.
 - *Confidence* (`high`, `moderate`, `low`) rates the **quality and completeness
-  of your evidence and reasoning** (e.g., `high`: verified against live billing
-  and dry-run; `moderate`: based on 24 h telemetry, untested under peak load;
-  `low`: inferred from public pricing without vendor confirmation).
+  of your evidence that the claim or recommendation holds in the real world**
+  (e.g., `high`: verified against live billing and dry-run; `moderate`: based on
+  24 h telemetry, untested under peak load; `low`: script tests pass locally,
+  but behavioral/user impact is unvalidated).
 - *Likelihood / chance* belongs in the claim itself (e.g., *"Low chance of
   hitting $1,000 by midnight"* is an outcome forecast; you can have **high
   confidence** that the chance is low).
@@ -123,16 +140,23 @@ by inviting eyeballing and hiding unverified gaps.
 ## 3. Verification before publishing
 
 Rely on the seven criteria above and the deterministic checks in
-`scripts/report_checks.py` (run automatically by `build_status.py` and
-`publish_delivery.py`). Fix every advisory warning—or have a concrete reason
-for leaving it—before publishing.
+`scripts/report_checks.py` (run automatically **before** writing/publishing by
+`build_status.py` and `publish_delivery.py`, or standalone with `--check`).
 
+- **Blocking vs. advisory gates:** Clear mechanical defects (hard summary cap
+  >75 words on reports / >95 words on deliveries, `decision` without
+  `recommended_default`, duplicated options, missing `reversibility` or
+  `confidence` when asking for a decision, raw IDs in headers/prose, chat-reply
+  residue, unexplained reverse-DNS targets, decisions hidden in `needs_you`, or
+  irreversible decisions without `assumptions`/`if_wrong`) **block publication**
+  unless `--force` is passed with a reason. Editorial checks (target summary
+  length 60/80w, premature options tables before explanations, stacked
+  Title-Case jargon or opaque `Seed N` labels, long prose blocks) print as
+  advisory warnings—fix them or have a concrete reason before shipping.
 - **No separate model-judge pass:** Per owner decision (2026-11-23), do not
   spawn a fresh-context judge subagent before publishing. Keep authoring
   single-pass and let clear criteria plus deterministic checks catch mechanical
-  faults (summary length, duplicated options, missing reversibility/confidence,
-  raw IDs, shell-eaten `$` figures, chat residue, unexplained LaunchAgent
-  targets).
+  and readability faults.
 - **Layout check when structure changes:** For an operation's first report or
   a structural visual change, verify the rendered page with
   `scripts/capture_report.py` (see `references/briefing.md`).
@@ -261,3 +285,32 @@ drops from ~5 minutes to under 60 seconds.
   table listing `com.rquinonez.ribbon-field-tunnel` and each of the 6 retired
   LaunchAgents with PID, last active time, purpose, and exact rollback command.
   `check_delivery()` passes with zero warnings.
+
+### Example D — Exploratory lab sprint: Holiday Lab (jargon + premature decision theater → plain-English showcase)
+
+**Before (Nov 25 live delivery — passed mechanical checks, failed the reader):**
+- `summary` (67 words): Packed 4 unexplained invented proper nouns (*Dynamic
+  Instruction Gate*, *Reversible Browser Tab Quarantine*, *Ulysses Actuator
+  Bus*, *Proof-of-Life Kernel*) into one sentence without saying what any of
+  them physically do.
+- Premature decision ceremony: Opened `document.md` with a 5-row **Options &
+  Tradeoffs** table asking the reader to choose among those 4 unexplained tools
+  plus *"Seed 3 (Hyperstition Escrow)"* and *"Seed 4 (Ritual Compiler)"*—before
+  explaining what was built (`## What Was Done` sat *below* the options table)
+  or what the seeds even were (defined at the bottom of the page).
+- Inflated confidence: Set `confidence: "high"` because 15 unit tests passed,
+  not because the behavioral tools were validated on real habits.
+
+**After (Exploratory showcase — plain-English BLUF, no fake decision ceremony):**
+```json
+{
+  "title": "You made 802 git commits in 14 days: a prototype dashboard comparing coding velocity against real-world outcomes",
+  "summary": "A read-only scan of six repos showed 802 commits in 14 days (221 on Nov 22 alone)—making it easy to stay busy coding while neglecting revenue or social goals. I built an interactive local dashboard that plots daily commits next to real-world milestones and fades out unvalidated side ideas. Three smaller focus scripts (tab saver, coding-nudge banner, thermal reminder slips) are attached; nothing live was touched.",
+  "category": "Projects"
+}
+```
+And `document.md` opens with a 3-sentence plain-English walkthrough of the
+single best prototype (the commit-vs.-outcome dashboard), points straight to
+the interactive demo below, tucks the other 3 small scripts and 5 brainstorm
+seeds into attachments/appendix, and omits the 5-way options matrix altogether
+until the reader actually expresses interest.
