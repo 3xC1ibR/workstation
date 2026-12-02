@@ -3,7 +3,8 @@
 
 Stoic issues 30-day JWT access tokens and refuses to refresh an expired one, so
 an expired token can only be replaced by signing in again in the browser. This
-script runs daily from launchd. When the stored token has fewer than
+script runs daily from launchd. It exchanges a legacy user credential for an
+agent credential immediately. When the stored agent token has fewer than
 --threshold-days remaining, it calls POST /api/auth/web/refresh, verifies the
 new token with GET /api/auth/web/me, keeps the previous token as a 0600 backup,
 and replaces the token file atomically.
@@ -34,17 +35,22 @@ DEFAULT_LOG_FILE = Path("~/Library/Logs/stoic-token-renewal.log").expanduser()
 REQUEST_TIMEOUT_SECONDS = 30
 
 
-def token_expiry(token: str) -> dt.datetime | None:
-    """Return the JWT exp claim as an aware UTC datetime, or None if absent."""
+def token_claims(token: str) -> dict:
+    """Inspect local claims for scheduling. The service verifies the signature."""
     parts = token.split(".")
     if len(parts) != 3:
-        return None
+        return {}
     payload = parts[1] + "=" * (-len(parts[1]) % 4)
     try:
         claims = json.loads(base64.urlsafe_b64decode(payload))
-    except (ValueError, json.JSONDecodeError):
-        return None
-    exp = claims.get("exp") if isinstance(claims, dict) else None
+    except ValueError:
+        return {}
+    return claims if isinstance(claims, dict) else {}
+
+
+def token_expiry(token: str) -> dt.datetime | None:
+    """Return the JWT exp claim as an aware UTC datetime, or None if absent."""
+    exp = token_claims(token).get("exp")
     if not isinstance(exp, (int, float)):
         return None
     return dt.datetime.fromtimestamp(exp, tz=dt.timezone.utc)
@@ -134,7 +140,9 @@ def main(argv: list[str] | None = None) -> int:
         notify("Token expired. Sign in at tryblume.ai/login and save a new token.")
         return 3
 
-    if not args.force and not renewal_due(expiry, now, args.threshold_days):
+    claims = token_claims(token)
+    exchange = claims.get("actor") != "agent"
+    if not exchange and not args.force and not renewal_due(expiry, now, args.threshold_days):
         log(args.log_file, f"ok not due; expires {describe(expiry)}")
         return 0
 
@@ -142,7 +150,8 @@ def main(argv: list[str] | None = None) -> int:
         log(args.log_file, f"dry-run renewal due; expires {describe(expiry)}")
         return 0
 
-    status, body = api_request("POST", "/api/auth/web/refresh", token)
+    endpoint = "/api/auth/web/agent-token" if exchange else "/api/auth/web/refresh"
+    status, body = api_request("POST", endpoint, token)
     new_token = body.get("token") if isinstance(body, dict) else None
     if status != 200 or not isinstance(new_token, str) or not new_token:
         log(args.log_file, f"error refresh failed with HTTP {status}; current token expires {describe(expiry)}")
@@ -151,7 +160,11 @@ def main(argv: list[str] | None = None) -> int:
         return 4
 
     status, me = api_request("GET", "/api/auth/web/me", new_token)
-    if status != 200 or not isinstance(me, dict) or "account_type" not in me:
+    if (
+        status != 200 or not isinstance(me, dict) or me.get("actor") != "agent"
+        or not claims.get("sub") or me.get("id") != claims["sub"]
+        or token_claims(new_token).get("actor") != "agent"
+    ):
         log(args.log_file, f"error new token failed verification with HTTP {status}; token file unchanged")
         return 5
 

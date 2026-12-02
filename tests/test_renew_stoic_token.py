@@ -13,11 +13,14 @@ sys.modules["renew_stoic_token"] = renew
 spec.loader.exec_module(renew)
 
 
-def make_token(exp: dt.datetime) -> str:
+def make_token(exp: dt.datetime, actor: str | None = "agent") -> str:
     def segment(obj: dict) -> str:
         return base64.urlsafe_b64encode(json.dumps(obj).encode()).decode().rstrip("=")
 
-    return ".".join([segment({"alg": "HS256"}), segment({"sub": "x", "exp": int(exp.timestamp())}), "signature"])
+    claims = {"sub": "x", "exp": int(exp.timestamp())}
+    if actor is not None:
+        claims["actor"] = actor
+    return ".".join([segment({"alg": "HS256"}), segment(claims), "signature"])
 
 
 def utc_now() -> dt.datetime:
@@ -66,7 +69,7 @@ def test_renewal_writes_new_token_and_private_backup(tmp_path, monkeypatch):
         calls.append((method, path, token))
         if path == "/api/auth/web/refresh":
             return 200, {"token": new}
-        return 200, {"account_type": "admin"}
+        return 200, {"account_type": "admin", "id": "x", "actor": "agent"}
 
     monkeypatch.setattr(renew, "api_request", fake_request)
     monkeypatch.setattr(renew, "notify", lambda message: None)
@@ -104,3 +107,37 @@ def test_expired_token_requests_sign_in(tmp_path, monkeypatch):
     monkeypatch.setattr(renew, "notify", notices.append)
     assert renew.main(["--token-file", str(token_file), "--log-file", str(tmp_path / "log")]) == 3
     assert notices and "Sign in" in notices[0]
+
+def test_legacy_credential_exchanged_before_threshold(tmp_path, monkeypatch):
+    token_file = tmp_path / "token"
+    old = make_token(utc_now() + dt.timedelta(days=28), actor=None)
+    new = make_token(utc_now() + dt.timedelta(days=30))
+    token_file.write_text(old)
+    calls = []
+
+    def exchange(method, path, token):
+        calls.append((method, path, token))
+        if path == "/api/auth/web/agent-token":
+            return 200, {"token": new}
+        return 200, {"id": "x", "actor": "agent", "account_type": "admin"}
+
+    monkeypatch.setattr(renew, "api_request", exchange)
+    assert renew.main(["--token-file", str(token_file), "--log-file", str(tmp_path / "log")]) == 0
+    assert token_file.read_text().strip() == new
+    assert calls == [("POST", "/api/auth/web/agent-token", old), ("GET", "/api/auth/web/me", new)]
+
+
+def test_refresh_cannot_strip_actor(tmp_path, monkeypatch):
+    token_file = tmp_path / "token"
+    old = make_token(utc_now() + dt.timedelta(days=5))
+    token_file.write_text(old)
+    stripped = make_token(utc_now() + dt.timedelta(days=30), actor=None)
+
+    def downgrade(method, path, token):
+        if path == "/api/auth/web/refresh":
+            return 200, {"token": stripped}
+        return 200, {"id": "x", "actor": "user", "account_type": "admin"}
+
+    monkeypatch.setattr(renew, "api_request", downgrade)
+    assert renew.main(["--token-file", str(token_file), "--log-file", str(tmp_path / "log")]) == 5
+    assert token_file.read_text().strip() == old
