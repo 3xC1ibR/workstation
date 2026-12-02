@@ -76,12 +76,20 @@ a.row-title:focus-visible, .row[data-open="false"] .ask-toggle:focus-visible { o
 .row-meta .row-time { font-variant-numeric: tabular-nums; }
 .row-excerpt strong { font-weight: 400; }
 /* Row actions appear on hover or keyboard focus; touch users respond on the item's own page. */
-.row-actions { position: absolute; z-index: var(--layer-row-action); top: var(--space-1); right: calc(var(--row-bleed) - var(--space-2)); display: flex; gap: var(--space-1); align-items: center; padding-inline-start: var(--space-3); background: var(--row-surface); opacity: 0; pointer-events: none; }
-.row-actions:empty { display: none; }
-.row-actions button.quiet { padding-inline: var(--space-2); }
-.row-actions .triage-snooze summary { min-height: var(--control-height); padding: 0 var(--space-2); }
-.row:focus-within .row-actions, .row:has(.triage-snooze[open]) .row-actions { opacity: 1; pointer-events: auto; z-index: var(--layer-menu); }
-@media (hover: hover) { .row:hover .row-actions { opacity: 1; pointer-events: auto; } }
+.row-actions { display: none; }
+@media (min-width: 641px) {
+  /* Give actions a fixed place on the second line so hovering cannot change the title's click target. */
+  .row:has(> .row-actions:not(:empty)) { grid-template-columns: minmax(0, 1fr) auto var(--age-width); }
+  .row:has(> .row-actions:not(:empty)) a.row-title { grid-column: 1 / 3; }
+  .row:has(> .row-actions:not(:empty)) a.row-title::after { bottom: auto; height: calc(var(--row-pad) + var(--row-title-leading)); }
+  .row:has(> .row-actions:not(:empty)) .row-aside { grid-column: 3; }
+  .row:has(> .row-actions:not(:empty)) .row-meta { grid-column: 1; }
+  .row-actions:not(:empty) { grid-area: 2 / 2 / 3 / -1; position: relative; z-index: var(--layer-row-action); display: flex; gap: var(--space-1); align-items: center; justify-self: end; align-self: center; opacity: 0; pointer-events: none; }
+  .row-actions button, .row-actions .triage-snooze summary { min-height: var(--space-5); }
+  .row-actions button.quiet, .row-actions .triage-snooze summary { padding-inline: var(--space-2); }
+  .row:focus-within > .row-actions, .row:has(.triage-snooze[open]) > .row-actions { opacity: 1; pointer-events: auto; z-index: var(--layer-menu); }
+}
+@media (min-width: 641px) and (hover: hover) { .row:hover > .row-actions { opacity: 1; pointer-events: auto; } }
 /* Items with nothing new for a week or snoozed wait in one closed group. */
 .older > summary, .snoozed-disclosure > summary { display: inline-flex; justify-content: flex-start; gap: var(--space-2); min-height: var(--control-height); margin-top: var(--space-2); padding: 0; font-size: var(--control-text); font-weight: var(--weight-medium); letter-spacing: 0; color: var(--ink-secondary); }
 .older > summary:hover, .snoozed-disclosure > summary:hover { color: var(--ink); }
@@ -297,7 +305,6 @@ a.row-title:focus-visible, .row[data-open="false"] .ask-toggle:focus-visible { o
 .operation-subhead[data-state="at_risk"] { color: var(--attention); }
 .operation-subhead .count { font-size: inherit; font-weight: 400; color: var(--ink-tertiary); }
 .operation-disclosure > summary { min-height: var(--touch-height); margin-top: var(--space-3); color: var(--ink-secondary); font: var(--weight-medium) var(--meta)/var(--row-meta-leading) var(--sans); letter-spacing: 0; }
-.row-actions { top: var(--space-2); right: 0; background: var(--surface); border-radius: var(--radius-control); }
 .row.ask[data-open="true"], .row.ask[data-open="true"]:first-child, .row.ask[data-open="true"]:last-child { --row-pad: var(--space-5); --row-inset: var(--decision-inset); margin: var(--space-3) 0; padding-bottom: var(--space-5); background: var(--surface); border: var(--stroke) solid var(--rule-strong); border-left: var(--accent-edge) solid var(--accent); border-radius: var(--radius-control); }
 .row.ask[data-open="true"] .marker { left: var(--space-2); }
 .row.ask[data-open="true"] .ask-toggle::after { inset: 0; }

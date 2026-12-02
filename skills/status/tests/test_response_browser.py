@@ -72,6 +72,34 @@ class ReviewPageBrowserTests(unittest.TestCase):
     def fits(self):
         self.assertTrue(self.page.evaluate("document.documentElement.scrollWidth <= innerWidth"))
 
+    def test_review_titles_keep_their_click_target_when_actions_appear(self):
+        title = "Review the deployment readiness report and confirm the rollback plan"
+        identifier = publish_delivery({"title": title, "summary": "The rollout passed verification.",
+                                       "recommended_default": "Approve the next stage.", "reversibility": "reversible",
+                                       "work_type": "staff_work"}, workspace="/project", root=self.root)
+        page, deliveries = self.page, Deliveries(self.root)
+        for width in (390, 641, 1184, 1440):
+            with self.subTest(width=width):
+                page.set_viewport_size({"width": width, "height": 844})
+                page.goto(self.origin + "/")
+                row = page.locator("#staff-work .row")
+                link = row.get_by_role("link", name=title, exact=False)
+                actions = row.locator(".row-actions")
+                link.hover()
+                if width == 390:
+                    expect(actions).to_be_hidden()
+                else:
+                    expect(actions).to_have_css("opacity", "1")
+                    self.assertGreaterEqual(actions.bounding_box()["y"], link.bounding_box()["y"] + link.bounding_box()["height"])
+                    page.mouse.move(1, 1)
+                    link.focus()
+                    link.press("Tab")
+                    expect(actions.get_by_role("button", name="Do it")).to_be_focused()
+                link.click()
+                expect(page).to_have_url(f"{self.origin}/deliveries/{identifier}")
+                self.assertIsNone(deliveries.record(identifier)["response"])
+                self.fits()
+
     def test_delivery_is_read_accepted_with_a_note_and_reopened(self):
         identifier = publish_delivery({"title": "CI is green again", "summary": "Every run had failed since October.",
                                        "recommended_default": "Merge pull request 3.",
@@ -79,17 +107,17 @@ class ReviewPageBrowserTests(unittest.TestCase):
                                       workspace="/project", agent="proactive", thread_id="thread-a", body="# CI is green again\n\nDetails.", root=self.root)
         page, deliveries = self.page, Deliveries(self.root)
         page.goto(self.origin + "/")
-        row = page.locator("#deliveries .row")
+        row = page.locator("#staff-work .row")
         expect(row).to_have_attribute("data-state", "unread")
         expect(row).to_contain_text("Recommended: Merge pull request 3.")
         expect(page.locator("#asks .row")).to_contain_text("Approve the payout")
-        expect(page.locator("#review-counts")).to_contain_text("1 ask (1 blocking) · 1 delivery to review")
+        expect(page.locator("#review-counts")).to_contain_text("1 ask (1 blocking) · 1 decision ready")
         self.fits()
         row.locator(".row-title").click()
         expect(page.get_by_role("button", name="Do it", exact=True)).to_be_visible()
         expect(page.locator(".document h2")).to_have_count(0)            # the repeated title heading is not shown twice
         expect(page.get_by_role("link", name="Discuss in Ribbon Field")).to_have_attribute("href", "agentcoord://thread/thread-a")
-        page.wait_for_function("document.querySelector('time').textContent.includes(',')")
+        expect(page.locator("time").first).to_contain_text(",")
         self.assertTrue(deliveries.record(identifier)["read_at"])
         page.get_by_label("Note for the agent").fill("After Tuesday")             # the note line is always present
         page.get_by_role("radio", name="Hold for changes", exact=True).check()   # an option is chosen, then sent
@@ -99,13 +127,14 @@ class ReviewPageBrowserTests(unittest.TestCase):
         self.assertEqual((response["type"], response["choice"], response["note"]), ("accepted", "Hold for changes", "After Tuesday"))
         self.fits()
         page.get_by_role("link", name="Review", exact=True).click()
-        expect(page.locator("#deliveries")).to_be_hidden()                 # responded items leave the Open view
+        expect(page.locator("#staff-work")).to_be_hidden()                 # responded items leave the Open view
+        page.set_viewport_size({"width": 1440, "height": 844})
         page.get_by_role("radio", name="Done", exact=True).check()
-        done = page.locator("#deliveries .row")
+        done = page.locator("#staff-work .row")
         expect(done).to_contain_text("Accepted")
         done.get_by_role("button", name="Reopen", exact=True).focus()
         done.get_by_role("button", name="Reopen", exact=True).click()
-        expect(page.locator("#deliveries")).to_be_hidden()
+        expect(page.locator("#staff-work")).to_be_hidden()
         self.assertIsNone(deliveries.record(identifier)["response"])
         events = [(event["type"], event["action"]) for event in UsageEvents(self.root).read()]
         self.assertIn(("page_open", None), events)
@@ -219,7 +248,7 @@ class ReviewPageBrowserTests(unittest.TestCase):
         latest = register(second, render(second), workspace="/project", agent="operator", thread_id="thread-a", root=self.root)
         page = self.page
         page.goto(self.origin + "/")
-        row = page.locator("#operations .row")
+        row = page.locator("#standing .row")
         expect(row).to_have_count(1)
         expect(row).to_have_attribute("data-state", "unread")
         expect(row).to_contain_text("Second version.")
@@ -233,12 +262,12 @@ class ReviewPageBrowserTests(unittest.TestCase):
         expect(page.locator(".version-notice")).to_contain_text("You are reading version 1 of 2")
         expect(page.locator(".assessment")).to_have_text("First version.")
         page.get_by_role("link", name="Review", exact=True).click()
-        expect(page.locator("#operations .row")).to_have_attribute("data-state", "read")
+        expect(page.locator("#standing .row")).to_have_attribute("data-state", "read")
         page.goto(self.origin + "/reports/" + latest)
         page.get_by_role("button", name="Dismiss", exact=True).click()
-        expect(page.get_by_role("button", name="Restore to Review", exact=True)).to_be_visible()
+        expect(page.get_by_role("button", name="Reopen", exact=True)).to_be_visible()
         page.goto(self.origin + "/")
-        expect(page.locator("#operations")).to_be_hidden()
+        expect(page.locator("#standing")).to_be_hidden()
         self.assertEqual(self.failures, [])
 
     def test_quiet_operations_remain_reachable_and_search_opens_the_disclosure(self):
@@ -248,7 +277,7 @@ class ReviewPageBrowserTests(unittest.TestCase):
             register(report, render(report), workspace="/project", agent=state, root=self.root)
         page = self.page
         page.goto(self.origin + "/")
-        expect(page.locator("#operations .row")).to_have_count(5)
+        expect(page.locator("#standing .row")).to_have_count(5)
         group = page.locator(".operation-disclosure")
         expect(group).not_to_have_attribute("open", "")
         expect(page.get_by_role("link", name="Unread: Operation blocked · Blocked", exact=True)).to_be_visible()
@@ -348,7 +377,7 @@ document.getElementById("grow").onclick = () => {{ document.getElementById("cont
         page.evaluate("window.postMessage({type: 'status:resize', height: 5000}, '*')")                 # not from the item's frame: ignored
         page.evaluate("window.postMessage({type: 'status:propose', action: 'accept'}, '*')")
         document.locator("#grow").click()
-        page.wait_for_function("document.getElementById('embedded-document').offsetHeight === 20000")   # clamped
+        expect(host).to_have_css("height", "20000px")                               # clamped
         self.assertGreaterEqual(before, 900)
         self.assertLess(before, 5000)
         self.fits()
@@ -426,7 +455,7 @@ document.getElementById("grow").onclick = () => {{ document.getElementById("cont
         second = publish_delivery({"title": "Thanksgiving plan", "summary": "Second plan.", "recommended_default": "Book the ham."},
                                   workspace="/project", agent="proactive", key="thanksgiving-plan", root=self.root)
         page.goto(self.origin + "/")
-        row = page.locator("#deliveries .row")
+        row = page.locator("#staff-work .row")
         expect(row).to_have_count(1)                                                 # one row for the delivery, back in Open
         expect(row).to_have_attribute("data-state", "unread")
         expect(row).to_contain_text("Accepted version 1")
@@ -435,22 +464,22 @@ document.getElementById("grow").onclick = () => {{ document.getElementById("cont
         row.locator(".row-title").click()
         expect(page.locator(".version-history summary")).to_have_text("Version 2 of 2")
         expect(page.locator(".response-version")).to_have_text("You accepted version 1; this is version 2.")
-        expect(page.get_by_role("button", name="Change response", exact=True)).to_be_visible()
+        expect(page.get_by_role("button", name="Reopen", exact=True)).to_be_visible()
         expect(page.locator(".recommendation")).to_contain_text("Book the ham.")
         self.fits()
         page.locator(".version-history summary").click()
         page.get_by_role("link", name="Version 1", exact=True).click()
         expect(page.locator(".version-notice")).to_contain_text("You are reading version 1 of 2")
-        expect(page.get_by_role("button", name="Change response", exact=True)).to_have_count(0)      # responses are given on the latest version
+        expect(page.get_by_role("button", name="Reopen", exact=True)).to_have_count(0)      # responses are given on the latest version
         page.get_by_role("link", name="Open the latest version").first.click()
-        page.get_by_role("button", name="Change response", exact=True).click()
+        page.get_by_role("button", name="Reopen", exact=True).click()
         page.get_by_role("button", name="Do it", exact=True).click()
         expect(page.locator(".response-outcome")).to_contain_text("Accepted")
         expect(page.locator(".response-version")).to_have_count(0)
         record = deliveries.record(second)
         self.assertEqual((record["response"]["version"], record["unread"]), (second, False))
         page.get_by_role("link", name="Review", exact=True).click()
-        expect(page.locator("#deliveries")).to_be_hidden()                           # answered and read: it leaves Open
+        expect(page.locator("#staff-work")).to_be_hidden()                           # answered and read: it leaves Open
         self.assertEqual(self.failures, [])
 
     def test_a_report_document_saves_state_for_its_operation_and_cannot_propose_a_response(self):
