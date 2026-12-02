@@ -2,7 +2,7 @@
 // Asks belong to Ribbon Field. This component shows one ask in full and, when this browser is paired with
 // Ribbon Field on the same address, sends the user's resolution straight to Ribbon Field. Nothing is stored here.
 (() => {
-  const {make, time, elapsed, listTitle, fitTitles, addressText, createChoices, createLine, request, measure, destination} = window.StatusControls;
+  const {make, time, elapsed, shortDate, listTitle, fitTitles, addressText, createChoices, createLine, request, measure, destination} = window.StatusControls;
   const LABELS = {answered: "Send", done: "Done", not_done: "Not done", approved: "Approve", declined: "Decline",
                   accepted: "Accept", changes_requested: "Request changes", granted: "Grant", dismissed: "Dismiss"};
   const OUTCOMES = {answered: "Answered", done: "Marked done", not_done: "Marked not done", approved: "Approved", declined: "Declined",
@@ -95,8 +95,9 @@
     const effort = ask.effort_minutes ? `${ask.effort_minutes} min` : "";
     // The line under the title has one order: state words, then what it costs him, then where it comes from.
     const meta = make("p", null, "row-meta"), cost = [kind, effort].filter(Boolean).join(", ");
-    const parts = [ask.blocking && make("span", "Blocking", "flag-blocking"), ask.overdue && make("span", "Overdue", "flag-attention"),
-      ask.stale && make("span", ask.thread_closed ? "Thread closed" : "Agent inactive", "flag-attention"),
+    const parts = [ask.blocking && make("span", "Blocking", "flag-blocking"), (ask.overdue || Date.parse(ask.due_at) < Date.now()) ? make("span", "Overdue", "flag-attention")
+      : ask.due_at && make("span", "Due " + shortDate(ask.due_at), "flag-attention"),
+      (ask.thread_closed || ask.stale) && make("span", ask.thread_closed ? "Thread closed" : "Agent inactive", "ask-lifecycle"),
       ask.replied_at && make("span", "Replied", "flag-needs"), cost && make("span", cost, "flag-needs"),
       within !== "operation" && (ask.thread_title || ask.project_label)].filter(Boolean);
     parts.forEach((part, index) => {
@@ -107,6 +108,9 @@
         meta.append(/^\d{4}-\d{2}-\d{2}$/.test(text) ? make("span", text, "row-date") : text);
       }
     });
+    meta.title = meta.textContent;
+    meta.setAttribute("aria-label", meta.textContent);
+    // Standalone report asks retain their phone age; review uses its fixed age column.
     const age = make("span", null, "row-age");
     age.append(stamp.cloneNode(true));
     if (parts.length) age.append(" · ");

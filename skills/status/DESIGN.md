@@ -60,8 +60,8 @@ The 2026-12-02 ia-layout candidate uses seed
 ruled register and a broad working sheet, with a compact navigation margin.
 The ivory, graphite and system sans visual language is unchanged.
 
-Three places have distinct jobs: **Triage** acts on one item, **Overview**
-scans the open work, and **Index** finds every retained item. Existing
+Three places have distinct jobs: **Triage** acts on one item, **Brief**
+scans the open work, and **All** finds every retained item. Existing
 `mode=triage|brief|all` links map to those places. Triage has a single
 asks-and-decisions queue; prototypes and reads are reached from the other
 places or the queue's native selector. Counts share the queue's definition:
@@ -76,12 +76,14 @@ the viewport; the note and choices remain in the document flow. Full reports
 open beside the response on desktop and replace the sheet on phones, with an
 explicit return. No agent content is injected into the review document.
 
-Overview leads with a compact count register and open asks, then ranked
-work titles and summaries with a route to every full packet. It does not
-repeat complete packets as equal cards. Index uses two independent desktop
-columns for asks and ready work; exploration and standing follow below.
-Phone Index has a compact state row and three labelled native filters,
-without a duplicate section-navigation row. Ask titles always remain whole.
+Brief leads with a compact count register and open asks, then ranked
+work titles and metadata with a route to every full packet. It does not
+repeat complete packets as equal cards. All stacks Needs you, Staff work ready
+for decision, and Prototypes & exploratory
+in the main column, with the Standing register visible beside them in the inset
+rail. Phone All has a sticky counted section index and one Filters disclosure
+for the labelled native controls, with a one-line active summary and Clear.
+Ask titles always remain whole.
 
 ## Palette and typography
 
@@ -90,8 +92,7 @@ neutral near-black canvas (#141416) and slightly lifted graphite surfaces; no
 neutral carries a hue. Primary controls are graphite, inverted in dark mode.
 The one accent is a restrained blue for unread, links and focus. State words
 retain semantic red, amber and green; green appears nowhere else. Text contrast meets WCAG AA on all surfaces.
-No gradient or glow. Shadows are reserved for floating menus and the mobile
-action strip. Typography is the system sans-serif throughout (titles and section headings at
+No gradient, glow, shadow, pill, or tinted panel on the review page. Typography is the system sans-serif throughout (titles and section headings at
 650 weight via --display and --display-weight), monospace for code. Numbers
 request lining and tabular figures. Timestamp subheads are
 15 px semibold sans; section counts are 15 px regular sans on the baseline
@@ -106,7 +107,7 @@ and their 1184 px breakpoint. Review workspace columns begin at 960 px.
 
 ## Layout and hierarchy
 
-- **Triage:** 1120 px desktop container; 232 px queue, 32 px gutter and
+- **Triage:** 1120 px desktop container; 296 px queue, 32 px gutter and
   the remaining width as the working sheet. The queue shows whole titles,
   kind/domain and deadline, without numbering. A neutral edge marks the current
   item; position and Prev/Next are in a single toolbar. The native Queue
@@ -121,7 +122,8 @@ and their 1184 px breakpoint. Review workspace columns begin at 960 px.
   delivery internals keep their own existing layout and trust boundaries.
 - **Phone:** 20 px gutters, 44 px controls, compact text navigation. A sticky
   queue toolbar keeps Prev/Next reachable while reading. The summary precedes
-  the response; Why/Call, measures and changes follow in full. One fixed,
+  the response, with key figures directly above the question; Why/Call and changes
+  follow in full. One fixed,
   full-width neutral action strip holds Do it and Send & Hold. Ask controls
   use the same strip for Send, Snooze and Dismiss. Document bottom padding
   leaves the final content reachable above the strip. The full report fills
@@ -130,28 +132,38 @@ and their 1184 px breakpoint. Review workspace columns begin at 960 px.
   Review resolution radios are chosen before Send; choice alone never sends. The
   note and Reply without resolving remain distinct from resolution. On phones
   controls precede supporting context, all of which stays in the document.
-  The Index starts with all asks collapsed and opens them in place.
-- **Overview:** a date and count register, one Triage action, then standing
-  alerts. Asks and decisions occupy independent columns on desktop; asks
-  lead on phones. Work rows show full titles, metadata and two lines of What;
-  the title opens the complete packet, with Full report available there.
-  Prototypes/reads and the full standing register follow.
-- **Index:** state navigation is Open / Waiting / Later / Done / Everything.
-  Three labelled native selectors filter Domain, Work type and Time available.
-  Asks and Decisions have separate desktop columns so one cannot bury the
-  other. Prototypes & reads, Snoozed and Standing follow across the page.
-  All ask titles and item titles are shown whole. A report or delivery row
-  links to its page. State words alone carry semantic colour. Row quick
-  actions remain on hover/focus; touch users open the item page.
+  All starts with all asks collapsed and opens them in place.
+- **Brief:** a date and inline count register, with one Triage action in a
+  summary no taller than 132 px. The first five asks (plus every blocking ask)
+  lead the left column; ranked
+  decisions lead the right. Each row has a title and one metadata line. Standing
+  alerts (including due dates) and exploration follow the asks in the left column. The first six
+  decisions and first asks have explicit All links to the full lists.
+- **All:** state navigation is Open / Waiting / Later / Done / Everything.
+  Labelled Domain, Work type and Time controls live in a Filters disclosure on
+  phones (visible controls on desktop). The phone index reads Needs you,
+  Decisions, Explore, Standing, with neutral counts and a 2 px ink underline
+  tracking the current section. Repeated section headings are assistive-only.
+  Desktop uses the main column for Needs you, Staff work ready for decision,
+  then Prototypes & exploratory with a closed Older group. Standing occupies
+  the inset rail, with severity groups and a closed On track and done group.
+  Rows use minmax(0, 1fr) plus a 56 px age column. Titles remain complete; meta
+  lines use width ellipsis with full accessible names and tooltips. Quick
+  actions are available on hover/focus; touch users open the item page.
 - **Counts:** Decisions means open, non-standing staff work or decision-bearing
   work. Asks are separate; their sum is the Triage count. Open prototypes/reads
   and standing monitors are separate populations. A query or filter narrows the
-  same population in every place. The complete Index lists every retained
+  same population in every place. The complete All lists every retained
   item in Everything, with quiet standing states disclosed and searchable.
 - **Completion:** a cleared queue says so and offers the remaining reads or
-  Overview. Waiting holds Send & Hold items until a newer version arrives.
+  Brief. Waiting holds Send & Hold items until a newer version arrives.
   Later, Snooze, Absorb and Dismiss retain their established meanings; item
-  actions offer Undo. A short, subtle entry transition respects reduced motion.
+  actions offer Undo and restore the selected item. A thin ink rule tracks queue
+  position. Arrival uses opacity and 4 px translation for 180 ms ease-out when
+  the active item changes; resolution fades an inert departing snapshot while
+  the next item is already usable. Reduced motion disables animations and
+  transitions. An outlined check and “Nothing needs you.” mark a cleared queue.
+  Ribbon Field owns ask resolutions and exposes no reopen operation here.
 - Reports: state and exact As of time (plus quiet `Domain · Work type · ~Xm`
   metadata when present), then unified triage actions in the page navigation on
   the latest version, then the owner's tasks and decisions, followed by the full
@@ -173,6 +185,23 @@ and their 1184 px breakpoint. Review workspace columns begin at 960 px.
   stay within reach in a fixed bottom strip while awaiting a response; the
   document has space below for the strip. Choices align to the first text line.
 
+## Refinement rules
+
+- One ask comparator in every view: Blocking, then overdue/deadline, then newest.
+  Closed threads and inactive agents retain their position with tertiary text.
+  Blocking is the first metadata token, 13 px / 600, and the only red on an ask.
+- Triage queue is 296 px, sticky with its own viewport-bounded scroll. Complete
+  titles use 15/19 px at 500; one 13 px tertiary line shows kind/effort/source or
+  domain/deadline. A two-line title row has a pitch no greater than 84 px.
+  Selection scrolls into view with block nearest on every navigation route.
+- Phone decisions place plain label/value stats directly above the question in
+  three columns and at most two rows, reading left to right. Do it and Send & Hold are equal buttons in the fixed strip;
+  the latter has surface fill and a strong rule outline. The strip has a top
+  hairline and safe-area padding; document padding keeps notes reachable.
+- Updated and routine kind words use tertiary ink. Attention names due,
+  overdue, stale and at-risk states; critical names Blocking and failures;
+  accent marks unread, links and focus. Counts stay neutral.
+
 ## Components and signature
 
 1. Ivory and graphite, system sans, fine rules and a neutral current-item edge.
@@ -191,7 +220,7 @@ content stays sandboxed without allow-same-origin. Only local assets are used.
 
 Agent text, titles, full addresses, provenance, summary and material findings
 are preserved verbatim. No text is shortened without a complete accessible
-reading route. Overview excerpts have a complete reading route through the title; the
+reading route. Brief excerpts have a complete reading route through the title; the
 active packet preserves every passage. Background metadata may be disclosed.
 
 ## Conceptual model
@@ -235,6 +264,13 @@ Undo or Reopen. Reduced motion removes transitions; no information depends on
 animation.
 
 ## Decision record
+
+- 2026-12-02: **Refinement round 2.** Restore owner vocabulary and one blocking-
+  first ask order; compact sticky queue and phone section navigation; put
+  Standing beside the desktop main register; compress Brief into two independent
+  columns; bring phone figures before the question; add immediate decorative
+  progress, arrival, resolution and all-clear feedback. Preserve the winning
+  two-column decision sheet, palette and complete reading routes.
 
 - 2026-12-02: **ia-layout working desk.** Replace competing scope and filter
   chip layers with three clearly named places, a compact queue selector and

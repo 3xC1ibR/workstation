@@ -16,7 +16,7 @@
   let triageActiveKey = null;
   let triageScope = "decisions";
   let triageSplitOpen = false;
-  let lastSheetSrc = "";
+  let lastSheetSrc = "", renderedActiveKey = null, filterDisclosureOpen = false, departingCard = null;
   const draftNotes = new Map();
   const chosenChoices = new Map();
 
@@ -119,7 +119,6 @@
 
   function priorityScore(item, now = Date.now()) {
     if (item.kind === "ask") {
-      if (item.thread_closed) return 12;
       return item.blocking ? 78 : 58;
     }
     let score = 0;
@@ -147,12 +146,37 @@
     return score;
   }
 
+  // Thread lifecycle never changes the owner's ask priority.
+  function compareAsks(a, b) {
+    const blocking = Number(Boolean(b.blocking)) - Number(Boolean(a.blocking));
+    if (blocking) return blocking;
+    const overdue = Number(Boolean(b.overdue || Date.parse(b.deadline || b.due_at) < Date.now()))
+      - Number(Boolean(a.overdue || Date.parse(a.deadline || a.due_at) < Date.now()));
+    if (overdue) return overdue;
+    const deadlineA = Date.parse(a.deadline || a.due_at), deadlineB = Date.parse(b.deadline || b.due_at);
+    const dueA = Number.isFinite(deadlineA) ? deadlineA : Infinity;
+    const dueB = Number.isFinite(deadlineB) ? deadlineB : Infinity;
+    if (dueA !== dueB) return dueA - dueB;
+    return (Date.parse(b.created_at) || 0) - (Date.parse(a.created_at) || 0);
+  }
+
+  function askMeta(item) {
+    const meta = make("span");
+    const parts = [item.blocking ? flag("Blocking", "flag-blocking") : null,
+      item.overdue ? flag("Overdue", "flag-attention") : deadlineFlag(item.deadline || item.due_at),
+      item.thread_closed ? flag("Thread closed", "tone-quiet") : item.stale ? flag("Agent inactive", "tone-quiet") : null,
+      "Ask", item.effort_minutes ? `${item.effort_minutes} min` : null,
+      item.thread_title || item.project_label].filter(Boolean);
+    parts.forEach((part, index) => { if (index) meta.append(" · "); meta.append(part); });
+    return meta;
+  }
+
   function deadlineFlag(deadline) {
     if (!deadline) return null;
     const ms = Date.parse(deadline);
     if (Number.isNaN(ms)) return null;
     const hours = (ms - Date.now()) / 3600e3;
-    if (hours < 0) return flag("Overdue", "flag-blocking");
+    if (hours < 0) return flag("Overdue", "flag-attention");
     if (hours <= 168) return flag("Due " + shortDate(deadline), "flag-attention");
     return null;
   }
@@ -164,7 +188,7 @@
       ? ` version ${item.response_version_number || "earlier"}` : "";
     if (t.type === "accepted") return flag("Accepted" + given, "outcome-accepted");
     if (t.type === "absorbed") return flag("Absorbed" + given, "outcome-accepted");
-    if (t.type === "waiting") return flag("Waiting on agent", "flag-attention");
+    if (t.type === "waiting") return flag("Waiting on agent", "tone-quiet");
     if (t.type === "later") return flag("Later", "flag-state");
     if (t.type === "snoozed") return flag("Snoozed until " + shortDate(t.snooze_until), "flag-state");
     if (t.type === "dismissed") return flag("Dismissed" + given, "outcome-dismissed");
@@ -299,6 +323,8 @@
     if (parts.length) {
       const details = make("p", null, "row-meta");
       parts.forEach((part, index) => { if (index) details.append(" · "); details.append(part); });
+      details.title = details.textContent;
+      details.setAttribute("aria-label", details.textContent);
       main.append(details);
     }
     const marker = make("span", null, "marker"); marker.setAttribute("aria-hidden", "true");
@@ -356,7 +382,7 @@
       const due = deadlineFlag(item.deadline);
       if (due) flags.push(due);
       if (item.interactive) flags.push(flag("Interactive", "row-domain"));
-      if (item.surprisal_diff) flags.push(flag("Updated", "flag-attention"));
+      if (item.surprisal_diff) flags.push(flag("Updated", "tone-quiet"));
     }
     if (domainWord) flags.push(domainWord);
 
@@ -380,6 +406,7 @@
   }
 
   function askChanged(message, id) {
+    animateResolution(`ask-${id}`);
     review.asks.asks = review.asks.asks.filter(ask => ask.id !== id);
     signature = ""; render(); notice(message); load(true);
   }
@@ -396,11 +423,10 @@
   function computeTriageQueue(allItems, asks, query) {
     const openItems = allItems
       .filter(item => itemBucket(item) === "open" && item.work_type !== "standing" && itemMatchesFilters(item, query));
-    const askItems = asks.map(a => ({...a, kind: "ask", received_at: a.created_at}));
-    const decisionQueue = [
-      ...openItems.filter(isActionable),
-      ...askItems,
-    ].sort((a, b) => (priorityScore(b) - priorityScore(a)) || ((Date.parse(b.received_at) || 0) - (Date.parse(a.received_at) || 0)));
+    const askItems = [...asks].sort(compareAsks).map(a => ({...a, kind: "ask", received_at: a.created_at}));
+    const decisions = openItems.filter(isActionable).sort((a, b) => (priorityScore(b) - priorityScore(a))
+      || ((Date.parse(b.received_at) || 0) - (Date.parse(a.received_at) || 0)));
+    const decisionQueue = [...askItems, ...decisions];
     const fullOpenQueue = [
       ...decisionQueue,
       ...openItems.filter(item => !decisionQueue.includes(item))
@@ -427,7 +453,7 @@
     setMode("triage");
   }
 
-  async function sendAndHoldFromTriage(item, queue, currentIdx) {
+  async function sendAndHoldFromTriage(item) {
     const key = itemKey(item);
     if (pending.has(key)) return;
     const text = (draftNotes.get(key) || "").trim();
@@ -441,7 +467,6 @@
       failure("This item has no linked Ribbon Field conversation.");
       return;
     }
-    const nextItem = queue[currentIdx + 1] || queue[currentIdx - 1] || null;
     await change(key, async () => {
       await sendItemMessage({
         kind: item.kind === "delivery" ? "delivery" : "report",
@@ -456,7 +481,6 @@
         await request("/api/operation-triage", {id: item.latest, action: "hold", note: text});
       }
       draftNotes.delete(key);
-      if (nextItem) triageActiveKey = itemKey(nextItem);
     }, "Sent to agent & moved to Waiting.", () => (item.kind === "delivery" ? respond(item, "reopen") : triageOperation(item, "reopen")));
   }
 
@@ -483,9 +507,12 @@
       element("triage-split-pane").hidden = true;
       root.dataset.splitOpen = "false";
       const emptyBox = make("div", null, "triage-empty-card");
+      const check = make("span", "✓", "queue-clear-check"); check.setAttribute("aria-hidden", "true");
+      emptyBox.append(check);
+      renderedActiveKey = null;
       if (triageScope === "decisions" && fullOpenQueue.length > 0) {
         emptyBox.append(
-          make("h2", "All decisions and asks cleared"),
+          make("h2", "Nothing needs you."),
           make("p", `${plural(fullOpenQueue.length, "prototype or read", "prototypes & reads")} remain open if you want to browse them.`)
         );
         const switchBtn = make("button", `Browse ${fullOpenQueue.length} prototypes & reads →`, "primary");
@@ -494,15 +521,14 @@
         emptyBox.append(switchBtn);
       } else {
         emptyBox.append(
-          make("h2", "Triage queue is clear"),
-          make("p", "Nothing is waiting on a decision right now.")
+          make("h2", "Nothing needs you.")
         );
-        const briefBtn = make("button", "Open Overview", "quiet");
+        const briefBtn = make("button", "Open Brief", "quiet");
         briefBtn.type = "button";
         briefBtn.onclick = () => setMode("brief");
         emptyBox.append(briefBtn);
       }
-      element("triage-card-host").replaceChildren(emptyBox);
+      replaceActiveCard(emptyBox);
       return decisionQueue.length;
     }
 
@@ -522,7 +548,10 @@
     nextBtn.type = "button"; nextBtn.disabled = currentIdx >= queue.length - 1;
     nextBtn.onclick = () => stepTriage(queue, 1);
     navInfo.append(prevBtn, posLabel, nextBtn);
-    toolbar.replaceChildren(scopeGroup, navInfo);
+    const progress = make("progress", null, "queue-progress");
+    progress.max = queue.length; progress.value = currentIdx + 1;
+    progress.setAttribute("aria-label", "Queue position");
+    toolbar.replaceChildren(scopeGroup, navInfo, progress);
 
     // Queue Rail (Desktop)
     const rail = element("triage-rail");
@@ -530,23 +559,35 @@
     queue.forEach(entry => {
       const k = itemKey(entry);
       const li = make("li", null, "triage-rail-item" + (k === activeKey ? " is-active" : ""));
+      li.dataset.key = k;
       const btn = make("button", null, "triage-rail-btn");
       btn.type = "button";
       btn.onclick = () => { triageActiveKey = k; render(); window.scrollTo({top: 0}); };
       if (k === activeKey) btn.setAttribute("aria-current", "true");
       const titleSpan = make("span", entry.title, "triage-rail-title");
       const metaSpan = make("span", null, "triage-rail-meta");
-      const dom = entry.kind === "ask" ? "Ask" : (DOMAINS[entry.domain] || "Item");
-      metaSpan.append(dom);
-      if (entry.deadline) {
-        const df = deadlineFlag(entry.deadline);
-        if (df) metaSpan.append(" · ", df);
+      if (entry.kind === "ask") metaSpan.append(askMeta(entry));
+      else {
+        metaSpan.append(DOMAINS[entry.domain] || "Item");
+        const due = deadlineFlag(entry.deadline);
+        if (due) metaSpan.append(" · ", due);
+        else if (entry.total_minutes) metaSpan.append(` · ${entry.total_minutes} min`);
       }
+      metaSpan.title = metaSpan.textContent;
+      metaSpan.setAttribute("aria-label", metaSpan.textContent);
       btn.append(titleSpan, metaSpan);
       li.append(btn);
       railList.append(li);
     });
-    rail.replaceChildren(make("p", "j / k  Navigate · i  Report", "queue-shortcuts"), railList);
+    const previousScroll = rail.querySelector("ol")?.scrollTop || 0;
+    rail.replaceChildren(railList);
+    railList.scrollTop = previousScroll;
+    const selected = railList.querySelector('[aria-current="true"]');
+    requestAnimationFrame(() => {
+      if (selected?.isConnected && rail.getClientRects().length) selected.scrollIntoView({block: "nearest"});
+    });
+    const activeChanged = activeKey !== renderedActiveKey;
+    renderedActiveKey = activeKey;
 
     // Active Card
     const cardHost = element("triage-card-host");
@@ -558,8 +599,9 @@
       const builtAsk = askRow(active, {defaultOpen: true});
       askMount.append(builtAsk);
       card.classList.add("triage-ask-card");
+      if (activeChanged) card.classList.add("is-arriving");
       card.append(askMount);
-      cardHost.replaceChildren(card);
+      replaceActiveCard(card);
       element("triage-split-pane").hidden = true;
       root.dataset.splitOpen = "false";
       return decisionQueue.length;
@@ -567,6 +609,7 @@
 
     const disabled = pending.has(activeKey);
     const card = make("article", null, "triage-card");
+    if (activeChanged) card.classList.add("is-arriving");
 
     // 1. Clean 1-line Header
     const header = make("header", null, "triage-card-header");
@@ -603,6 +646,11 @@
 
     // 4. Unified Decision & Steer Controls
     const actionPanel = make("section", null, "triage-action-panel");
+    const stats = packet.querySelector(".spine-stats");
+    if (stats) {
+      const phoneStats = stats.cloneNode(true); phoneStats.classList.add("phone-stats");
+      actionPanel.append(phoneStats);
+    }
     const pd = active.kind === "operation" ? active.primary_decision : null;
     const questionText = active.kind === "delivery" ? active.decision?.question : pd?.question;
     if (questionText) {
@@ -613,12 +661,12 @@
     if (rev || conf) {
       const riskLine = make("p", null, "decision-meta");
       if (rev && REVERSIBILITY_WORDS[rev]) {
-        const rSpan = make("span", REVERSIBILITY_WORDS[rev], rev === "irreversible" ? "tone-critical" : rev === "costly" ? "tone-attention" : "tone-quiet");
+        const rSpan = make("span", REVERSIBILITY_WORDS[rev], "tone-quiet");
         riskLine.append(rSpan);
       }
       if (conf && CONFIDENCE_WORDS[conf]) {
         if (riskLine.childNodes.length) riskLine.append(" · ");
-        riskLine.append(make("span", CONFIDENCE_WORDS[conf], conf === "low" ? "tone-attention" : "tone-quiet"));
+        riskLine.append(make("span", CONFIDENCE_WORDS[conf], "tone-quiet"));
       }
       actionPanel.append(riskLine);
     }
@@ -650,8 +698,8 @@
       const nextKey = nextInQueue ? itemKey(nextInQueue) : null;
       const succeeded = await fn();
       if (succeeded !== false) {
-        if (nextKey) triageActiveKey = nextKey;
-        render(); window.scrollTo({top: 0});
+        if (nextKey && triageActiveKey !== nextKey) { triageActiveKey = nextKey; render(); }
+        window.scrollTo({top: 0});
       }
     };
     const act = (action, extra = {}) => {
@@ -682,7 +730,7 @@
       const holdBtn = make("button", "Send & Hold", choices.length ? "secondary" : "primary");
       holdBtn.type = "button"; holdBtn.disabled = disabled;
       holdBtn.title = "Send your note to the agent in Ribbon Field and hold out of Open until updated";
-      holdBtn.onclick = () => sendAndHoldFromTriage(active, queue, currentIdx);
+      holdBtn.onclick = () => sendAndHoldFromTriage(active);
       btnRow.append(holdBtn);
     }
     const inspectBtn = make("button", triageSplitOpen ? "Hide full report" : (active.interactive ? "Open interactive & report ↗" : "Full report ↗"), "quiet inspect-toggle");
@@ -721,7 +769,7 @@
     header.append(summary);
     card.append(actionPanel);
     if (!typingInCard) {
-      cardHost.replaceChildren(card);
+      replaceActiveCard(card);
     }
 
     // 5. Full-Width Split Sheet (#triage-split-pane)
@@ -753,7 +801,7 @@
     return decisionQueue.length;
   }
 
-  // Overview and triage use the same partition, so their counts reconcile.
+  // Brief and Triage share the same queue and ranked decisions.
   function renderBriefMode(allItems, asks, query) {
     const container = element("mode-brief");
     const {decisionQueue, fullOpenQueue} = computeTriageQueue(allItems, asks, query);
@@ -763,67 +811,61 @@
     const waiting = allItems.filter(item => itemBucket(item) === "waiting" && itemMatchesFilters(item, query)).length;
     const hero = make("header", null, "overview-header");
     hero.append(make("p", new Date().toLocaleDateString(undefined, {weekday: "long", month: "short", day: "numeric"}), "brief-kicker"));
-    const counts = make("div", null, "overview-counts");
-    for (const [count, label] of [[asks.length, "Asks"], [decisions.length, "Decisions"], [explore.length, "Prototypes & reads"], [waiting, "Waiting"]]) {
-      const entry = make("div"); entry.append(make("strong", String(count)), make("span", label)); counts.append(entry);
-    }
+    const counts = make("p", `${asks.length} asks · ${decisions.length} decisions · ${explore.length} explore · ${waiting} waiting`, "overview-counts");
     const start = make("button", decisionQueue.length ? `Triage ${decisionQueue.length} items →` : "All clear", "primary");
     start.type = "button"; start.disabled = !decisionQueue.length;
-    start.onclick = () => { triageScope = "decisions"; setMode("triage"); window.scrollTo({top: 0}); };
+    start.onclick = () => { triageActiveKey = null; triageScope = "decisions"; setMode("triage"); window.scrollTo({top: 0}); };
     hero.append(counts, start);
-    const sections = [hero];
-    const alerts = standing.filter(item => ["blocked", "off_track", "at_risk"].includes(item.state) || item.probe?.alert);
-    if (alerts.length) {
-      const strip = make("aside", null, "overview-alerts"); strip.setAttribute("aria-label", "Standing alerts");
-      for (const item of alerts) {
-        const link = make("a", null, "overview-alert"); link.href = itemHref(item);
-        link.append(flag(STATE_WORDS[item.state] || "Attention", "flag-attention"), make("span", item.title));
-        const due = deadlineFlag(item.deadline); if (due) link.append(due);
-        strip.append(link);
-      }
-      sections.push(strip);
-    }
-    const addSection = (label, items, kind) => {
+    const left = make("div", null, "brief-column"), right = make("div", null, "brief-column");
+    const addSection = (parent, label, items, kind, limit = items.length) => {
       if (!items.length) return;
       const section = make("section", null, "overview-section overview-" + kind);
       section.append(make("h2", `${label} · ${items.length}`, "brief-heading"));
       const list = make("ol", null, "overview-list");
-      for (const item of items) {
+      for (const item of items.slice(0, limit)) {
         const entry = make("li", null, "overview-entry");
         const button = make("button", null, "overview-open"); button.type = "button";
         button.onclick = () => { openItemInTriage(item); window.scrollTo({top: 0}); };
         const title = make("span", item.title, "overview-title");
         const meta = make("span", null, "overview-meta");
-        if (item.kind === "ask") {
-          if (item.blocking) meta.append(flag("Blocking", "flag-blocking"), " · ");
-          meta.append(item.thread_title || item.project_label || "Ask");
-        } else {
+        if (item.kind === "ask") meta.append(askMeta(item));
+        else {
           if (DOMAINS[item.domain]) meta.append(DOMAINS[item.domain]);
           const due = deadlineFlag(item.deadline); if (due) meta.append(" · ", due);
-          if (item.total_minutes) meta.append(` · ~${item.total_minutes}m`);
+          if (item.total_minutes) meta.append(` · ${item.total_minutes} min`);
         }
+        meta.title = meta.textContent; meta.setAttribute("aria-label", meta.textContent);
         button.append(title, meta, make("span", "→", "overview-arrow"));
-        entry.append(button);
-        if (kind !== "asks") {
-          const summary = item.spine?.what || item.summary;
-          if (summary) entry.append(packetText("p", summary, "overview-summary"));
-
-        }
-        list.append(entry);
+        entry.append(button); list.append(entry);
       }
-      section.append(list); sections.push(section);
+      section.append(list);
+      if (items.length > limit) {
+        const link = make("a", `All ${items.length} ${kind === "decisions" ? "decisions" : kind === "asks" ? "asks" : "exploratory items"}`, "overview-all");
+        link.href = `${base}/?mode=all#${kind === "decisions" ? "staff-work" : kind === "asks" ? "asks" : "explore"}`;
+        section.append(link);
+      }
+      parent.append(section);
     };
-    addSection("Asks", decisionQueue.filter(item => item.kind === "ask"), "asks");
-    addSection("Decisions", decisions, "decisions");
-    addSection("Prototypes & reads", explore, "explore");
-    if (standing.length) {
+    addSection(left, "Needs you", decisionQueue.filter(item => item.kind === "ask"), "asks", Math.max(5, asks.filter(item => item.blocking).length));
+    const alerts = standing.filter(item => ["blocked", "off_track", "at_risk"].includes(item.state) || item.probe?.alert);
+    if (alerts.length) {
       const section = make("section", null, "overview-section overview-standing");
-      section.append(make("h2", `Standing · ${standing.length}`, "brief-heading"));
-      const list = make("ol", null, "rows");
-      fill(list, standing.sort((a, b) => priorityScore(b) - priorityScore(a)), item => unifiedRow(item));
-      section.append(list); sections.push(section);
+      section.setAttribute("aria-label", "Standing alerts");
+      section.append(make("h2", "Standing", "brief-heading"));
+      for (const item of alerts) {
+        const link = make("a", null, "overview-alert"); link.href = itemHref(item);
+        link.append(flag(STATE_WORDS[item.state] || "At risk", "flag-attention"), make("span", item.title));
+        const due = deadlineFlag(item.deadline);
+        if (due) link.append(due);
+        link.title = [STATE_WORDS[item.state], item.title, due?.textContent].filter(Boolean).join(" · ");
+        link.setAttribute("aria-label", link.title);
+        section.append(link);
+      }
+      left.append(section);
     }
-    container.replaceChildren(...sections);
+    addSection(left, "Prototypes & exploratory", explore, "explore", 3);
+    addSection(right, "Staff work ready for decision", decisions, "decisions", 6);
+    container.replaceChildren(hero, left, right);
   }
 
   // --- ALL STREAMS RENDERER ---
@@ -909,12 +951,22 @@
     const domainGroup = makeGroup("Domain", Object.entries(DOMAINS), filters.domain, value => { filters.domain = value; });
     const typeGroup = makeGroup("Work type", Object.entries(WORK_TYPES), filters.workType, value => { filters.workType = value; });
     const timeGroup = makeGroup("Time available", [[5, "≤ 5m"], [15, "≤ 15m"]], filters.maxMinutes, value => { filters.maxMinutes = value; });
-    const children = [domainGroup, typeGroup, timeGroup];
-    if (filters.domain || filters.workType || filters.maxMinutes) {
+    const active = [DOMAINS[filters.domain], WORK_TYPES[filters.workType], filters.maxMinutes ? `≤ ${filters.maxMinutes}m` : null].filter(Boolean);
+    const disclosure = make("details", null, "filter-disclosure");
+    const trigger = make("summary", `Filters${active.length ? ` · ${active.length}` : ""}`);
+    const controls = make("div", null, "filter-controls");
+    controls.append(domainGroup, typeGroup, timeGroup);
+    disclosure.append(trigger, controls);
+    disclosure.open = !matchMedia("(max-width: 640px)").matches || filterDisclosureOpen;
+    disclosure.ontoggle = () => { if (disclosure.isConnected && matchMedia("(max-width: 640px)").matches) filterDisclosureOpen = disclosure.open; };
+    const children = [disclosure];
+    if (active.length) {
+      const summary = make("div", null, "filter-summary");
+      const text = make("span", active.join(" · ")); text.title = text.textContent;
       const clear = make("button", "Clear", "quiet filter-clear");
       clear.type = "button";
       clear.onclick = () => { filters.domain = filters.workType = filters.maxMinutes = null; syncUrl(); render(); };
-      children.push(clear);
+      summary.append(text, clear); children.push(summary);
     }
     bar.replaceChildren(...children);
   }
@@ -950,7 +1002,7 @@
     const matchingAsks = review.asks.asks.filter(ask => !filters.domain && !filters.workType &&
       (!filters.maxMinutes || (ask.effort_minutes || 1) <= filters.maxMinutes) &&
       matches(query, ask.title, ask.detail, ask.context, ask.unblocks, ask.project_label, ask.thread_title))
-      .sort((a, b) => priorityScore({...b, kind: "ask"}) - priorityScore({...a, kind: "ask"}) || Date.parse(b.created_at) - Date.parse(a.created_at));
+      .sort(compareAsks);
     const {decisionQueue} = computeTriageQueue(allItems, matchingAsks, query);
     const countBadge = element("mode-triage-count");
     countBadge.textContent = String(decisionQueue.length);
@@ -1052,11 +1104,43 @@
     } catch (error) { if (current === revision) failure(error.message); }
   }
 
+  function replaceActiveCard(card) {
+    const host = element("triage-card-host");
+    const existingDeparture = host.querySelector(".is-departing");
+    host.replaceChildren(card);
+    const snapshot = departingCard || existingDeparture;
+    departingCard = null;
+    if (snapshot) {
+      host.append(snapshot);
+      snapshot.addEventListener("animationend", () => snapshot.remove(), {once: true});
+      snapshot.addEventListener("animationcancel", () => snapshot.remove(), {once: true});
+    }
+  }
+
+  function animateResolution(key) {
+    if (mode() !== "triage" || key !== triageActiveKey || matchMedia("(prefers-reduced-motion: reduce)").matches) return;
+    const card = element("triage-card-host").firstElementChild;
+    if (!card) return;
+    const snapshot = card.cloneNode(true);
+    snapshot.querySelectorAll("[id], [name]").forEach(node => { node.removeAttribute("id"); node.removeAttribute("name"); });
+    snapshot.removeAttribute("id"); snapshot.classList.remove("is-arriving");
+    snapshot.classList.add("is-departing"); snapshot.inert = true; snapshot.setAttribute("aria-hidden", "true");
+    departingCard = snapshot;
+  }
+
   async function change(key, action, message, reverse) {
     if (pending.has(key)) return;
     pending.add(key); revision += 1; render();
+    const queue = [...element("triage-rail").querySelectorAll(".triage-rail-item")];
+    const index = queue.findIndex(row => row.querySelector('[aria-current="true"]'));
+    const nextKey = (queue[index + 1] || queue[index - 1])?.dataset.key;
     let succeeded = false, actionError = "";
-    try { await action(); succeeded = true; failure(""); if (message) notice(message, reverse); }
+    try { await action(); succeeded = true; if (message) {
+      animateResolution(key);
+      if (key === triageActiveKey && nextKey) triageActiveKey = nextKey;
+    } failure(""); if (message) notice(message, reverse ? async () => {
+      await reverse(); triageActiveKey = key; render();
+    } : null); }
     catch (error) { actionError = error.message; }
     finally { pending.delete(key); signature = ""; await load(); }
     if (actionError) failure(actionError);
@@ -1133,7 +1217,7 @@
     const matchingAsks = review.asks.asks.filter(ask => !filters.domain && !filters.workType &&
       (!filters.maxMinutes || (ask.effort_minutes || 1) <= filters.maxMinutes) &&
       matches(query, ask.title, ask.detail, ask.context, ask.unblocks, ask.project_label, ask.thread_title))
-      .sort((a, b) => priorityScore({...b, kind: "ask"}) - priorityScore({...a, kind: "ask"}) || Date.parse(b.created_at) - Date.parse(a.created_at));
+      .sort(compareAsks);
     const {decisionQueue, fullOpenQueue} = computeTriageQueue(allItems, matchingAsks, query);
     const queue = triageScope === "all_open" ? fullOpenQueue : decisionQueue;
     if (event.key === "j" || event.key === "ArrowRight") {
@@ -1178,6 +1262,13 @@
   };
   addEventListener("scroll", updateSection, {passive: true});
   addEventListener("resize", updateSection);
-  load().then(updateSection);
+  matchMedia("(max-width: 640px)").addEventListener("change", renderFilters);
+  load().then(() => {
+    if (mode() === "all" && location.hash) {
+      const section = element(location.hash.slice(1));
+      if (section && !section.hidden) section.scrollIntoView({block: "start"});
+    }
+    updateSection();
+  });
   measure({type: "page_open", view: "review"});
 })();

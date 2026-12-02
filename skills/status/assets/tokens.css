@@ -63,11 +63,20 @@
 
 /* ia-layout: review geometry, neutral surfaces and motion. */
 :root {
-  --queue-width: 232px; --workspace-gap: 32px; --inspector-response: 380px;
+  --queue-width: 296px; --workspace-gap: 32px; --inspector-response: 380px;
   --workspace-height: calc(100dvh - 180px); --inspector-height: calc(100dvh - 172px);
   --workspace-minimum: 480px; --summary-width: 760px; --overview-label: 100px;
   --workspace-heading: 22px; --review-top: 24px; --review-body: 15px;
   --review-enter: 180ms; --review-easing: cubic-bezier(.2, .7, .3, 1);
   --phone-action-bottom: 12px; --phone-action-space: 100px;
   --layer-response: 2; --layer-inspector: 3;
+}
+
+/* Refinement round 2: fixed register geometry and restrained feedback. */
+:root {
+  --queue-title-leading: 19px; --queue-sticky-top: 16px;
+  --queue-height: calc(100vh - 172px); --queue-progress-height: 2px;
+  --review-arrival: 4px; --review-departure: -4px;
+  --review-easing: ease-out; --brief-column-gap: 48px;
+  --clear-check-size: 44px; --assistive-size: 1px;
 }
