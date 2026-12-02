@@ -81,8 +81,9 @@
   };
 
   // Build one ask row. `changed(message)` is called after Ribbon Field accepts a resolution or a snooze.
-  function createAskRow(ask, {changed, publicUrl, within}) {
+  function createAskRow(ask, {changed, publicUrl, within, defaultOpen = false}) {
     const state = draft(ask.id), item = make("li", null, "row ask");
+    if (defaultOpen && !state.open) state.open = true;
     item.dataset.key = "ask-" + ask.id; item.dataset.kind = "ask"; item.dataset.state = ask.blocking ? "blocking" : "waiting";
     const marker = make("span", null, "marker"); marker.setAttribute("aria-hidden", "true");
     const main = make("div", null, "row-main"), toggle = make("button", null, "ask-toggle");

@@ -373,7 +373,7 @@
     review.asks.asks = review.asks.asks.filter(ask => ask.id !== id);
     signature = ""; render(); notice(message); load(true);
   }
-  const askRow = ask => window.StatusAsks.createAskRow(ask, {changed: askChanged, publicUrl: review.public_url});
+  const askRow = (ask, extra = {}) => window.StatusAsks.createAskRow(ask, {changed: askChanged, publicUrl: review.public_url, ...extra});
 
   function fill(list, items, build) {
     const focused = document.activeElement?.closest?.(".row"), focusKey = list.contains(focused) && focused.dataset.key;
@@ -552,10 +552,7 @@
       if (active.created_at) metaLine.append(" · ", stamp(active.created_at));
       header.append(metaLine);
       const askMount = make("ol", null, "rows triage-ask-mount");
-      const builtAsk = askRow(active);
-      builtAsk.dataset.open = "true";
-      const detail = builtAsk.querySelector(".ask-detail");
-      if (detail) detail.hidden = false;
+      const builtAsk = askRow(active, {defaultOpen: true});
       askMount.append(builtAsk);
       card.append(header, askMount);
       cardHost.replaceChildren(card);
