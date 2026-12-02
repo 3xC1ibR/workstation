@@ -22,7 +22,6 @@ from directory_store import (
     DirectoryError,
     DirectoryStore,
     default_state_home,
-    default_status_inbox,
 )
 
 
@@ -32,7 +31,6 @@ def build_parser() -> argparse.ArgumentParser:
         description="Publish, register, and manage personal web applications on this workstation.",
     )
     parser.add_argument("--state-home", default=str(default_state_home()), help="Directory for registry, hosted sites, and state.")
-    parser.add_argument("--status-inbox", default=str(default_status_inbox()), help="Status skill inbox path for interactive document discovery.")
     subparsers = parser.add_subparsers(dest="command", required=True)
 
     pub = subparsers.add_parser("publish", help="Publish a static HTML file or directory onto the personal application host.")
@@ -42,7 +40,7 @@ def build_parser() -> argparse.ArgumentParser:
     pub.add_argument("--summary", default="", help="Concise description.")
     pub.add_argument("--category", default="utility", help="Category label.")
     pub.add_argument("--pin", action="store_true", help="Pin to the top of the directory.")
-    pub.add_argument("--thread-id", default=None, help="Originating Ribbon Field thread identifier.")
+    pub.add_argument("--thread-id", default=None, help="Originating session thread identifier.")
 
     reg = subparsers.add_parser("register", help="Register a backend-served web application.")
     reg.add_argument("identifier", help="Stable lowercase slug (letters, digits, hyphens).")
@@ -54,14 +52,7 @@ def build_parser() -> argparse.ArgumentParser:
     reg.add_argument("--summary", default="", help="Concise description.")
     reg.add_argument("--category", default="service", help="Category label.")
     reg.add_argument("--pin", action="store_true", help="Pin to the top of the directory.")
-    reg.add_argument("--thread-id", default=None, help="Originating Ribbon Field thread identifier.")
-
-    promote = subparsers.add_parser("promote", help="Promote an interactive HTML document from Status into a hosted application.")
-    promote.add_argument("status_item", help="Status delivery/report identifier, key, or canonical status ID.")
-    promote.add_argument("--id", dest="identifier", default=None, help="Target application slug.")
-    promote.add_argument("--title", default=None, help="Optional display title override.")
-    promote.add_argument("--summary", default="", help="Optional summary override.")
-    promote.add_argument("--no-pin", action="store_true", help="Do not automatically pin the promoted application.")
+    reg.add_argument("--thread-id", default=None, help="Originating session thread identifier.")
 
     lst = subparsers.add_parser("list", help="List discovered and registered applications.")
     lst.add_argument("--json", action="store_true", help="Emit full catalog JSON.")
@@ -69,7 +60,7 @@ def build_parser() -> argparse.ArgumentParser:
 
     for action in ("pin", "unpin", "archive", "unarchive", "remove"):
         sub = subparsers.add_parser(action, help=f"{action.capitalize()} an application by identifier.")
-        sub.add_argument("identifier", help="Application identifier (for example 'mandarin', 'tailnet:films', or 'status:delivery:...').")
+        sub.add_argument("identifier", help="Application identifier (for example 'mandarin' or 'tailnet:films').")
 
     for svc in ("serve", "start", "install", "status"):
         sub = subparsers.add_parser(svc, help=f"{svc.capitalize()} the personal applications HTTP service.")
@@ -107,8 +98,7 @@ def main(argv: list[str] | None = None) -> int:
     parser = build_parser()
     args = parser.parse_args(argv)
     root = Path(args.state_home).expanduser().resolve()
-    status_inbox = Path(args.status_inbox).expanduser().resolve()
-    store = DirectoryStore(root, status_inbox=status_inbox, self_port=DEFAULT_PORT)
+    store = DirectoryStore(root, self_port=DEFAULT_PORT)
 
     try:
         if args.command == "publish":
@@ -140,23 +130,12 @@ def main(argv: list[str] | None = None) -> int:
             print(json.dumps({"application": entry, **format_urls(store, entry)}, indent=2, ensure_ascii=False))
             return 0
 
-        if args.command == "promote":
-            entry = store.promote_status_item(
-                args.status_item,
-                identifier=args.identifier,
-                title=args.title,
-                summary=args.summary,
-                pin=not args.no_pin,
-            )
-            print(json.dumps({"application": entry, **format_urls(store, entry)}, indent=2, ensure_ascii=False))
-            return 0
-
         if args.command == "list":
             data = store.catalog(base_origin=store.saved_public_url() or f"http://127.0.0.1:{DEFAULT_PORT}", fresh=True)
             if args.json:
                 print(json.dumps(data, indent=2, ensure_ascii=False))
                 return 0
-            sections = [("Pinned", data["pinned"]), ("Active", data["active"]), ("From Status", data["documents"])]
+            sections = [("Pinned", data["pinned"]), ("Active", data["active"])]
             if args.all:
                 sections.append(("Offline & Archived", data["inactive"]))
             for heading, items in sections:

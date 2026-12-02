@@ -5,10 +5,12 @@ from __future__ import annotations
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import json
 from pathlib import Path
+import subprocess
 import sys
 import tempfile
 import threading
 import unittest
+from unittest import mock
 import urllib.error
 import urllib.request
 
@@ -17,7 +19,7 @@ if str(SCRIPTS_DIR) not in sys.path:
     sys.path.insert(0, str(SCRIPTS_DIR))
 
 from directory_server import make_server, render_pwa_icon_png
-from directory_store import DirectoryError, DirectoryStore
+from directory_store import DirectoryError, DirectoryStore, read_tailscale_serve_config
 import personal_applications
 
 
@@ -38,19 +40,12 @@ class DirectoryStoreTests(unittest.TestCase):
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()
         self.root = Path(self.tmp.name) / "state"
-        self.status_inbox = Path(self.tmp.name) / "status-inbox"
-        self.status_inbox.mkdir(parents=True)
-        (self.status_inbox / "viewer").mkdir(parents=True)
-        (self.status_inbox / "viewer" / "configuration.json").write_text(
-            json.dumps({"public_url": "https://workstation.tailnet.ts.net/status"}),
-            encoding="utf-8",
-        )
 
     def tearDown(self):
         self.tmp.cleanup()
 
     def test_publish_single_html_and_state_persistence(self):
-        store = DirectoryStore(self.root, status_inbox=self.status_inbox, tailscale_reader=lambda: {})
+        store = DirectoryStore(self.root, tailscale_reader=lambda: {})
         html_file = Path(self.tmp.name) / "events.html"
         html_file.write_text("<!doctype html><title>Weekend Events</title><h1>Events</h1>", encoding="utf-8")
 
@@ -70,7 +65,7 @@ class DirectoryStoreTests(unittest.TestCase):
         self.assertEqual(loaded["state"], {"favorites": ["jazz"]})
 
     def test_publish_rejects_invalid_identifier_and_missing_index(self):
-        store = DirectoryStore(self.root, status_inbox=self.status_inbox, tailscale_reader=lambda: {})
+        store = DirectoryStore(self.root, tailscale_reader=lambda: {})
         empty_dir = Path(self.tmp.name) / "empty"
         empty_dir.mkdir()
         with self.assertRaises(DirectoryError):
@@ -78,62 +73,12 @@ class DirectoryStoreTests(unittest.TestCase):
         with self.assertRaises(DirectoryError):
             store.publish_static("valid-slug", empty_dir)
 
-    def test_tailscale_and_status_discovery_deduplication_and_promotion(self):
-        # Create two versions of a Status delivery and one Status report with interactive.html
-        d1 = self.status_inbox / "deliveries" / "aaa111"
-        d2 = self.status_inbox / "deliveries" / "bbb222"
-        r1 = self.status_inbox / "reports" / "rrr111"
-        for folder in (d1, d2, r1):
-            folder.mkdir(parents=True)
-        (d1 / "delivery.json").write_text(
-            json.dumps(
-                {
-                    "id": "aaa111",
-                    "key": "chicago-events",
-                    "title": "Events v1",
-                    "summary": "Old",
-                    "received_at": "2026-11-24T10:00:00+00:00",
-                    "interactive": {"kind": "document", "address": None},
-                }
-            ),
-            encoding="utf-8",
-        )
-        (d1 / "interactive.html").write_text("<title>v1</title>", encoding="utf-8")
-        (d2 / "delivery.json").write_text(
-            json.dumps(
-                {
-                    "id": "bbb222",
-                    "key": "chicago-events",
-                    "title": "Events v2",
-                    "summary": "Latest interactive shortlist",
-                    "received_at": "2026-11-25T10:00:00+00:00",
-                    "interactive": {"kind": "document", "address": None},
-                }
-            ),
-            encoding="utf-8",
-        )
-        (d2 / "interactive.html").write_text("<title>Chicago Events</title><p>Hello</p>", encoding="utf-8")
-        (r1 / "manifest.json").write_text(
-            json.dumps(
-                {
-                    "id": "rrr111",
-                    "title": "Playground Report",
-                    "summary": "Interactive lab",
-                    "received_at": "2026-11-26T10:00:00+00:00",
-                    "origin": {"operation": "playground-op"},
-                    "interactive": {"kind": "document", "address": None},
-                }
-            ),
-            encoding="utf-8",
-        )
-        (r1 / "interactive.html").write_text("<title>Playground</title>", encoding="utf-8")
-
+    def test_tailscale_discovery_probes_and_excludes_self(self):
         fake_serve = {
             "Web": {
                 "workstation.tailnet.ts.net:443": {
                     "Handlers": {
                         "/": {"Proxy": "http://127.0.0.1:60549"},
-                        "/status": {"Proxy": "http://127.0.0.1:8766"},
                         "/films": {"Proxy": "http://127.0.0.1:8815"},
                         "/crt": {"Proxy": "http://127.0.0.1:8797"},
                     }
@@ -145,13 +90,14 @@ class DirectoryStoreTests(unittest.TestCase):
         }
 
         def fake_probe(url: str) -> dict:
+            if ":60549" in url:
+                return {"reachable": True, "title": "Root App", "status_code": 200}
             if ":8815" in url:
                 return {"reachable": True, "title": "Night Screening", "status_code": 200}
             return {"reachable": False, "title": None, "status_code": None}
 
         store = DirectoryStore(
             self.root,
-            status_inbox=self.status_inbox,
             tailscale_reader=lambda: fake_serve,
             probe_fn=fake_probe,
             self_port=8768,
@@ -159,35 +105,39 @@ class DirectoryStoreTests(unittest.TestCase):
         )
 
         catalog = store.catalog()
-        self.assertEqual(catalog["workspace_links"]["ribbon_field_url"], "https://workstation.tailnet.ts.net")
-        self.assertEqual(catalog["workspace_links"]["status_url"], "https://workstation.tailnet.ts.net/status")
+        self.assertNotIn("documents", catalog)
+        self.assertNotIn("workspace_links", catalog)
 
-        active_ids = [item["id"] for item in catalog["active"]]
-        self.assertEqual(active_ids, ["tailnet:films"])
-        self.assertEqual(catalog["active"][0]["title"], "Night Screening")
+        active_by_id = {item["id"]: item for item in catalog["active"]}
+        self.assertEqual(set(active_by_id.keys()), {"tailnet:root", "tailnet:films"})
+        self.assertEqual(active_by_id["tailnet:films"]["title"], "Night Screening")
+        self.assertEqual(active_by_id["tailnet:root"]["title"], "Root App")
 
         inactive_ids = [item["id"] for item in catalog["inactive"]]
         self.assertEqual(inactive_ids, ["tailnet:crt"])
 
-        doc_ids = [item["id"] for item in catalog["documents"]]
-        self.assertEqual(set(doc_ids), {"status:delivery:chicago-events", "status:report:playground-op"})
-        events_doc = next(item for item in catalog["documents"] if item["id"] == "status:delivery:chicago-events")
-        self.assertEqual(events_doc["title"], "Events v2")
+    def test_tailscale_reader_sets_cli_mode_env_for_launchd(self):
+        captured = {}
 
-        # Promote the Status delivery to a hosted app on :8447
-        promoted = store.promote_status_item("status:delivery:chicago-events", identifier="chicago-events", pin=True)
-        self.assertEqual(promoted["id"], "chicago-events")
-        after = store.catalog()
-        self.assertIn("chicago-events", [item["id"] for item in after["pinned"]])
-        self.assertNotIn("status:delivery:chicago-events", [item["id"] for item in after["documents"]])
+        def fake_run(cmd, **kwargs):
+            captured["cmd"] = cmd
+            captured["env"] = kwargs.get("env")
+            captured["stdin"] = kwargs.get("stdin")
+            return subprocess.CompletedProcess(cmd, 0, stdout='{"Web": {}}', stderr="")
+
+        with mock.patch("directory_store.find_tailscale_binary", return_value="/Applications/Tailscale.app/Contents/MacOS/Tailscale"):
+            with mock.patch("directory_store.subprocess.run", side_effect=fake_run):
+                result = read_tailscale_serve_config()
+
+        self.assertEqual(result, {"Web": {}})
+        self.assertEqual(captured["env"]["TAILSCALE_BE_CLI"], "1")
+        self.assertEqual(captured["stdin"], subprocess.DEVNULL)
 
 
 class DirectoryServerTests(unittest.TestCase):
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()
         self.root = Path(self.tmp.name) / "state"
-        self.status_inbox = Path(self.tmp.name) / "status-inbox"
-        self.status_inbox.mkdir(parents=True)
 
         # Start a tiny upstream server to verify /proxy/<id>/ forwarding.
         class UpstreamHandler(BaseHTTPRequestHandler):
@@ -206,7 +156,7 @@ class DirectoryServerTests(unittest.TestCase):
         self.upstream_port = self.upstream.server_port
         threading.Thread(target=self.upstream.serve_forever, daemon=True).start()
 
-        self.store = DirectoryStore(self.root, status_inbox=self.status_inbox, tailscale_reader=lambda: {})
+        self.store = DirectoryStore(self.root, tailscale_reader=lambda: {})
         html_file = Path(self.tmp.name) / "demo.html"
         html_file.write_text("<!doctype html><title>Demo Tool</title><p>Demo body</p>", encoding="utf-8")
         self.store.publish_static("demo-tool", html_file, summary="Sample tool")
@@ -225,9 +175,10 @@ class DirectoryServerTests(unittest.TestCase):
         self.tmp.cleanup()
 
     def test_pages_manifest_icons_and_hosted_app(self):
-        status, body, headers = http_request(f"{self.base}/")
+        status, body, _ = http_request(f"{self.base}/")
         self.assertEqual(status, 200)
         self.assertIn(b"Applications", body)
+        self.assertNotIn(b"From Status", body)
 
         status, body, _ = http_request(f"{self.base}/manifest.webmanifest")
         self.assertEqual(status, 200)
@@ -304,7 +255,7 @@ class DirectoryServerTests(unittest.TestCase):
         html_file = Path(self.tmp.name) / "cli_app.html"
         html_file.write_text("<!doctype html><title>CLI App</title>", encoding="utf-8")
         exit_code = personal_applications.main(
-            ["--state-home", str(self.root), "--status-inbox", str(self.status_inbox), "publish", "cli-app", str(html_file)]
+            ["--state-home", str(self.root), "publish", "cli-app", str(html_file)]
         )
         self.assertEqual(exit_code, 0)
         self.assertIsNotNone(self.store.resolve_site_file("cli-app", "index.html"))

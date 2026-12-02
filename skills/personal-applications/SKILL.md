@@ -1,13 +1,13 @@
 ---
 name: personal-applications
-description: Publish, register, host, and manage personal web applications on Ronnie's private tailnet directory (:8447) so they appear automatically in his phone PWA launcher without touching Ribbon Field's origin. Use whenever building or updating a personal tool, dashboard, viewer, or utility web application for Ronnie's own use, or when operating the personal application directory service.
+description: Publish, register, host, and manage personal web applications on Ronnie's private tailnet directory (:8447) so they appear automatically in his phone PWA launcher on an isolated origin. Use whenever building or updating a personal tool, dashboard, viewer, or utility web application for Ronnie's own use, or when operating the personal application directory service.
 ---
 
 # Personal Applications
 
 Publish personal web applications through one atomic command so hosting and
-registration happen together, isolated on `https://rs-macbook-pro.tailffa31c.ts.net:8447`
-(separate from Ribbon Field and Status on port `443`).
+registration happen together on `https://rs-macbook-pro.tailffa31c.ts.net:8447`
+(an isolated origin dedicated to personal applications).
 
 Do **not** manually invent a custom `LaunchAgent` plist and a new `tailscale serve`
 path on port `443` for a personal single-user tool when this host can serve or
@@ -59,34 +59,21 @@ When an application genuinely needs its own local HTTP server (for example a
 Python or Node API), register it once:
 
 ```sh
-# Proxy through :8447/proxy/<identifier>/ (isolates from Ribbon Field; requires relative asset paths)
+# Proxy through :8447/proxy/<identifier>/ (isolated origin; requires relative asset paths)
 personal-applications register <identifier> --port 8820 --proxy \
   --title "Application Title" --summary "What it does"
 
-# Or link an existing tailnet address directly (for legacy port-443 routes)
+# Or link an existing tailnet address directly
 personal-applications register <identifier> --url https://rs-macbook-pro.tailffa31c.ts.net/mandarin \
   --title "Mandarin Acquisition" --summary "Daily Mandarin practice" --pin
 ```
 
-## Promote an interactive document from Status
-
-To graduate a self-contained `interactive.html` delivery or report from Status
-into a standalone hosted application on `:8447`:
-
-```sh
-personal-applications promote <delivery-or-report-id> --id <identifier> --title "Title" --pin
-```
-
 ## Automatic discovery
 
-Even without explicit registration, the directory automatically discovers:
-1. Active `tailscale serve` routes (excluding Ribbon Field `/` and Status
-   `/status`, which appear as header links) with live TCP health probes and
-   page `<title>` inspection. Unreachable routes sink into the collapsed
-   *Offline and archived* section.
-2. Interactive HTML documents from `~/.local/state/agent-status/inbox/`
-   (deliveries and operation reports), linked directly back to Status so
-   Status's Ribbon Field ask/reply controls remain untouched.
+Even without explicit registration, the directory automatically discovers active
+`tailscale serve` routes (excluding its own `:8447` listener) with live TCP
+health probes and page `<title>` inspection. Unreachable routes sink into the
+collapsed *Offline and archived* section.
 
 ## Directory management and service operation
 

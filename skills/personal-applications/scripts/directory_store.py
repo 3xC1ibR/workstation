@@ -46,13 +46,6 @@ def default_state_home() -> Path:
     return (Path.home() / ".local" / "state" / "personal-applications").resolve()
 
 
-def default_status_inbox() -> Path:
-    override = os.environ.get("AGENT_STATUS_INBOX")
-    if override:
-        return Path(override).expanduser().resolve()
-    return (Path.home() / ".local" / "state" / "agent-status" / "inbox").resolve()
-
-
 def validate_identifier(value: str) -> str:
     if not isinstance(value, str) or not IDENTIFIER_PATTERN.fullmatch(value):
         raise DirectoryError(
@@ -118,13 +111,18 @@ def read_tailscale_serve_config() -> dict:
     binary = find_tailscale_binary()
     if not binary:
         return {}
+    env = dict(os.environ)
+    # macOS Tailscale.app inspects TAILSCALE_BE_CLI / SHLVL to distinguish CLI invocations from GUI launches.
+    env["TAILSCALE_BE_CLI"] = "1"
     try:
         completed = subprocess.run(
             [binary, "serve", "status", "--json"],
+            stdin=subprocess.DEVNULL,
             capture_output=True,
             text=True,
             timeout=3,
             check=False,
+            env=env,
         )
         if completed.returncode != 0 or not completed.stdout.strip():
             return {}
@@ -181,127 +179,6 @@ def probe_http_target(proxy_url: str, *, fetch_title: bool = True) -> dict:
     return {"reachable": reachable, "title": title, "status_code": status_code}
 
 
-def read_status_public_url(status_inbox: Path) -> str | None:
-    config = read_json_or_default(status_inbox / "viewer" / "configuration.json", {})
-    if isinstance(config, dict):
-        value = config.get("public_url")
-        if isinstance(value, str) and value.startswith("https://"):
-            return value.rstrip("/")
-    return None
-
-
-def discover_status_documents(status_inbox: Path, status_public_url: str | None) -> list[dict]:
-    if not status_inbox.exists():
-        return []
-
-    base_url = status_public_url or "http://127.0.0.1:8766"
-    results: list[dict] = []
-
-    # 1. Deliveries with retained interactive HTML documents (latest version per series/key).
-    deliveries_dir = status_inbox / "deliveries"
-    latest_deliveries: dict[str, tuple[str, dict, Path]] = {}
-    if deliveries_dir.is_dir():
-        for entry in deliveries_dir.iterdir():
-            if not entry.is_dir() or entry.name.startswith("."):
-                continue
-            record = read_json_or_default(entry / "delivery.json", None)
-            if not isinstance(record, dict):
-                continue
-            interactive = record.get("interactive")
-            if not isinstance(interactive, dict) or interactive.get("kind") != "document":
-                continue
-            interactive_file = entry / "interactive.html"
-            if not interactive_file.is_file():
-                continue
-            series_key = str(record.get("key") or record.get("series") or record.get("id") or entry.name)
-            timestamp = str(record.get("received_at") or record.get("created_at") or "")
-            existing = latest_deliveries.get(series_key)
-            if existing is None or timestamp >= existing[0]:
-                latest_deliveries[series_key] = (timestamp, record, interactive_file)
-
-    for series_key, (timestamp, record, interactive_file) in latest_deliveries.items():
-        item_id = str(record.get("id") or interactive_file.parent.name)
-        canonical_id = f"status:delivery:{series_key}"
-        results.append(
-            {
-                "id": canonical_id,
-                "source": "status_document",
-                "source_label": "Status delivery",
-                "status_kind": "delivery",
-                "status_item_id": item_id,
-                "status_series_key": series_key,
-                "interactive_path": str(interactive_file),
-                "title": str(record.get("title") or series_key),
-                "summary": str(record.get("summary") or "").strip(),
-                "category": str(record.get("domain") or record.get("category") or "status").lower(),
-                "url": f"{base_url}/deliveries/{item_id}",
-                "direct_url": f"{base_url}/deliveries/{item_id}",
-                "path_display": f"/status/deliveries/{item_id[:10]}",
-                "availability": "available",
-                "updated_at": timestamp,
-                "thread_url": record.get("thread"),
-                "promotable": True,
-            }
-        )
-
-    # 2. Operation reports with retained interactive HTML documents (latest version per operation).
-    reports_dir = status_inbox / "reports"
-    latest_reports: dict[str, tuple[str, dict, Path]] = {}
-    if reports_dir.is_dir():
-        for entry in reports_dir.iterdir():
-            if not entry.is_dir() or entry.name.startswith("."):
-                continue
-            manifest = read_json_or_default(entry / "manifest.json", None)
-            if not isinstance(manifest, dict):
-                continue
-            interactive = manifest.get("interactive")
-            if not isinstance(interactive, dict) or interactive.get("kind") != "document":
-                continue
-            interactive_file = entry / "interactive.html"
-            if not interactive_file.is_file():
-                continue
-            origin = manifest.get("origin") if isinstance(manifest.get("origin"), dict) else {}
-            operation_key = str(
-                origin.get("operation")
-                or manifest.get("operation_id")
-                or origin.get("agent")
-                or manifest.get("id")
-                or entry.name
-            )
-            timestamp = str(manifest.get("received_at") or manifest.get("generated_at") or "")
-            existing = latest_reports.get(operation_key)
-            if existing is None or timestamp >= existing[0]:
-                latest_reports[operation_key] = (timestamp, manifest, interactive_file)
-
-    for operation_key, (timestamp, manifest, interactive_file) in latest_reports.items():
-        item_id = str(manifest.get("id") or interactive_file.parent.name)
-        canonical_id = f"status:report:{operation_key}"
-        results.append(
-            {
-                "id": canonical_id,
-                "source": "status_document",
-                "source_label": "Status report",
-                "status_kind": "report",
-                "status_item_id": item_id,
-                "status_series_key": operation_key,
-                "interactive_path": str(interactive_file),
-                "title": str(manifest.get("title") or operation_key),
-                "summary": str(manifest.get("summary") or "").strip(),
-                "category": str(manifest.get("domain") or "status").lower(),
-                "url": f"{base_url}/reports/{item_id}",
-                "direct_url": f"{base_url}/reports/{item_id}",
-                "path_display": f"/status/reports/{item_id[:10]}",
-                "availability": "available",
-                "updated_at": timestamp,
-                "thread_url": None,
-                "promotable": True,
-            }
-        )
-
-    results.sort(key=lambda item: item.get("updated_at") or "", reverse=True)
-    return results
-
-
 class DirectoryStore:
     """Manages hosted sites, registered services, user preferences, state KV, and live discovery."""
 
@@ -309,14 +186,12 @@ class DirectoryStore:
         self,
         root: Path | str | None = None,
         *,
-        status_inbox: Path | str | None = None,
         tailscale_reader=read_tailscale_serve_config,
         probe_fn=probe_http_target,
         self_port: int | None = None,
         self_public_port: int | None = None,
     ) -> None:
         self.root = Path(root).expanduser().resolve() if root else default_state_home()
-        self.status_inbox = Path(status_inbox).expanduser().resolve() if status_inbox else default_status_inbox()
         self.tailscale_reader = tailscale_reader
         self.probe_fn = probe_fn
         self.self_port = self_port
@@ -416,7 +291,6 @@ class DirectoryStore:
         category: str = "utility",
         pin: bool = False,
         thread_id: str | None = None,
-        promoted_from: str | None = None,
     ) -> dict:
         identifier = validate_identifier(identifier)
         source = Path(source_path).expanduser().resolve()
@@ -514,7 +388,6 @@ class DirectoryStore:
                 "file_count": file_count,
                 "total_bytes": total_bytes,
                 "thread_id": thread_id or existing.get("thread_id"),
-                "promoted_from": promoted_from or existing.get("promoted_from"),
             }
             registry["applications"][identifier] = entry
             if pin:
@@ -585,40 +458,6 @@ class DirectoryStore:
 
         self.invalidate_cache()
         return entry
-
-    def promote_status_item(
-        self,
-        status_item_reference: str,
-        *,
-        identifier: str | None = None,
-        title: str | None = None,
-        summary: str = "",
-        pin: bool = True,
-    ) -> dict:
-        status_url = read_status_public_url(self.status_inbox)
-        documents = discover_status_documents(self.status_inbox, status_url)
-        match = None
-        for document in documents:
-            if status_item_reference in (
-                document["id"],
-                document["status_item_id"],
-                document["status_series_key"],
-            ):
-                match = document
-                break
-        if match is None:
-            raise DirectoryError(f"No interactive Status document matched '{status_item_reference}'.")
-
-        chosen_id = validate_identifier(identifier) if identifier else slugify_identifier(match["status_series_key"], "status-app")
-        return self.publish_static(
-            chosen_id,
-            Path(match["interactive_path"]),
-            title=title or match["title"],
-            summary=summary or match["summary"],
-            category=match.get("category") or "utility",
-            pin=pin,
-            promoted_from=match["id"],
-        )
 
     def remove_application(self, identifier: str) -> bool:
         identifier = validate_identifier(identifier)
@@ -754,11 +593,10 @@ class DirectoryStore:
             candidate = candidate / "index.html"
         return candidate if candidate.is_file() else None
 
-    def _discover_tailscale_routes(self, *, fresh: bool = False) -> tuple[list[dict], dict]:
+    def _discover_tailscale_routes(self, *, fresh: bool = False) -> list[dict]:
         serve = self._get_tailscale_config(fresh=fresh)
         web = serve.get("Web") if isinstance(serve.get("Web"), dict) else {}
         routes: list[dict] = []
-        workspace_links: dict[str, str | None] = {"ribbon_field_url": None, "status_url": None}
 
         for host_port, section in web.items():
             if not isinstance(section, dict):
@@ -791,17 +629,11 @@ class DirectoryStore:
                 normalized_route = "/" + route_path.strip("/") if route_path.strip("/") else "/"
                 full_url = origin if normalized_route == "/" else f"{origin}{normalized_route}"
 
-                if https_port == 443 and normalized_route == "/":
-                    workspace_links["ribbon_field_url"] = full_url
-                    continue
-                if https_port == 443 and normalized_route == "/status":
-                    workspace_links["status_url"] = full_url
-                    continue
-
                 if https_port == 443:
-                    canonical_id = f"tailnet:{normalized_route.lstrip('/')}"
+                    suffix = normalized_route.lstrip("/")
+                    canonical_id = f"tailnet:{suffix}" if suffix else "tailnet:root"
                     path_display = normalized_route
-                    fallback_title = humanize_path_label(normalized_route)
+                    fallback_title = humanize_path_label(normalized_route) if suffix else hostname.split(".")[0]
                 else:
                     suffix = normalized_route.lstrip("/")
                     canonical_id = f"tailnet:port-{https_port}" + (f"-{suffix}" if suffix else "")
@@ -821,11 +653,10 @@ class DirectoryStore:
                         "upstream": proxy_target,
                         "path_display": path_display,
                         "https_port": https_port,
-                        "promotable": False,
                     }
                 )
 
-        return routes, workspace_links
+        return routes
 
     def catalog(self, *, base_origin: str = "", fresh: bool = False) -> dict:
         with self._lock:
@@ -834,14 +665,7 @@ class DirectoryStore:
         registered_apps: dict[str, dict] = registry["applications"]
         preferences: dict[str, dict] = registry["preferences"]
 
-        tailscale_routes, workspace_links = self._discover_tailscale_routes(fresh=fresh)
-        status_public_url = read_status_public_url(self.status_inbox)
-        if not workspace_links["status_url"] and status_public_url:
-            workspace_links["status_url"] = status_public_url
-        if not workspace_links["ribbon_field_url"] and status_public_url:
-            parsed_status = urlsplit(status_public_url)
-            if parsed_status.scheme and parsed_status.netloc:
-                workspace_links["ribbon_field_url"] = f"{parsed_status.scheme}://{parsed_status.netloc}"
+        tailscale_routes = self._discover_tailscale_routes(fresh=fresh)
 
         # Collect all loopback upstreams to probe concurrently.
         upstreams: list[str] = []
@@ -856,13 +680,10 @@ class DirectoryStore:
         items: list[dict] = []
         registered_urls: set[str] = set()
         registered_upstreams: set[str] = set()
-        promoted_sources: set[str] = set()
 
         # 1. Explicitly published / registered applications.
         for identifier, entry in registered_apps.items():
             kind = entry.get("kind", "hosted_static")
-            if entry.get("promoted_from"):
-                promoted_sources.add(entry["promoted_from"])
 
             if kind == "hosted_static":
                 site_exists = (self.sites_dir / identifier / "index.html").is_file()
@@ -880,7 +701,6 @@ class DirectoryStore:
                     "path_display": f"/applications/{identifier}/",
                     "availability": "hosted" if site_exists else "offline",
                     "updated_at": entry.get("updated_at") or entry.get("created_at") or "",
-                    "promotable": False,
                     "managed": True,
                 }
             elif kind == "proxied_service":
@@ -902,7 +722,6 @@ class DirectoryStore:
                     "path_display": f"/proxy/{identifier}/",
                     "availability": "running" if probe.get("reachable") else "offline",
                     "updated_at": entry.get("updated_at") or entry.get("created_at") or "",
-                    "promotable": False,
                     "managed": True,
                 }
             else:
@@ -926,7 +745,6 @@ class DirectoryStore:
                     "path_display": parsed_url.path or parsed_url.netloc,
                     "availability": "running" if probe.get("reachable") else "offline",
                     "updated_at": entry.get("updated_at") or entry.get("created_at") or "",
-                    "promotable": False,
                     "managed": True,
                 }
             items.append(self._apply_preferences(item, preferences.get(identifier, {})))
@@ -951,37 +769,13 @@ class DirectoryStore:
                 "path_display": route["path_display"],
                 "availability": "running" if probe.get("reachable") else "offline",
                 "updated_at": "",
-                "promotable": False,
                 "managed": False,
             }
             items.append(self._apply_preferences(item, preferences.get(route["id"], {})))
 
-        # 3. Auto-discovered Status interactive documents (skipping already-promoted items).
-        for document in discover_status_documents(self.status_inbox, status_public_url):
-            if document["id"] in promoted_sources:
-                continue
-            item = {
-                "id": document["id"],
-                "source": "status_document",
-                "source_label": document["source_label"],
-                "title": document["title"],
-                "summary": document["summary"],
-                "category": document["category"],
-                "url": document["url"],
-                "direct_url": document["direct_url"],
-                "path_display": document["path_display"],
-                "availability": "available",
-                "updated_at": document["updated_at"],
-                "promotable": True,
-                "managed": False,
-                "status_item_id": document["status_item_id"],
-            }
-            items.append(self._apply_preferences(item, preferences.get(document["id"], {})))
-
         # Bucket and sort for the shelf hierarchy.
         pinned: list[dict] = []
         active: list[dict] = []
-        documents: list[dict] = []
         inactive: list[dict] = []
 
         for item in items:
@@ -989,8 +783,6 @@ class DirectoryStore:
                 inactive.append(item)
             elif item["pinned"]:
                 pinned.append(item)
-            elif item["source"] == "status_document":
-                documents.append(item)
             else:
                 active.append(item)
 
@@ -1007,27 +799,19 @@ class DirectoryStore:
 
         sort_by_activity_then_title(pinned)
         sort_by_activity_then_title(active)
-        documents.sort(key=lambda entry: entry.get("title", "").lower())
-        documents.sort(
-            key=lambda entry: (entry.get("last_opened_at") or "", entry.get("updated_at") or ""),
-            reverse=True,
-        )
         inactive.sort(key=lambda entry: (0 if entry["archived"] else 1, entry.get("title", "").lower()))
 
         return {
             "generated_at": utc_now_iso(),
             "public_url": self.saved_public_url(),
-            "workspace_links": workspace_links,
             "counts": {
                 "pinned": len(pinned),
                 "active": len(active),
-                "documents": len(documents),
                 "inactive": len(inactive),
-                "total_visible": len(pinned) + len(active) + len(documents),
+                "total_visible": len(pinned) + len(active),
             },
             "pinned": pinned,
             "active": active,
-            "documents": documents,
             "inactive": inactive,
         }
 

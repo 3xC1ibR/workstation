@@ -27,7 +27,6 @@ from directory_store import (
     IDENTIFIER_PATTERN,
     MAX_STATE_BYTES,
     default_state_home,
-    default_status_inbox,
 )
 
 ASSETS_DIR = Path(__file__).resolve().parents[1] / "assets"
@@ -74,7 +73,6 @@ MUTATION_ROUTES = {
     "/api/archive": ({"id", "archived"}, set(), 4096),
     "/api/rename": ({"id"}, {"title", "summary"}, 8192),
     "/api/open": ({"id"}, set(), 4096),
-    "/api/promote": ({"id"}, {"identifier", "title", "summary", "pin"}, 8192),
 }
 
 
@@ -523,14 +521,6 @@ def make_server(
                     )
                 elif path == "/api/open":
                     result = store.record_open(body["id"])
-                elif path == "/api/promote":
-                    result = store.promote_status_item(
-                        body["id"],
-                        identifier=body.get("identifier"),
-                        title=body.get("title"),
-                        summary=body.get("summary") or "",
-                        pin=body.get("pin", True) is not False,
-                    )
                 else:
                     raise DirectoryError("Unsupported action.")
                 self.send_payload(200, {"ok": True, "result": result})
@@ -634,6 +624,8 @@ def install_launch_agent(root: Path, port: int, public_url: str | None = None) -
         "  <key>EnvironmentVariables</key>\n  <dict>\n"
         "    <key>PATH</key>\n"
         "    <string>/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin</string>\n"
+        "    <key>TAILSCALE_BE_CLI</key>\n"
+        "    <string>1</string>\n"
         "  </dict>\n"
         "</dict>\n"
         "</plist>\n"
@@ -655,16 +647,14 @@ def main(argv: list[str] | None = None) -> int:
     for name in ("serve", "start", "install", "status"):
         sub = subparsers.add_parser(name)
         sub.add_argument("--state-home", default=str(default_state_home()))
-        sub.add_argument("--status-inbox", default=str(default_status_inbox()))
         sub.add_argument("--port", type=int, default=DEFAULT_PORT)
         sub.add_argument("--public-url", default=None)
 
     args = parser.parse_args(argv)
     root = Path(args.state_home).expanduser().resolve()
-    status_inbox = Path(args.status_inbox).expanduser().resolve()
 
     if args.command == "serve":
-        store = DirectoryStore(root, status_inbox=status_inbox, self_port=args.port)
+        store = DirectoryStore(root, self_port=args.port)
         server = make_server(store, port=args.port, public_url=args.public_url)
         actual_port = server.server_port
         print(f"http://127.0.0.1:{actual_port}/", flush=True)

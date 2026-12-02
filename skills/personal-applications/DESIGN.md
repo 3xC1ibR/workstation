@@ -2,10 +2,10 @@
 name: Personal application directory
 colors:
   primary: "#1d1d1f"        # --action: primary graphite control (ink-white in dark)
-  accent: "#2c56c4"         # --accent: links, active filter, keyboard focus
+  accent: "#2c56c4"         # --accent: links and keyboard focus
   bg: "#f6f5f1"             # --canvas: warm ivory ground
   surface: "#ffffff"        # --surface: elevated surfaces and menus
-  surface-quiet: "#ecebe6"  # --surface-quiet: row hover, active filter, search input
+  surface-quiet: "#ecebe6"  # --surface-quiet: row hover and quiet controls
   fg: "#1d1d1f"             # --ink: graphite primary text
   fg-muted: "#4a4a50"       # --ink-secondary: summaries and controls
   fg-faint: "#5a5a60"       # --ink-tertiary: paths, origins, timestamps (AA+ on all light surfaces)
@@ -42,17 +42,15 @@ Style values live in `assets/tokens.css`.
 
 ## Direction and posture
 
-A calm, mobile-first application launcher in the workstation's ivory-and-graphite
-visual language: warm ivory ground (`#f6f5f1`), neutral graphite ink (`#1d1d1f`),
-semibold sans-serif titles, fine hairline dividers, and zero decorative card chrome.
-Transient launcher posture: open on phone or desktop, locate the desired personal
-application in under two seconds, tap to launch, and stay out of the way.
+A calm, standalone, mobile-first application launcher in the workstation's
+ivory-and-graphite visual language: warm ivory ground (`#f6f5f1`), neutral
+graphite ink (`#1d1d1f`), semibold sans-serif titles, fine hairline dividers,
+and zero decorative card chrome. Transient launcher posture: open on phone or
+desktop, locate the desired application in under two seconds, tap to launch, and
+stay out of the way.
 
-This surface is deliberately separate from the Status review page (`/status`):
-Status is an inbox for triage and decisions (sharing Ribbon Field's origin so
-paired browsers can resolve asks); this directory is a launcher shelf on its own
-tailnet origin (`:8447`) so agent-built personal web applications are isolated
-from Ribbon Field's privileged session.
+This directory is an independent service on its own tailnet origin (`:8447`)
+with zero runtime coupling to any other workstation surface.
 
 ## Palette and typography
 
@@ -61,10 +59,10 @@ Inherits the workstation ivory-and-graphite tokens verbatim:
   `#1d1d1f` ink, `#4a4a50` secondary, `#5a5a60` tertiary, `#e0dfda` hairlines.
 - Dark theme (`prefers-color-scheme: dark`): `#141416` canvas, `#1c1c1f` surface,
   `#2a2a2e` quiet controls, `#ededee` ink, `#c4c4c9` secondary, `#a8a8ae` tertiary.
-- Accent blue (`#2c56c4` / `#93b2fb`) is reserved for focus rings, active filter
-  state, and inline links. Semantic green (`#17693f` / `#6fcf97`) appears only on
-  the 7 px availability dot for running/hosted applications; semantic red appears
-  only for error banners or offline markers.
+- Accent blue (`#2c56c4` / `#93b2fb`) is reserved for focus rings and inline
+  links. Semantic green (`#17693f` / `#6fcf97`) appears only on the 7 px
+  availability dot for running or hosted applications; semantic red appears only
+  for error banners or destructive menu actions.
 - No gradients, no glow, no decorative icons per row, no badge walls. System
   sans-serif throughout; monospace only for paths and ports.
 
@@ -74,7 +72,7 @@ Inherits the workstation ivory-and-graphite tokens verbatim:
 
 | Object | Key attributes | Actions |
 | --- | --- | --- |
-| Application | title, summary, origin kind (`Hosted`, `Tailnet service`, `Status document`), availability (`Hosted`, `Running`, `Offline`), address, pinned, archived, last opened time, open count | Open, Pin / Unpin, Promote to host (Status documents), Rename, Copy link, Archive / Restore |
+| Application | title, summary, availability (`Hosted`, `Running`, `Offline`), address, pinned, archived, last opened time, open count | Open, Pin / Unpin, Rename, Copy link, Open direct (hosted apps), Archive / Restore |
 | Application viewport (`/open/<id>`) | hosted or proxied application frame, title, back link to directory, direct-address escape link | Return to directory, Open direct (for standalone Home Screen install) |
 
 ### Lexicon
@@ -83,34 +81,30 @@ Inherits the workstation ivory-and-graphite tokens verbatim:
 | --- | --- | --- |
 | Hosted | Static HTML/assets served directly by this directory on `:8447` | deployed, widget |
 | Tailnet service | Local web server exposed via `tailscale serve` | port app, tunnel |
-| Status document | Interactive HTML document published inside a Status delivery or report | attachment, report app |
-| Promote | Copy a Status interactive document onto the `:8447` host as a hosted application | fork, import |
 
 ## Layout and hierarchy
 
-1. **Ruled header**: Title (`Applications`) with active count on the baseline;
-   quiet utility links (`Status`, `Ribbon Field`) and `Refresh` + `Search` on the
-   right. On phones, header stays compact (56 px) with 44 px touch targets.
-2. **Quiet filter strip**: Flat token-styled pills (`All`, `Hosted`, `Services`,
-   `Documents`) that scroll horizontally on narrow viewports without wrapping.
-3. **Sections (ordered by utility, not creation spam)**:
+1. **Ruled header**: Title (`Applications`) with active count on the baseline
+   and a quiet `Refresh` button on the right, followed by a single search field.
+   No source-mechanics filter tabs that split apps by hosting implementation.
+2. **Sections (ordered by utility)**:
    - **Pinned**: Shown first whenever at least one application is pinned.
-   - **Active**: Hosted applications and running Tailnet services, ordered by
-     most recently opened then recency.
-   - **From Status**: Interactive documents discovered from Status deliveries and
-     operation reports, newest first, with a one-tap option to pin or promote.
+   - **All applications**: Every active hosted application and running Tailnet
+     service in one unified list, ordered by most recently opened then recency
+     and title. When no items are pinned, the list renders directly below the
+     header rule without a redundant heading.
    - **Offline and archived**: Native `<details>` disclosure collapsed by default
      (auto-opens when searching) holding unreachable Tailnet routes and archived
      applications so seasonal or dead routes never clutter the shelf.
-4. **Row grammar**:
+3. **Row grammar**:
    - Single 7 px availability dot in a 16 px left gutter.
    - One 16 px medium-weight title line + right-aligned quiet timestamp/usage cue.
-   - One 14 px secondary line carrying source/path in quiet ink and optional
+   - One 14 px secondary line carrying address/path in quiet ink and optional
      summary (clamped to one line on desktop, two on phone).
-   - Row utility actions (`Pin`, `More` menu for Rename / Promote / Copy link /
-     Archive) sit cleanly on the trailing edge with 44 px touch targets on phone
-     and quiet hover/focus reveal on desktop.
-5. **Hosted application viewer (`/open/<id>`)**:
+   - Row utility actions (`Pin`, `More` menu for Rename / Open direct / Copy link
+     / Archive) sit cleanly on the trailing edge with 44 px touch targets on
+     phone and quiet hover/focus reveal on desktop.
+4. **Hosted application viewer (`/open/<id>`)**:
    - Slim 44 px top bar (`← Applications`, centered title, `Direct ↗`) over a
      `100dvh - 44px` full-bleed same-origin iframe so iOS standalone PWA users
      always retain navigation back to the directory.
@@ -124,8 +118,10 @@ verified with headless browser captures. Reduced motion disables transitions.
 ## Decision record
 
 - 2026-12-02: **Initial directory contract.** Established on a dedicated tailnet
-  port (`:8447`) to isolate agent-built personal web applications from Ribbon
-  Field's origin (`:443`) while preserving Status's shared-origin integration
-  with Ribbon Field. Adopted the workstation ivory-and-graphite palette so the
-  launcher feels native alongside Status. Added `/open/<id>` navigation chrome
-  for hosted apps to avoid the iOS standalone PWA trapped-page defect.
+  port (`:8447`) to isolate agent-built personal web applications from port `443`
+  origins. Adopted the workstation ivory-and-graphite palette and `/open/<id>`
+  navigation chrome so iOS standalone PWA users always retain a way back.
+- 2026-12-02: **Standalone decoupling and unified list.** Removed all Status
+  inbox discovery, header links, and source-filter pills (`Hosted` / `Services`
+  / `From Status`). Users should see all their applications in one unified shelf
+  with search, without hosting-implementation tabs or coupling to another app.

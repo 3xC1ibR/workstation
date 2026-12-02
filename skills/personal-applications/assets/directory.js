@@ -4,7 +4,6 @@
   const state = {
     token: null,
     catalog: null,
-    filter: "all",
     query: "",
     activeMenuId: null,
     renameTargetId: null,
@@ -13,9 +12,7 @@
 
   const els = {
     totalCount: document.getElementById("total-count"),
-    workspaceLinks: document.getElementById("workspace-links"),
     refreshButton: document.getElementById("refresh-button"),
-    filterPills: Array.from(document.querySelectorAll(".filter-pill")),
     searchInput: document.getElementById("search-input"),
     errorBanner: document.getElementById("error-banner"),
     errorMessage: document.getElementById("error-message"),
@@ -110,22 +107,7 @@
     }
   }
 
-  function allItems() {
-    if (!state.catalog) return [];
-    return [
-      ...state.catalog.pinned,
-      ...state.catalog.active,
-      ...state.catalog.documents,
-      ...state.catalog.inactive,
-    ];
-  }
-
-  function findItem(id) {
-    return allItems().find((item) => item.id === id) || null;
-  }
-
-  function matchesFilters(item) {
-    if (state.filter !== "all" && item.source !== state.filter) return false;
+  function matchesQuery(item) {
     const q = state.query.trim().toLowerCase();
     if (!q) return true;
     const haystack = [
@@ -141,21 +123,6 @@
     return haystack.includes(q);
   }
 
-  function renderWorkspaceLinks() {
-    els.workspaceLinks.textContent = "";
-    const links = (state.catalog && state.catalog.workspace_links) || {};
-    const entries = [];
-    if (links.status_url) entries.push({ label: "Status", href: links.status_url });
-    if (links.ribbon_field_url) entries.push({ label: "Ribbon Field", href: links.ribbon_field_url });
-    for (const entry of entries) {
-      const a = document.createElement("a");
-      a.className = "workspace-link";
-      a.href = entry.href;
-      a.textContent = entry.label;
-      els.workspaceLinks.appendChild(a);
-    }
-  }
-
   function buildRow(item, { inactive = false } = {}) {
     const li = document.createElement("li");
     li.className = inactive ? "app-row app-row--inactive" : "app-row";
@@ -165,7 +132,6 @@
     link.className = "app-link";
     link.href = item.url;
     link.addEventListener("click", () => {
-      // Best-effort non-blocking open recording for external/443 apps; /open/<id> records server-side.
       if (!item.url.startsWith("/open/")) {
         mutate("/api/open", { id: item.id }).catch(() => {});
       }
@@ -272,41 +238,41 @@
     return li;
   }
 
-  function buildSection(title, items) {
+  function buildSection(title, items, { showHeading = true } = {}) {
     if (!items.length) return null;
     const section = document.createElement("section");
-    section.className = "catalog-section";
-    const header = document.createElement("div");
-    header.className = "section-header";
-    const h2 = document.createElement("h2");
-    h2.className = "section-title";
-    h2.textContent = title;
-    const count = document.createElement("span");
-    count.className = "section-count";
-    count.textContent = String(items.length);
-    header.appendChild(h2);
-    header.appendChild(count);
+    section.className = showHeading ? "catalog-section" : "catalog-section catalog-section--flat";
+    if (showHeading) {
+      const header = document.createElement("div");
+      header.className = "section-header";
+      const h2 = document.createElement("h2");
+      h2.className = "section-title";
+      h2.textContent = title;
+      const count = document.createElement("span");
+      count.className = "section-count";
+      count.textContent = String(items.length);
+      header.appendChild(h2);
+      header.appendChild(count);
+      section.appendChild(header);
+    }
 
     const list = document.createElement("ul");
     list.className = "app-list";
     for (const item of items) {
       list.appendChild(buildRow(item));
     }
-    section.appendChild(header);
     section.appendChild(list);
     return section;
   }
 
   function render() {
     if (!state.catalog) return;
-    renderWorkspaceLinks();
 
-    const pinned = state.catalog.pinned.filter(matchesFilters);
-    const active = state.catalog.active.filter(matchesFilters);
-    const documents = state.catalog.documents.filter(matchesFilters);
-    const inactive = state.catalog.inactive.filter(matchesFilters);
+    const pinned = (state.catalog.pinned || []).filter(matchesQuery);
+    const active = (state.catalog.active || []).filter(matchesQuery);
+    const inactive = (state.catalog.inactive || []).filter(matchesQuery);
 
-    const visibleCount = pinned.length + active.length + documents.length;
+    const visibleCount = pinned.length + active.length;
     els.totalCount.textContent = String(visibleCount);
 
     els.catalogRoot.textContent = "";
@@ -315,11 +281,8 @@
     const pinnedSection = buildSection("Pinned", pinned);
     if (pinnedSection) fragment.appendChild(pinnedSection);
 
-    const activeSection = buildSection("Active", active);
+    const activeSection = buildSection("All applications", active, { showHeading: pinned.length > 0 });
     if (activeSection) fragment.appendChild(activeSection);
-
-    const docSection = buildSection("From Status", documents);
-    if (docSection) fragment.appendChild(docSection);
 
     if (inactive.length) {
       const details = document.createElement("details");
@@ -345,11 +308,11 @@
     if (!visibleCount && !inactive.length) {
       const empty = document.createElement("div");
       empty.className = "empty-state";
-      if (state.query.trim() || state.filter !== "all") {
+      if (state.query.trim()) {
         const strong = document.createElement("strong");
         strong.textContent = "No matching applications";
         empty.appendChild(strong);
-        empty.appendChild(document.createTextNode("Clear the filter or search query to see all applications."));
+        empty.appendChild(document.createTextNode("Clear the search query to see all applications."));
       } else {
         const strong = document.createElement("strong");
         strong.textContent = "No applications yet";
@@ -410,18 +373,6 @@
       });
     }
 
-    if (item.promotable) {
-      addMenuItem("Promote to host (:8447)", async () => {
-        try {
-          await mutate("/api/promote", { id: item.id, pin: true });
-          showToast("Promoted to hosted apps");
-          await loadCatalog();
-        } catch (error) {
-          showError(error.message);
-        }
-      });
-    }
-
     addMenuItem("Rename…", async () => {
       openRenameDialog(item);
     });
@@ -477,19 +428,8 @@
     els.renameDialog.hidden = true;
   }
 
-  // Event bindings
   els.refreshButton.addEventListener("click", () => loadCatalog({ fresh: true }));
   els.retryButton.addEventListener("click", () => loadCatalog({ fresh: true }));
-
-  els.filterPills.forEach((pill) => {
-    pill.addEventListener("click", () => {
-      state.filter = pill.dataset.filter || "all";
-      els.filterPills.forEach((other) => {
-        other.setAttribute("aria-pressed", String(other === pill));
-      });
-      render();
-    });
-  });
 
   els.searchInput.addEventListener("input", () => {
     state.query = els.searchInput.value;
@@ -540,7 +480,6 @@
     }
   });
 
-  // Register lightweight PWA service worker when running on secure origin or localhost.
   if ("serviceWorker" in navigator) {
     navigator.serviceWorker.register("/service-worker.js").catch(() => {});
   }
