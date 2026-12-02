@@ -55,6 +55,10 @@ stoic:
 - kes: memory service
 - aka "blume" (never call it blume, just call it stoic)
 
+agent-daemon:
+- local AgentMail bridge and `send-email` delivery service
+- /opt/projects/agent-daemon
+
 agent-coord: 
 - agentic ide + agent communication substrate
 - aka ribbon field, rf
