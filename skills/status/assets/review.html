@@ -22,8 +22,8 @@
       <form class="review-controls" role="search">
         <div class="segmented mode-switch" role="radiogroup" aria-label="Mode">
           <label><input type="radio" name="mode" value="triage" checked><span>Triage <em id="mode-triage-count" class="mode-count" hidden></em></span></label>
-          <label><input type="radio" name="mode" value="brief"><span>Brief</span></label>
-          <label><input type="radio" name="mode" value="all"><span>All</span></label>
+          <label><input type="radio" name="mode" value="brief"><span>Overview</span></label>
+          <label><input type="radio" name="mode" value="all"><span>Index</span></label>
         </div>
         <label class="search"><svg viewBox="0 0 16 16" aria-hidden="true"><circle cx="7" cy="7" r="4.25"/><path d="M10.25 10.25 13.5 13.5"/></svg><input id="review-search" type="search" placeholder="Search" aria-label="Search titles, summaries, domains, agents and projects"></label>
       </form>
@@ -44,7 +44,7 @@
     </section>
 
     <!-- MODE 2: MORNING / DAILY BRIEF -->
-    <section id="mode-brief" class="mode-panel" aria-label="Daily brief" hidden></section>
+    <section id="mode-brief" class="mode-panel" aria-label="Overview" hidden></section>
 
     <!-- MODE 3: ALL STREAMS INDEX -->
     <div id="mode-all" class="mode-panel" hidden>
@@ -59,19 +59,19 @@
         <div id="review-filters" class="filter-bar" role="region" aria-label="Filter items"></div>
       </div>
       <nav class="section-index" aria-label="Review sections">
-        <a href="#asks" aria-current="location">Needs you <span class="count"></span></a><a href="#staff-work" aria-label="Staff work ready for decision">Decisions <span class="count"></span></a><a href="#explore" aria-label="Prototypes and exploratory">Explore <span class="count"></span></a><a href="#standing">Standing <span class="count"></span></a>
+        <a href="#asks" aria-current="location">Asks <span class="count"></span></a><a href="#staff-work" aria-label="Staff work ready for decision">Decisions <span class="count"></span></a><a href="#explore" aria-label="Prototypes and exploratory">Explore <span class="count"></span></a><a href="#standing">Standing <span class="count"></span></a>
       </nav>
       <section id="asks" class="review-section review-main-section" aria-labelledby="asks-heading" hidden>
-        <h2 id="asks-heading">Needs you <span class="count"></span></h2>
+        <h2 id="asks-heading">Asks <span class="count"></span></h2>
         <ol class="rows"></ol>
       </section>
       <section id="staff-work" class="review-section review-main-section section-decisions" aria-labelledby="staff-work-heading" hidden>
-        <h2 id="staff-work-heading">Staff work ready for decision <span class="count"></span></h2>
+        <h2 id="staff-work-heading">Decisions <span class="count"></span></h2>
         <ol class="rows"></ol>
         <details class="older" hidden><summary>Older <span class="count"></span></summary><ol class="rows"></ol></details>
       </section>
       <section id="explore" class="review-section review-main-section section-explore" aria-labelledby="explore-heading" hidden>
-        <h2 id="explore-heading">Prototypes &amp; exploratory <span class="count"></span></h2>
+        <h2 id="explore-heading">Prototypes &amp; reads <span class="count"></span></h2>
         <ol class="rows"></ol>
         <details class="older" hidden><summary>Older <span class="count"></span></summary><ol class="rows"></ol></details>
       </section>

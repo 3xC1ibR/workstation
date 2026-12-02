@@ -6,6 +6,7 @@
   const root = element("review-root");
   let review = null, signature = "", undo = null, noticeTimer = null, revision = 0, searched = "";
   const WEEK = 7 * 86400e3;
+  const isActionable = item => item.work_type !== "standing" && (item.work_type === "staff_work" || hasDecision(item));
   const olderOpen = {"staff-work": false, explore: false};
   let quietStandingOpen = false, snoozedOpen = false;
   const pending = new Set();
@@ -199,6 +200,14 @@
     return [];
   }
 
+  function packetText(tag, text, className) {
+    const node = make(tag, null, className);
+    for (const part of String(text || "").split(/(`[^`]+`)/)) {
+      node.append(part.startsWith("`") && part.endsWith("`") ? make("code", part.slice(1, -1)) : part);
+    }
+    return node;
+  }
+
   function makeSpineElement(item) {
     const spine = item.spine || {};
     const wrap = make("div", null, "triage-spine-wrap");
@@ -206,7 +215,8 @@
     const addRow = (label, value, extraClass = "") => {
       if (!value) return;
       const row = make("div", null, "spine-row" + (extraClass ? " " + extraClass : ""));
-      row.append(make("dt", label), make("dd", value));
+      row.dataset.part = label.toLowerCase();
+      row.append(make("dt", label), packetText("dd", value));
       dl.append(row);
     };
     addRow("What", spine.what || item.summary);
@@ -388,7 +398,7 @@
       .filter(item => itemBucket(item) === "open" && item.work_type !== "standing" && itemMatchesFilters(item, query));
     const askItems = asks.map(a => ({...a, kind: "ask", received_at: a.created_at}));
     const decisionQueue = [
-      ...openItems.filter(item => item.work_type === "staff_work" || hasDecision(item)),
+      ...openItems.filter(isActionable),
       ...askItems,
     ].sort((a, b) => (priorityScore(b) - priorityScore(a)) || ((Date.parse(b.received_at) || 0) - (Date.parse(a.received_at) || 0)));
     const fullOpenQueue = [
@@ -405,6 +415,7 @@
     const nextIdx = Math.max(0, Math.min(queue.length - 1, idx + delta));
     triageActiveKey = itemKey(queue[nextIdx]);
     render();
+    window.scrollTo({top: 0});
   }
 
   function openItemInTriage(item, {openSheet = false} = {}) {
@@ -455,18 +466,15 @@
 
     // Toolbar
     const toolbar = element("triage-toolbar");
-    const scopeGroup = make("div", null, "triage-scope-pills");
-    const makeScopeBtn = (val, label) => {
-      const btn = make("button", label, "filter-pill");
-      btn.type = "button";
-      btn.setAttribute("aria-pressed", String(triageScope === val));
-      btn.onclick = () => { triageScope = val; render(); };
-      return btn;
-    };
-    scopeGroup.append(
-      makeScopeBtn("decisions", `Decisions & asks · ${decisionQueue.length}`),
-      makeScopeBtn("all_open", `All open · ${fullOpenQueue.length}`)
-    );
+    const scopeGroup = make("label", null, "queue-selector");
+    const scopeSelect = make("select");
+    scopeSelect.setAttribute("aria-label", "Queue");
+    for (const [value, label] of [["decisions", `Decisions & asks · ${decisionQueue.length}`], ["all_open", `All open · ${fullOpenQueue.length}`]]) {
+      const option = make("option", label); option.value = value;
+      option.selected = triageScope === value; scopeSelect.append(option);
+    }
+    scopeSelect.onchange = () => { triageScope = scopeSelect.value; render(); };
+    scopeGroup.append(scopeSelect);
 
     const navInfo = make("div", null, "triage-stepper");
     if (!queue.length) {
@@ -489,7 +497,7 @@
           make("h2", "Triage queue is clear"),
           make("p", "Nothing is waiting on a decision right now.")
         );
-        const briefBtn = make("button", "Open Daily Brief", "quiet");
+        const briefBtn = make("button", "Open Overview", "quiet");
         briefBtn.type = "button";
         briefBtn.onclick = () => setMode("brief");
         emptyBox.append(briefBtn);
@@ -519,16 +527,17 @@
     // Queue Rail (Desktop)
     const rail = element("triage-rail");
     const railList = make("ol", null, "triage-rail-list");
-    queue.forEach((entry, idx) => {
+    queue.forEach(entry => {
       const k = itemKey(entry);
       const li = make("li", null, "triage-rail-item" + (k === activeKey ? " is-active" : ""));
       const btn = make("button", null, "triage-rail-btn");
       btn.type = "button";
-      btn.onclick = () => { triageActiveKey = k; render(); };
+      btn.onclick = () => { triageActiveKey = k; render(); window.scrollTo({top: 0}); };
+      if (k === activeKey) btn.setAttribute("aria-current", "true");
       const titleSpan = make("span", entry.title, "triage-rail-title");
       const metaSpan = make("span", null, "triage-rail-meta");
       const dom = entry.kind === "ask" ? "Ask" : (DOMAINS[entry.domain] || "Item");
-      metaSpan.append(`${idx + 1}. ${dom}`);
+      metaSpan.append(dom);
       if (entry.deadline) {
         const df = deadlineFlag(entry.deadline);
         if (df) metaSpan.append(" · ", df);
@@ -537,7 +546,7 @@
       li.append(btn);
       railList.append(li);
     });
-    rail.replaceChildren(railList);
+    rail.replaceChildren(make("p", "j / k  Navigate · i  Report", "queue-shortcuts"), railList);
 
     // Active Card
     const cardHost = element("triage-card-host");
@@ -545,16 +554,11 @@
     if (active.kind === "ask") {
       // Ribbon Field live ask rendered inside Triage card
       const card = make("article", null, "triage-card");
-      const header = make("header", null, "triage-card-header");
-      const metaLine = make("p", null, "triage-card-meta");
-      metaLine.append(flag(active.blocking ? "Blocking ask" : "Ask", active.blocking ? "flag-blocking" : "flag-needs"));
-      if (active.project_label) metaLine.append(" · ", active.project_label);
-      if (active.created_at) metaLine.append(" · ", stamp(active.created_at));
-      header.append(metaLine);
       const askMount = make("ol", null, "rows triage-ask-mount");
       const builtAsk = askRow(active, {defaultOpen: true});
       askMount.append(builtAsk);
-      card.append(header, askMount);
+      card.classList.add("triage-ask-card");
+      card.append(askMount);
       cardHost.replaceChildren(card);
       element("triage-split-pane").hidden = true;
       root.dataset.splitOpen = "false";
@@ -585,13 +589,17 @@
     card.append(header);
 
     // 2. Structured ~55w Spine (What / Why / Call + optional stats)
-    card.append(makeSpineElement(active));
+    const context = make("div", null, "triage-context");
+    const packet = makeSpineElement(active);
+    packet.querySelector('[data-part="what"]')?.remove();
+    context.append(packet);
+    card.append(context);
 
     // 3. Conditional Live Probe Strip (P08) & Conditional Surprisal Diff (05)
     const probeEl = makeProbeElement(active);
-    if (probeEl) card.append(probeEl);
+    if (probeEl) context.append(probeEl);
     const diffEl = makeSurprisalElement(active);
-    if (diffEl) card.append(diffEl);
+    if (diffEl) context.append(diffEl);
 
     // 4. Unified Decision & Steer Controls
     const actionPanel = make("section", null, "triage-action-panel");
@@ -628,7 +636,7 @@
 
     const session = itemSession(active);
     const notePlaceholder = session
-      ? "Note for the agent (or write changes needed and click Send & Hold)"
+      ? "Note or changes for the agent"
       : "Note for the agent";
     const noteVal = draftNotes.get(activeKey) || "";
     const noteField = createLine("response-note", noteVal, notePlaceholder, "Note for the agent", 4000, text => {
@@ -640,16 +648,20 @@
     const nextInQueue = queue[currentIdx + 1] || queue[currentIdx - 1] || null;
     const advanceAfter = fn => async () => {
       const nextKey = nextInQueue ? itemKey(nextInQueue) : null;
-      await fn();
-      if (nextKey) triageActiveKey = nextKey;
+      const succeeded = await fn();
+      if (succeeded !== false) {
+        if (nextKey) triageActiveKey = nextKey;
+        render(); window.scrollTo({top: 0});
+      }
     };
     const act = (action, extra = {}) => {
       const note = (draftNotes.get(activeKey) || "").trim() || undefined;
       const payload = {...extra, ...(note ? {note} : {})};
       const call = active.kind === "delivery" ? () => respond(active, action, payload) : () => triageOperation(active, action, payload);
       return advanceAfter(async () => {
-        draftNotes.delete(activeKey);
-        await call();
+        const succeeded = await call();
+        if (succeeded) draftNotes.delete(activeKey);
+        return succeeded;
       })();
     };
 
@@ -673,7 +685,7 @@
       holdBtn.onclick = () => sendAndHoldFromTriage(active, queue, currentIdx);
       btnRow.append(holdBtn);
     }
-    const inspectBtn = make("button", triageSplitOpen ? "Hide full report" : (active.interactive ? "Open interactive & report ◫" : "Inspect full report ◫"), "secondary inspect-toggle");
+    const inspectBtn = make("button", triageSplitOpen ? "Hide full report" : (active.interactive ? "Open interactive & report ↗" : "Full report ↗"), "quiet inspect-toggle");
     inspectBtn.type = "button";
     inspectBtn.setAttribute("aria-expanded", String(triageSplitOpen));
     inspectBtn.onclick = () => {
@@ -688,7 +700,7 @@
       }
       render();
     };
-    btnRow.append(inspectBtn);
+    header.append(inspectBtn);
     actionPanel.append(btnRow);
 
     const utilRow = make("div", null, "triage-utility-buttons");
@@ -705,6 +717,8 @@
     if (rfHref) utilRow.append(discussLink(rfHref));
     actionPanel.append(utilRow);
 
+    const summary = packetText("p", active.spine?.what || active.summary || "", "triage-summary");
+    header.append(summary);
     card.append(actionPanel);
     if (!typingInCard) {
       cardHost.replaceChildren(card);
@@ -739,151 +753,76 @@
     return decisionQueue.length;
   }
 
-  // --- MORNING / DAILY BRIEF RENDERER ---
+  // Overview and triage use the same partition, so their counts reconcile.
   function renderBriefMode(allItems, asks, query) {
     const container = element("mode-brief");
-    const openItems = allItems.filter(item => itemBucket(item) === "open" && itemMatchesFilters(item, query));
-    const decisions = openItems.filter(item => item.work_type === "staff_work" || hasDecision(item))
-      .sort((a, b) => priorityScore(b) - priorityScore(a));
-    const explore = openItems.filter(item => !decisions.includes(item) && (item.work_type === "prototype" || item.work_type === "exploratory"))
-      .sort((a, b) => priorityScore(b) - priorityScore(a));
-    const standing = allItems.filter(item => item.work_type === "standing" && itemBucket(item) !== "done");
-    const deltas = openItems.filter(item => {
-      const sd = item.surprisal_diff;
-      if (!sd) return false;
-      if ((sd.metric_deltas || []).length) return true;
-      const substantive = (sd.changes || []).filter(c => !/Spine card|inbox audit/i.test(c.text || ""));
-      return substantive.length > 0;
-    });
-    const waitingCount = allItems.filter(item => itemBucket(item) === "waiting").length;
-
-    const sections = [];
-
-    // 1. Lead Summary Banner
-    const hero = make("div", null, "brief-hero");
-    const heroText = make("div", null, "brief-hero-text");
-    const todayStr = new Date().toLocaleDateString(undefined, {weekday: "long", month: "short", day: "numeric"});
-    heroText.append(make("p", todayStr, "brief-kicker"));
-    const totalActionMins = decisions.reduce((acc, i) => acc + (i.effort_minutes || 2), 0);
-    const headlineParts = [];
-    if (asks.length) headlineParts.push(plural(asks.length, "live ask"));
-    if (decisions.length) headlineParts.push(`${plural(decisions.length, "decision")} ready (~${totalActionMins}m)`);
-    if (explore.length) headlineParts.push(plural(explore.length, "prototype or read", "prototypes & reads"));
-    if (waitingCount) headlineParts.push(`${waitingCount} waiting on agents`);
-    heroText.append(make("h2", headlineParts.join(" · ") || "All clear today"));
-    hero.append(heroText);
-    if (asks.length + decisions.length > 0) {
-      const startBtn = make("button", `Start Quick Triage (${asks.length + decisions.length}) →`, "primary");
-      startBtn.type = "button";
-      startBtn.onclick = () => { triageScope = "decisions"; setMode("triage"); };
-      hero.append(startBtn);
+    const {decisionQueue, fullOpenQueue} = computeTriageQueue(allItems, asks, query);
+    const decisions = decisionQueue.filter(item => item.kind !== "ask");
+    const explore = fullOpenQueue.filter(item => !decisionQueue.includes(item));
+    const standing = allItems.filter(item => item.work_type === "standing" && itemBucket(item) === "open" && itemMatchesFilters(item, query));
+    const waiting = allItems.filter(item => itemBucket(item) === "waiting" && itemMatchesFilters(item, query)).length;
+    const hero = make("header", null, "overview-header");
+    hero.append(make("p", new Date().toLocaleDateString(undefined, {weekday: "long", month: "short", day: "numeric"}), "brief-kicker"));
+    const counts = make("div", null, "overview-counts");
+    for (const [count, label] of [[asks.length, "Asks"], [decisions.length, "Decisions"], [explore.length, "Prototypes & reads"], [waiting, "Waiting"]]) {
+      const entry = make("div"); entry.append(make("strong", String(count)), make("span", label)); counts.append(entry);
     }
-    sections.push(hero);
-
-    // 2. Decisions Ready (lead immediately with actionable calls)
-    if (asks.length || decisions.length) {
-      const sec = make("section", null, "brief-section");
-      sec.append(make("h3", `Decisions ready · ${asks.length + decisions.length}`, "brief-heading"));
-      const grid = make("div", null, "brief-grid");
-      for (const item of decisions) {
-        const card = make("article", null, "brief-card");
-        const meta = make("p", null, "brief-card-meta");
-        if (DOMAINS[item.domain]) meta.append(DOMAINS[item.domain]);
-        const df = deadlineFlag(item.deadline);
-        if (df) { if (meta.childNodes.length) meta.append(" · "); meta.append(df); }
-        const titleBtn = make("button", item.title, "brief-card-title");
-        titleBtn.type = "button";
-        titleBtn.onclick = () => openItemInTriage(item, {openSheet: false});
-        card.append(meta, titleBtn, makeSpineElement(item));
-        const foot = make("div", null, "brief-card-actions");
-        const triBtn = make("button", "Triage →", "secondary");
-        triBtn.type = "button";
-        triBtn.onclick = () => openItemInTriage(item, {openSheet: false});
-        foot.append(triBtn);
-        if (item.interactive) {
-          const appBtn = make("button", "Open interactive ◫", "quiet");
-          appBtn.type = "button";
-          appBtn.onclick = () => openItemInTriage(item, {openSheet: true});
-          foot.append(appBtn);
+    const start = make("button", decisionQueue.length ? `Triage ${decisionQueue.length} items →` : "All clear", "primary");
+    start.type = "button"; start.disabled = !decisionQueue.length;
+    start.onclick = () => { triageScope = "decisions"; setMode("triage"); window.scrollTo({top: 0}); };
+    hero.append(counts, start);
+    const sections = [hero];
+    const alerts = standing.filter(item => ["blocked", "off_track", "at_risk"].includes(item.state) || item.probe?.alert);
+    if (alerts.length) {
+      const strip = make("aside", null, "overview-alerts"); strip.setAttribute("aria-label", "Standing alerts");
+      for (const item of alerts) {
+        const link = make("a", null, "overview-alert"); link.href = itemHref(item);
+        link.append(flag(STATE_WORDS[item.state] || "Attention", "flag-attention"), make("span", item.title));
+        const due = deadlineFlag(item.deadline); if (due) link.append(due);
+        strip.append(link);
+      }
+      sections.push(strip);
+    }
+    const addSection = (label, items, kind) => {
+      if (!items.length) return;
+      const section = make("section", null, "overview-section overview-" + kind);
+      section.append(make("h2", `${label} · ${items.length}`, "brief-heading"));
+      const list = make("ol", null, "overview-list");
+      for (const item of items) {
+        const entry = make("li", null, "overview-entry");
+        const button = make("button", null, "overview-open"); button.type = "button";
+        button.onclick = () => { openItemInTriage(item); window.scrollTo({top: 0}); };
+        const title = make("span", item.title, "overview-title");
+        const meta = make("span", null, "overview-meta");
+        if (item.kind === "ask") {
+          if (item.blocking) meta.append(flag("Blocking", "flag-blocking"), " · ");
+          meta.append(item.thread_title || item.project_label || "Ask");
+        } else {
+          if (DOMAINS[item.domain]) meta.append(DOMAINS[item.domain]);
+          const due = deadlineFlag(item.deadline); if (due) meta.append(" · ", due);
+          if (item.total_minutes) meta.append(` · ~${item.total_minutes}m`);
         }
-        card.append(foot);
-        grid.append(card);
-      }
-      sec.append(grid);
-      sections.push(sec);
-    }
+        button.append(title, meta, make("span", "→", "overview-arrow"));
+        entry.append(button);
+        if (kind !== "asks") {
+          const summary = item.spine?.what || item.summary;
+          if (summary) entry.append(packetText("p", summary, "overview-summary"));
 
-    // 3. Surprisal Diffs ("What moved since last version")
-    if (deltas.length) {
-      const sec = make("section", null, "brief-section");
-      sec.append(make("h3", `Moved since last version · ${deltas.length}`, "brief-heading"));
-      const grid = make("div", null, "brief-grid");
-      for (const item of deltas.slice(0, 6)) {
-        const card = make("article", null, "brief-card");
-        const titleBtn = make("button", item.title, "brief-card-title");
-        titleBtn.type = "button";
-        titleBtn.onclick = () => openItemInTriage(item, {openSheet: false});
-        card.append(titleBtn);
-        const diffNode = makeSurprisalElement(item);
-        if (diffNode) card.append(diffNode);
-        grid.append(card);
-      }
-      sec.append(grid);
-      sections.push(sec);
-    }
-
-    // 4. Prototypes & Exploratory Findings
-    if (explore.length) {
-      const sec = make("section", null, "brief-section");
-      sec.append(make("h3", `Prototypes & findings · ${explore.length}`, "brief-heading"));
-      const grid = make("div", null, "brief-grid");
-      for (const item of explore) {
-        const card = make("article", null, "brief-card");
-        const meta = make("p", null, "brief-card-meta");
-        if (DOMAINS[item.domain]) meta.append(DOMAINS[item.domain]);
-        if (item.interactive) {
-          if (meta.childNodes.length) meta.append(" · ");
-          meta.append(flag("Interactive app", "badge-interactive"));
         }
-        const titleBtn = make("button", item.title, "brief-card-title");
-        titleBtn.type = "button";
-        titleBtn.onclick = () => openItemInTriage(item, {openSheet: Boolean(item.interactive)});
-        card.append(meta, titleBtn, makeSpineElement(item));
-        const foot = make("div", null, "brief-card-actions");
-        const inspectBtn = make("button", item.interactive ? "Open interactive ◫" : "Inspect ◫", "quiet");
-        inspectBtn.type = "button";
-        inspectBtn.onclick = () => openItemInTriage(item, {openSheet: true});
-        const absorbBtn = make("button", "Absorb", "quiet");
-        absorbBtn.type = "button";
-        absorbBtn.onclick = () => (item.kind === "delivery" ? respond(item, "absorb") : triageOperation(item, "absorb"));
-        const laterBtn = make("button", "Later", "quiet");
-        laterBtn.type = "button";
-        laterBtn.onclick = () => (item.kind === "delivery" ? respond(item, "later") : triageOperation(item, "later"));
-        foot.append(inspectBtn, absorbBtn, laterBtn);
-        card.append(foot);
-        grid.append(card);
+        list.append(entry);
       }
-      sec.append(grid);
-      sections.push(sec);
-    }
-
-    // 5. Standing Health Pulse Strip
+      section.append(list); sections.push(section);
+    };
+    addSection("Asks", decisionQueue.filter(item => item.kind === "ask"), "asks");
+    addSection("Decisions", decisions, "decisions");
+    addSection("Prototypes & reads", explore, "explore");
     if (standing.length) {
-      const sec = make("section", null, "brief-section brief-standing-strip");
-      const alerts = standing.filter(s => ["blocked", "off_track", "at_risk"].includes(s.state) || s.probe?.alert);
-      sec.append(make("h3", `Standing monitors · ${standing.length} (${alerts.length ? `${alerts.length} needing attention` : "all healthy"})`, "brief-heading"));
-      const pills = make("div", null, "standing-pill-row");
-      for (const s of standing) {
-        const isAlert = ["blocked", "off_track", "at_risk"].includes(s.state) || s.probe?.alert;
-        const a = make("a", null, "standing-pill" + (isAlert ? " is-alert" : ""));
-        a.href = itemHref(s);
-        a.append(make("span", null, "standing-dot"), s.title);
-        pills.append(a);
-      }
-      sec.append(pills);
-      sections.push(sec);
+      const section = make("section", null, "overview-section overview-standing");
+      section.append(make("h2", `Standing · ${standing.length}`, "brief-heading"));
+      const list = make("ol", null, "rows");
+      fill(list, standing.sort((a, b) => priorityScore(b) - priorityScore(a)), item => unifiedRow(item));
+      section.append(list); sections.push(section);
     }
-
     container.replaceChildren(...sections);
   }
 
@@ -954,17 +893,17 @@
   function renderFilters() {
     const bar = element("review-filters");
     const makeGroup = (label, entries, active, onSelect) => {
-      const group = make("div", null, "filter-group");
-      group.setAttribute("role", "group");
-      group.setAttribute("aria-label", label);
+      const group = make("label", null, "filter-group");
+      const caption = make("span", label);
+      caption.id = "filter-" + label.toLowerCase().replace(/ /g, "-");
+      const select = make("select"); select.setAttribute("aria-labelledby", caption.id);
+      const any = make("option", "All"); any.value = ""; select.append(any);
       for (const [value, text] of entries) {
-        const button = make("button", text, "filter-pill");
-        button.type = "button";
-        const selected = active === value;
-        button.setAttribute("aria-pressed", String(selected));
-        button.onclick = () => { onSelect(selected ? null : value); syncUrl(); render(); };
-        group.append(button);
+        const option = make("option", text); option.value = value;
+        option.selected = active === value; select.append(option);
       }
+      select.onchange = () => { onSelect(select.value ? entries.find(([value]) => String(value) === select.value)[0] : null); syncUrl(); render(); };
+      group.append(caption, select);
       return group;
     };
     const domainGroup = makeGroup("Domain", Object.entries(DOMAINS), filters.domain, value => { filters.domain = value; });
@@ -1008,14 +947,17 @@
       ...review.operations.map(o => ({...o, kind: "operation"})),
     ];
 
-    const matchingAsks = review.asks.asks.filter(ask => matches(query, ask.title, ask.detail, ask.context, ask.unblocks, ask.project_label, ask.thread_title));
-    const {decisionQueue} = computeTriageQueue(allItems, matchingAsks, "");
+    const matchingAsks = review.asks.asks.filter(ask => !filters.domain && !filters.workType &&
+      (!filters.maxMinutes || (ask.effort_minutes || 1) <= filters.maxMinutes) &&
+      matches(query, ask.title, ask.detail, ask.context, ask.unblocks, ask.project_label, ask.thread_title))
+      .sort((a, b) => priorityScore({...b, kind: "ask"}) - priorityScore({...a, kind: "ask"}) || Date.parse(b.created_at) - Date.parse(a.created_at));
+    const {decisionQueue} = computeTriageQueue(allItems, matchingAsks, query);
     const countBadge = element("mode-triage-count");
     countBadge.textContent = String(decisionQueue.length);
     countBadge.hidden = decisionQueue.length === 0;
 
     // Render active mode
-    renderTriageMode(allItems, matchingAsks, query);
+    if (currentMode === "triage") renderTriageMode(allItems, matchingAsks, query);
     if (currentMode === "brief") {
       renderBriefMode(allItems, matchingAsks, query);
     }
@@ -1035,8 +977,8 @@
       const visible = allItems.filter(item => inView(item) && itemMatchesFilters(item, query));
       const snoozedItems = show === "open" ? allItems.filter(item => itemBucket(item) === "snoozed" && itemMatchesFilters(item, query)) : [];
 
-      const staffWork = visible.filter(item => item.work_type === "staff_work");
-      const explore = visible.filter(item => item.work_type === "prototype" || item.work_type === "exploratory");
+      const staffWork = visible.filter(isActionable);
+      const explore = visible.filter(item => item.work_type !== "standing" && !isActionable(item));
       const standing = visible.filter(item => item.work_type === "standing");
 
       const asksNode = element("asks");
@@ -1079,21 +1021,21 @@
     element("review-source").hidden = review.asks.available || (currentMode === "all" && (show === "done" || show === "later" || show === "waiting"));
     element("review-source").replaceChildren(...(review.asks.available ? [] : [make("strong", "Asks unavailable. "), review.asks.reason]));
 
-    const openItems = allItems.filter(item => itemBucket(item) === "open");
-    const openDecisions = openItems.filter(item => item.work_type === "staff_work" || hasDecision(item)).length;
-    const openExplore = openItems.filter(item => !hasDecision(item) && (item.work_type === "prototype" || item.work_type === "exploratory")).length;
+    const openItems = allItems.filter(item => itemBucket(item) === "open" && itemMatchesFilters(item, query));
+    const openDecisions = openItems.filter(isActionable).length;
+    const openExplore = openItems.filter(item => item.work_type !== "standing" && !isActionable(item)).length;
     const waitingTotal = allItems.filter(item => itemBucket(item) === "waiting").length;
     const openStandingAlert = openItems.filter(item => item.work_type === "standing" && ["blocked", "off_track", "at_risk"].includes(item.state)).length;
-    const blocking = review.asks.asks.filter(ask => ask.blocking).length;
+    const blocking = matchingAsks.filter(ask => ask.blocking).length;
     element("review-counts").textContent = [
-      review.asks.asks.length ? plural(review.asks.asks.length, "ask") + (blocking ? ` (${blocking} blocking)` : "") : null,
+      matchingAsks.length ? plural(matchingAsks.length, "ask") + (blocking ? ` (${blocking} blocking)` : "") : null,
       openDecisions ? plural(openDecisions, "decision") + " ready" : null,
       openExplore ? plural(openExplore, "prototype or read", "prototypes & reads") : null,
       waitingTotal ? `${waitingTotal} waiting on agent` : null,
       openStandingAlert ? plural(openStandingAlert, "standing alert") : null,
     ].filter(Boolean).join(" · ") || (review.asks.available ? "Nothing is waiting for you" : "");
 
-    const badgeCount = openDecisions + review.asks.asks.length + openStandingAlert;
+    const badgeCount = decisionQueue.length;
     document.title = (badgeCount ? `(${badgeCount}) ` : "") + "Status";
   }
 
@@ -1113,9 +1055,12 @@
   async function change(key, action, message, reverse) {
     if (pending.has(key)) return;
     pending.add(key); revision += 1; render();
-    try { await action(); failure(""); if (message) notice(message, reverse); }
-    catch (error) { failure(error.message); }
+    let succeeded = false, actionError = "";
+    try { await action(); succeeded = true; failure(""); if (message) notice(message, reverse); }
+    catch (error) { actionError = error.message; }
     finally { pending.delete(key); signature = ""; await load(); }
+    if (actionError) failure(actionError);
+    return succeeded;
   }
 
   function respond(delivery, action, extra = {}) {
@@ -1185,7 +1130,10 @@
       ...review.deliveries.map(d => ({...d, kind: "delivery"})),
       ...review.operations.map(o => ({...o, kind: "operation"})),
     ];
-    const matchingAsks = review.asks.asks.filter(ask => matches(query, ask.title, ask.detail, ask.context, ask.unblocks, ask.project_label, ask.thread_title));
+    const matchingAsks = review.asks.asks.filter(ask => !filters.domain && !filters.workType &&
+      (!filters.maxMinutes || (ask.effort_minutes || 1) <= filters.maxMinutes) &&
+      matches(query, ask.title, ask.detail, ask.context, ask.unblocks, ask.project_label, ask.thread_title))
+      .sort((a, b) => priorityScore({...b, kind: "ask"}) - priorityScore({...a, kind: "ask"}) || Date.parse(b.created_at) - Date.parse(a.created_at));
     const {decisionQueue, fullOpenQueue} = computeTriageQueue(allItems, matchingAsks, query);
     const queue = triageScope === "all_open" ? fullOpenQueue : decisionQueue;
     if (event.key === "j" || event.key === "ArrowRight") {

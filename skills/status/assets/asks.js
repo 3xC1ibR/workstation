@@ -7,8 +7,8 @@
                   accepted: "Accept", changes_requested: "Request changes", granted: "Grant", dismissed: "Dismiss"};
   const OUTCOMES = {answered: "Answered", done: "Marked done", not_done: "Marked not done", approved: "Approved", declined: "Declined",
                     accepted: "Accepted", changes_requested: "Changes requested", granted: "Granted", dismissed: "Dismissed", snoozed: "Snoozed"};
-  const drafts = new Map();          // ask id -> {open, text, option, error, busy}; survives list refreshes
-  const draft = id => drafts.get(id) || drafts.set(id, {open: false, text: "", option: null, error: "", busy: false}).get(id);
+  const drafts = new Map();          // ask id -> {open, text, option, resolution, error, busy}; survives list refreshes
+  const draft = id => drafts.get(id) || drafts.set(id, {open: false, text: "", option: null, resolution: null, error: "", busy: false}).get(id);
   let connection = null;             // {state: "local"} | {state: "ready", token} | {state: "unpaired"} | {state: "elsewhere"}
   const LOCAL = ["127.0.0.1", "localhost", "[::1]"].includes(location.hostname);
 
@@ -140,7 +140,7 @@
       };
       let sendButton = null;
       const updateAvailability = () => {
-        if (sendButton) sendButton.disabled = state.busy || (!state.option && !state.text.trim());
+        if (sendButton) sendButton.disabled = state.busy || (decision ? (!state.option && !state.text.trim()) : !state.resolution);
       };
       const decision = (ask.resolutions || []).includes("answered"), options = ask.options || [];
       if (options.length) panel.append(createChoices(`ask-${ask.id}-choice`, "Choices", options.map(option => ({value: option, label: option})),
@@ -158,12 +158,21 @@
         else if (state.text.trim()) resolve({resolution: "answered", answer: state.text.trim()}, "answered");
         else (panel.querySelector(".choice input") || field).focus();
       };
-      let primary = "primary";                 // the first resolution is the panel's one solid button
-      for (const resolution of ask.resolutions || []) {
-        if (resolution === "dismissed") continue;
-        if (resolution === "answered") sendButton = add(buttons, LABELS.answered, answer, primary);
-        else add(buttons, LABELS[resolution] || resolution.replace(/_/g, " "), () => resolve({resolution, ...note()}, resolution), primary);
-        primary = "";
+      if (!decision && document.querySelector(".review")) {
+        const resolutions = (ask.resolutions || []).filter(value => value !== "dismissed");
+        panel.prepend(createChoices(`ask-${ask.id}-resolution`, "Resolution", resolutions.map(value => ({value, label: LABELS[value] || value.replace(/_/g, " ")})),
+          state.resolution, state.busy, value => { state.resolution = value; updateAvailability(); }));
+        sendButton = add(buttons, "Send", () => {
+          if (state.resolution) resolve({resolution: state.resolution, ...note()}, state.resolution);
+        }, "primary");
+      } else {
+        let primary = "primary";
+        for (const resolution of ask.resolutions || []) {
+          if (resolution === "dismissed") continue;
+          if (resolution === "answered") sendButton = add(buttons, LABELS.answered, answer, primary);
+          else add(buttons, LABELS[resolution] || resolution.replace(/_/g, " "), () => resolve({resolution, ...note()}, resolution), primary);
+          primary = "";
+        }
       }
       // A reply sends his own words to the asking conversation and leaves the ask open: for when no offered answer fits.
       const reply = async () => {
