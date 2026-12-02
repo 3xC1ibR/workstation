@@ -23,7 +23,10 @@ from status_fields import validate_fields, validate_values
 from triage_metadata import (
     METADATA_FIELDS,
     OPERATION_TRIAGE_ACTIONS,
+    STRUCTURED_BRIEF_FIELDS,
     enrich_operation,
+    extract_primary_decision,
+    extract_surprisal_diff,
     is_snooze_active,
     parse_timestamp,
 )
@@ -151,7 +154,7 @@ class StatusReports:
         try:
             record = json.loads(self._read(path, 16384))
             if (not isinstance(record, dict)
-                    or record.get("type") not in {"absorbed", "later", "snoozed", "dismissed"}
+                    or record.get("type") not in {"accepted", "absorbed", "later", "snoozed", "dismissed", "waiting"}
                     or not isinstance(record.get("version"), str) or not IDENTIFIER.fullmatch(record["version"])):
                 raise ValueError("Invalid operation triage")
             moment(record["at"])
@@ -162,8 +165,11 @@ class StatusReports:
             note = record.get("note")
             if note is not None and not isinstance(note, str):
                 raise ValueError("Invalid triage note")
+            choice = record.get("choice")
+            if choice is not None and not isinstance(choice, str):
+                raise ValueError("Invalid triage choice")
             return {"type": record["type"], "at": record["at"], "version": record["version"],
-                    "snooze_until": record.get("snooze_until"), "note": note}
+                    "choice": choice, "snooze_until": record.get("snooze_until"), "note": note}
         except (ValueError, KeyError, TypeError, AttributeError):
             return None
 
@@ -215,10 +221,18 @@ class StatusReports:
                 "versions": [{"id": version["id"], "title": version["title"], "generated_at": version["generated_at"],
                               "received_at": version["received_at"], "dismissed_at": version["dismissed_at"]}
                              for version in versions]}
-            for field in METADATA_FIELDS | {"read_minutes", "total_minutes"}:
+            for field in METADATA_FIELDS | STRUCTURED_BRIEF_FIELDS | {"read_minutes", "total_minutes"}:
                 if field in latest:
                     base_op[field] = latest[field]
-            doc = None if latest.get("read_minutes") else self._raw_document(latest["id"])
+            doc = self._raw_document(latest["id"])
+            prev_doc = self._raw_document(versions[1]["id"]) if len(versions) > 1 else None
+            base_op["surprisal_diff"] = extract_surprisal_diff(doc, prev_doc) if len(versions) > 1 else None
+            probe_path = self.root / "probes" / (identifier + ".json")
+            if probe_path.exists() and not probe_path.is_symlink():
+                try:
+                    base_op["probe"] = json.loads(self._read(probe_path, 32768))
+                except (StatusError, ValueError):
+                    base_op["probe"] = None
             operations.append(enrich_operation(base_op, document=doc, now=now))
         return {"operations": operations, "unreadable": listing["unreadable"]}
 
@@ -365,13 +379,15 @@ class StatusReports:
                 triage_path.unlink(missing_ok=True)
         return self._manifest(identifier)
 
-    def triage(self, identifier, action, *, snooze_until=None, note=None):
-        """Record unified triage state (absorb, later, snooze, dismiss, reopen) on an operation's latest version."""
+    def triage(self, identifier, action, *, choice=None, snooze_until=None, note=None):
+        """Record unified triage state (accept, absorb, later, snooze, dismiss, hold, reopen) on an operation's latest version."""
         if action not in OPERATION_TRIAGE_ACTIONS:
-            raise StatusError("Choose absorb, later, snooze, dismiss, or reopen.")
+            raise StatusError("Choose accept, absorb, later, snooze, dismiss, hold, or reopen.")
         if note is not None and (not isinstance(note, str) or len(note) > 4000):
             raise StatusError("A note is text of at most 4000 characters.")
         note = note.strip() or None if note else None
+        if action != "accept" and choice is not None:
+            raise StatusError("A choice applies only when accepting.")
         if action == "snooze":
             try:
                 parsed = parse_timestamp(snooze_until, "snooze_until")
@@ -392,6 +408,19 @@ class StatusReports:
             except StatusError:
                 raise report_error
         latest_id = operation["latest"]
+        if action == "accept":
+            doc = self._raw_document(latest_id) or {}
+            primary = extract_primary_decision(doc)
+            if not primary:
+                raise StatusError("This operation report has no decision to accept.")
+            option_labels = [opt["label"] for opt in primary.get("options") or []]
+            chosen_value = choice or "recommended_default"
+            if chosen_value == "recommended_default":
+                if not primary.get("recommendation") and not option_labels:
+                    raise StatusError("This decision has no recommended default to accept.")
+            elif chosen_value not in option_labels:
+                raise StatusError("Choose the recommended option or one of the decision's listed options.")
+            choice = chosen_value
         triage_dir = self.root / "operation-triage"
         triage_dir.mkdir(parents=True, exist_ok=True)
         triage_path = triage_dir / (operation["id"] + ".json")
@@ -402,10 +431,11 @@ class StatusReports:
             triage_path.unlink(missing_ok=True)
         elif action == "dismiss":
             write_json(dismiss_path, {"dismissed_at": now})
-            write_json(triage_path, {"type": "dismissed", "at": now, "version": latest_id, "snooze_until": None, "note": note})
+            write_json(triage_path, {"type": "dismissed", "at": now, "version": latest_id, "choice": None, "snooze_until": None, "note": note})
         else:
             dismiss_path.unlink(missing_ok=True)
-            triage_type = {"absorb": "absorbed", "later": "later", "snooze": "snoozed"}[action]
+            triage_type = {"accept": "accepted", "absorb": "absorbed", "later": "later", "snooze": "snoozed", "hold": "waiting"}[action]
             write_json(triage_path, {"type": triage_type, "at": now, "version": latest_id,
+                                     "choice": choice if action == "accept" else None,
                                      "snooze_until": snooze_until if action == "snooze" else None, "note": note})
         return self.operation(operation["id"])

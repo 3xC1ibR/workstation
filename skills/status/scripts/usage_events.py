@@ -90,7 +90,7 @@ def summarize(reports, deliveries, events, *, since, until, zone):
         received = moment(delivery["first_received_at"])
         if delivery["read_at"]:
             first_open.append((moment(delivery["read_at"]) - received).total_seconds() / 60)
-        responded = [moment(event["at"]) for event in delivery["history"] if event["action"] in {"accept", "absorb", "later", "snooze", "dismiss", "discuss"}]
+        responded = [moment(event["at"]) for event in delivery["history"] if event["action"] in {"accept", "absorb", "later", "snooze", "dismiss", "discuss", "hold"}]
         if responded:
             to_response.append((min(responded) - received).total_seconds() / 60)
         if delivery["response"]:

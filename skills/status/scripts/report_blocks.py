@@ -345,10 +345,11 @@ class Blocks:
                         if item.get("unblocks") else "")
             link = f'<p class="decision-link">{self.link(item["link"])}</p>' if item.get("link") else ""
             rows.append(
-                f'<li><p class="decision-title">{self.escape(item["question"])}</p>'
-                f'{meta_html}{recommendation}{why}{options_html}{assumptions_html}{if_wrong}{unblocks}{link}</li>')
+                f'<li data-decision-item="true"><p class="decision-title">{self.escape(item["question"])}</p>'
+                f'{meta_html}{recommendation}{why}{options_html}{assumptions_html}{if_wrong}{unblocks}{link}'
+                f'<div class="operation-decision-controls"></div></li>')
         count = f' <span class="count">{len(items)}</span>' if len(items) > 1 else ""
-        return (f'<section class="block-decisions" aria-labelledby="block-decisions">'
+        return (f'<section class="block-decisions" id="operation-decisions" aria-labelledby="block-decisions">'
                 f'<h2 class="block-heading" id="block-decisions">Decisions{count}</h2>'
                 f'<ol class="decisions">{"".join(rows)}</ol></section>')
 

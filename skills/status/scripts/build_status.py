@@ -17,7 +17,7 @@ from zoneinfo import ZoneInfo
 
 from status_fields import validate_fields
 from report_blocks import Blocks, METRIC_NUMBERS, TOP_LEVEL, validate_blocks, validate_metric_numbers
-from triage_metadata import DOMAINS, IMPACT_LEVELS, METADATA_FIELDS, WORK_TYPES, compute_report_timing, validate_metadata
+from triage_metadata import DOMAINS, IMPACT_LEVELS, METADATA_FIELDS, STRUCTURED_BRIEF_FIELDS, WORK_TYPES, compute_report_timing, validate_metadata
 
 
 FIELDS = {
@@ -48,7 +48,7 @@ def check_fields(record, required, optional, location):
 
 def validate(document):
     required = {"title", "subject", "generated_at", "summary"}
-    check_fields(document, required, set(FIELDS) | TOP_LEVEL | METADATA_FIELDS | {"timezone", "response_fields"}, "report")
+    check_fields(document, required, set(FIELDS) | TOP_LEVEL | METADATA_FIELDS | STRUCTURED_BRIEF_FIELDS | {"timezone", "response_fields"}, "report")
     validate_fields(document.get("response_fields", []))
     validate_metadata(document)
     for key in required | ({"timezone"} & document.keys()):
@@ -244,42 +244,52 @@ def render(document, connection=None, *, page=None, previous=None):
                 + "".join(f'<script src="{base}/{escape(name)}" defer></script>' for name in page["scripts"]))
     else:
         head = f'<style>{(assets / "tokens.css").read_text()}{(assets / "style.css").read_text()}</style>'
-    root = f' data-base="{escape(page["base"])}"' if page else ""
+    root = (f' data-base="{escape(page["base"])}"' + (' data-sheet="true"' if page.get("sheet") else "")) if page else ""
     state_markup = blocks.state(include_confidence=False)
     confidence_markup = blocks.state_confidence()
     meta_source = {**compute_report_timing(document), **document, **(page.get("meta") or {} if page else {})}
     meta_parts = []
     if meta_source.get("domain") in DOMAINS:
         meta_parts.append(f'<span>{escape(DOMAINS[meta_source["domain"]])}</span>')
-    if meta_source.get("work_type") in WORK_TYPES:
-        meta_parts.append(f'<span>{escape(WORK_TYPES[meta_source["work_type"]])}</span>')
-    if meta_source.get("total_minutes"):
-        meta_parts.append(f'<span>~{int(meta_source["total_minutes"])}m</span>')
-    if meta_source.get("impact") == "high":
-        word, tone = IMPACT_LEVELS["high"]
-        note = f": {escape(meta_source['impact_note'])}" if meta_source.get("impact_note") else ""
-        meta_parts.append(f'<span><span class="tone-{tone}">{word}</span>{note}</span>')
-    elif meta_source.get("impact_note") and meta_source.get("impact") in IMPACT_LEVELS:
-        word, tone = IMPACT_LEVELS[meta_source["impact"]]
-        meta_parts.append(f'<span><span class="tone-{tone}">{word}</span>: {escape(meta_source["impact_note"])}</span>')
+    meta_parts.append(f'<span>{assembled}</span>')
     if meta_source.get("deadline"):
         try:
             meta_parts.append(f'<span><span class="tone-attention">Due {escape(time_text(meta_source["deadline"], full=False))}</span></span>')
         except ValueError:
             pass
-    packet_meta = f'<p class="sheet-meta packet-meta">{"".join(meta_parts)}</p>' if meta_parts else ""
+    header_meta = f'<p class="sheet-meta">{"".join(meta_parts)}</p>'
+    spine_doc = document.get("spine")
+    stats_html = ""
+    if document.get("stats"):
+        chips = "".join(
+            f'<div class="spine-stat"><dt>{escape(s["label"])}</dt><dd>{escape(s["value"])}</dd></div>'
+            for s in document["stats"] if isinstance(s, dict) and s.get("label") and s.get("value") is not None
+        )
+        if chips:
+            stats_html = f'<dl class="spine-stats">{chips}</dl>'
+    if isinstance(spine_doc, dict) and spine_doc.get("what") and spine_doc.get("why"):
+        spine_rows = [
+            f'<div class="spine-row"><dt>What</dt><dd>{prose(spine_doc["what"])}</dd></div>',
+            f'<div class="spine-row"><dt>Why</dt><dd>{prose(spine_doc["why"])}</dd></div>',
+        ]
+        if spine_doc.get("call"):
+            spine_rows.append(f'<div class="spine-row spine-row-call"><dt>Call</dt><dd>{prose(spine_doc["call"])}</dd></div>')
+        assessment_markup = f'<section class="spine-section assessment" aria-label="At a glance"><dl class="spine-card">{"".join(spine_rows)}</dl>{stats_html}</section>'
+    else:
+        assessment_markup = f'<p class="assessment text">{prose(document["summary"])}</p>{stats_html}'
+    icon = '<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns=\'http://www.w3.org/2000/svg\' viewBox=\'0 0 32 32\'%3E%3Crect width=\'32\' height=\'32\' rx=\'7\' fill=\'%232c56c4\'/%3E%3Ccircle cx=\'16\' cy=\'16\' r=\'6\' fill=\'%23ffffff\'/%3E%3C/svg%3E">'
     output = [f'<!doctype html><html lang="en"{root}><head><meta charset="utf-8">'
               f'<meta name="viewport" content="width=device-width, initial-scale=1">'
-              f'<title>{escape(document["title"])}</title>{head}</head><body><main>',
+              f'<title>{escape(document["title"])}</title>{icon}{head}</head><body><main>',
               page["navigation"] if page else "",
-              f'<article class="sheet"><header class="sheet-header"><h1>{escape(document["title"])}</h1>{state_markup}<p class="report-as-of">{assembled}</p>{packet_meta}</header>',
+              f'<article class="sheet"><header class="sheet-header"><h1>{escape(document["title"])}</h1>{state_markup}{header_meta}</header>',
               # The opening: what needs the reader and the assessment lead; on a wide page the measures stand beside them.
               '<div class="sheet-opening"><div class="sheet-lead">',
               page.get("after_header", "") if page else ""]
-    # The owner's work leads; full context follows without hiding material prose.
+    # At-a-glance Spine leads first, then actionable tasks/decisions and recent changes.
+    output.append(assessment_markup)
     output.append(blocks.needs_you())
     output.append(blocks.decisions())
-    output.append(f'<p class="assessment text">{prose(document["summary"])}</p>')
     output.append(blocks.changes())
     for notice in document.get("notices", []):
         output.append(f'<aside class="notice"><h2>{escape(notice["title"])}</h2><p class="text">{prose(notice["text"])}</p></aside>')

@@ -8,6 +8,10 @@ from __future__ import annotations
 
 import re
 
+TITLE_WORDS = 11
+TITLE_HARD_WORDS = 14
+SPINE_ROW_WORDS = 26
+SPINE_ROW_HARD_WORDS = 38
 SUMMARY_WORDS = 60
 SUMMARY_HARD_WORDS = 75
 DELIVERY_SUMMARY_WORDS = 80
@@ -15,13 +19,21 @@ DELIVERY_SUMMARY_HARD_WORDS = 95
 TEXT_WORDS = 120
 CLOCK = re.compile(r"\b(?:[01]?\d|2[0-3]):[0-5]\d\b|\b\d{1,2}\s?(?:AM|PM|am|pm)\b|\b(?:Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec)[a-z]* \d{1,2}\b")
 URL_PATTERN = re.compile(r"https?://\S+|agentcoord://\S+")
+MARKDOWN_LINK = re.compile(r"\[([^\]]+)\]\(([^)]+)\)")
 FENCED_CODE = re.compile(r"```.*?```", re.DOTALL)
 IDENTIFIER = re.compile(
     r"\b[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\b"
     r"|\b(?:acct|cus|sub|pi|ch|evt|price|prod|si|pm|tok|sk|pk)_[A-Za-z0-9]{8,}\b"
     r"|\b(?:i|vol|sg|vpc|subnet|ami|snap|eni|igw|rtb|nat)-[0-9a-f]{8,}\b"
-    r"|\b(?=[0-9a-f]*\d)(?=[0-9a-f]*[a-f])[0-9a-f]{8,}\b"
+    r"|\bcommit\s+[0-9a-f]{7,40}\b"
+    r"|\b(?=[0-9a-f]*\d)(?=[0-9a-f]*[a-f])[0-9a-f]{8,}\b",
+    re.IGNORECASE,
 )
+STAT_STUFFING = re.compile(r"\([^)]*\d[\d,]*[^)]*,\s*[^)]*\d[\d,]*[^)]*,\s*[^)]*\d[\d,]*[^)]*\)")
+FILE_SIZE_NOISE = re.compile(r"[(,]\s*\d+(?:\.\d+)?\s*(?:KB|KiB|bytes)\b")
+DISK_MEMORY_TOPIC = re.compile(r"\b(?:disk|memory|ram|storage|bundle|cache|swap|backup)\b", re.IGNORECASE)
+UNLINKED_REL_PATH = re.compile(r"(?<![(/A-Za-z0-9_.-])(?:out|opt/projects|skills|scripts|src)/[A-Za-z0-9._/-]{6,}")
+REINTRO_HEADING = re.compile(r"(?m)^#{2,3}\s+(?:status|why this exists|executive summary|overview|summary)\s*$", re.IGNORECASE)
 FRACTION = re.compile(r"\d[\d,.]*\s*(?:/|of)\s*\$?\d")
 DECISION_VERB = re.compile(r"\b(?:choose|decide|pick|select between|whether to)\b", re.IGNORECASE)
 SHELL_EATEN_DOLLAR = re.compile(r"\(\s*,|\b(?:The|the|a|an|for|at|of|to)  +[A-Za-z]")
@@ -46,9 +58,55 @@ def words(text):
 
 
 def _plain(text):
-    # Replace URLs with a single word so stripping a URL next to a preposition ("at http://... and")
-    # does not leave a double space that falsely triggers SHELL_EATEN_DOLLAR.
-    return URL_PATTERN.sub("URL", FENCED_CODE.sub("\n", text or ""))
+    # Replace Markdown links with their visible label and URLs with a single word so stripping a URL next to a
+    # preposition ("at http://... and") does not leave a double space that falsely triggers SHELL_EATEN_DOLLAR.
+    without_code = FENCED_CODE.sub("\n", text or "")
+    without_md_links = MARKDOWN_LINK.sub(r"\1", without_code)
+    return URL_PATTERN.sub("URL", without_md_links)
+
+
+def _check_title_and_spine(document, blocking, advisory):
+    title = (document.get("title") or "").strip()
+    title_w = words(title)
+    if title_w > TITLE_HARD_WORDS:
+        blocking.append(
+            f"title has {title_w} words (hard limit {TITLE_HARD_WORDS}; target {TITLE_WORDS} or fewer): "
+            "write a short scan-friendly handle ('Subject: concrete noun or ask'), not a thesis sentence. "
+            "Put conclusions in spine.what and spine.call."
+        )
+    elif title_w > TITLE_WORDS or ";" in title:
+        advisory.append(
+            f"title has {title_w} words or semicolon-chained clauses; keep titles to {TITLE_WORDS} words or fewer "
+            "('Subject: concrete noun or ask') and put the conclusion in spine.what / spine.call."
+        )
+    spine = document.get("spine")
+    if isinstance(spine, dict):
+        for key in ("what", "why", "call"):
+            val = spine.get(key)
+            if not val:
+                continue
+            w = words(val)
+            if w > SPINE_ROW_HARD_WORDS:
+                blocking.append(
+                    f"spine.{key} has {w} words (hard limit {SPINE_ROW_HARD_WORDS}; target {SPINE_ROW_WORDS} or fewer): "
+                    "keep each Spine row to one crisp sentence."
+                )
+            elif w > SPINE_ROW_WORDS:
+                advisory.append(f"spine.{key} has {w} words; aim for {SPINE_ROW_WORDS} words or fewer.")
+        if spine.get("what") and spine.get("why") and _near_duplicate(spine["what"], spine["why"]):
+            blocking.append(
+                "spine.why duplicates spine.what; state what happened in spine.what and why it matters (stake, goal, or tradeoff) in spine.why."
+            )
+        if STAT_STUFFING.search(spine.get("what") or ""):
+            blocking.append(
+                "spine.what packs parenthetical telemetry counts; move dataset/run counts into `stats` or `metrics` "
+                "so the What sentence reads cleanly."
+            )
+    if STAT_STUFFING.search(document.get("summary") or ""):
+        advisory.append(
+            "summary packs parenthetical telemetry counts (e.g. '(X sessions, Y turns, Z messages)'); "
+            "move counts into `stats` or `metrics` and keep summary/spine.what focused on what was built or found."
+        )
 
 
 def _significant_tokens(text):
@@ -87,6 +145,11 @@ def _premature_options_heading(body):
 
 def _report_text_fields(document):
     fields = [("summary", document["summary"])]
+    spine = document.get("spine")
+    if isinstance(spine, dict):
+        for k in ("what", "why", "call"):
+            if spine.get(k):
+                fields.append((f"spine.{k}", spine[k]))
     fields.extend((f"notice '{n['title']}'", n["text"]) for n in document.get("notices", []))
     fields.extend((f"section '{s['title']}'", s.get("text", "")) for s in document.get("sections", []))
     fields.extend((f"change {i + 1}", c["text"]) for i, c in enumerate(document.get("changes", [])))
@@ -108,6 +171,7 @@ def _report_text_fields(document):
 def check_report_gates(document, *, operation=False):
     """Return `(blocking, advisory)` check messages for an operation status report."""
     blocking, advisory = [], []
+    _check_title_and_spine(document, blocking, advisory)
     summary = document["summary"]
     summary_words = words(summary)
     if summary_words > SUMMARY_HARD_WORDS:
@@ -170,6 +234,17 @@ def check_report_gates(document, *, operation=False):
     if not document.get("decisions") and not document.get("needs_you") and not document.get("actions"):
         advisory.append("neither decisions, needs_you, nor actions: state what happens next and who does it, or say plainly that "
                         "nothing is needed from the reader.")
+    is_disk_topic = bool(DISK_MEMORY_TOPIC.search(document.get("title") or ""))
+    for section in document.get("sections", []):
+        stitle = (section.get("title") or "").strip()
+        if document.get("spine") and re.fullmatch(r"(?:status|why this exists|executive summary|overview|summary)", stitle, re.IGNORECASE):
+            advisory.append(f"section '{stitle}' repeats the top Spine card; start sections directly with evidence, artifacts, or verification.")
+        stext = _plain(section.get("text") or "")
+        if not is_disk_topic and FILE_SIZE_NOISE.search(stext):
+            advisory.append(f"section '{stitle}' cites raw file byte/KB sizes; omit file-size trivia unless storage size is the subject.")
+        bare_paths = UNLINKED_REL_PATH.findall(stext)
+        if bare_paths:
+            advisory.append(f"section '{stitle}' contains unlinked relative paths ({', '.join(bare_paths[:2])}); link artifacts in `sources` or with full URLs.")
     return blocking, advisory
 
 
@@ -182,6 +257,7 @@ def check(document, *, operation=False):
 def check_delivery_gates(document, body=None):
     """Return `(blocking, advisory)` check messages for a proactive delivery and its Markdown document."""
     blocking, advisory = [], []
+    _check_title_and_spine(document, blocking, advisory)
     summary = document.get("summary", "")
     summary_words = words(summary)
     if summary_words > DELIVERY_SUMMARY_HARD_WORDS:
@@ -205,6 +281,11 @@ def check_delivery_gates(document, body=None):
         blocking.append("delivery asks for a decision without reversibility or confidence; add both so the reader knows whether "
                         "this is a quick two-way door or a one-way commitment (or omit decision/recommended_default for pure exploratory demos).")
     header_texts = [("summary", summary)]
+    spine = document.get("spine")
+    if isinstance(spine, dict):
+        for k in ("what", "why", "call"):
+            if spine.get(k):
+                header_texts.append((f"spine.{k}", spine[k]))
     if recommended:
         header_texts.append(("recommended_default", recommended))
     if decision.get("question"):
@@ -244,6 +325,14 @@ def check_delivery_gates(document, body=None):
         if premature:
             advisory.append(f"document places '{premature[0]}' before '{premature[1]}'; explain what was built or found in plain English "
                             "before asking the reader to weigh options.")
+        if COMMIT_IN_BODY := re.findall(r"\bcommit\s+[0-9a-f]{7,40}\b", _plain(body), re.IGNORECASE):
+            advisory.append(f"document cites raw commit hashes ({', '.join(COMMIT_IN_BODY[:2])}); link the repository or PR instead of citing git SHAs.")
+        if not DISK_MEMORY_TOPIC.search(document.get("title") or "") and FILE_SIZE_NOISE.search(_plain(body)):
+            advisory.append("document cites file KB/byte sizes (e.g. ', 166 KB)'); omit file-size trivia unless storage size is the subject.")
+        if bare_paths := UNLINKED_REL_PATH.findall(_plain(body)):
+            advisory.append(f"document contains unlinked relative file paths ({', '.join(bare_paths[:2])}); turn paths into clickable Markdown links `[label](path)` or entries in `links`.")
+        if document.get("spine") and (reintro := REINTRO_HEADING.search(FENCED_CODE.sub("\n", body))):
+            advisory.append(f"document heading '{reintro.group(0).strip()}' repeats the top Spine card; start `--document` directly at evidence, verification, or tradeoffs.")
     return blocking, advisory
 
 

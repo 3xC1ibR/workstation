@@ -191,8 +191,8 @@ class ReportMetadataAndOperationTriageTests(UnifiedTriageWorkspace):
             deadline="2026-12-03T17:00:00Z",
         )
         html = render(doc)
-        self.assertIn("<span>Income</span><span>Staff work</span><span>~", html)
-        self.assertIn("High impact", html)
+        self.assertIn("<span>Income</span>", html)
+        self.assertNotIn("<span>Staff work</span>", html)
         self.assertIn("Due ", html)
 
         report_id = self.register(doc, agent="billing-agent")
@@ -314,10 +314,10 @@ class DeliveryTriageAndApiTests(UnifiedTriageWorkspace):
         rep_id = self.register(make_report(work_type="prototype", domain="research", impact="medium", effort_minutes=12), agent="lab")
         dlv_id = self.publish(make_delivery(work_type="staff_work", domain="infra", impact="high", effort_minutes=5))
 
-        # Health reports version 6
+        # Health reports version 7
         status, _, body = self.request("/health")
         self.assertEqual(status, 200)
-        self.assertEqual(json.loads(body)["version"], 6)
+        self.assertEqual(json.loads(body)["version"], 7)
 
         # POST /api/operation-triage
         status, _, body = self.request("/api/operation-triage", {"id": rep_id, "action": "later"})
@@ -343,12 +343,11 @@ class DeliveryTriageAndApiTests(UnifiedTriageWorkspace):
         self.assertEqual(payload["deliveries"][0]["response"]["type"], "snoozed")
         self.assertEqual(payload["deliveries"][0]["domain"], "infra")
 
-        # Delivery HTML shows metadata line; report HTML has #operation-triage
+        # Delivery HTML shows clean 1-line metadata; report HTML has #operation-triage
         status, _, dlv_html = self.request(f"/deliveries/{dlv_id}")
         self.assertEqual(status, 200)
         self.assertIn(b"<span>Infra</span>", dlv_html)
-        self.assertIn(b"<span>Staff work</span>", dlv_html)
-        self.assertIn(b"High impact", dlv_html)
+        self.assertNotIn(b"<span>Staff work</span>", dlv_html)
 
         status, _, rep_html = self.request(f"/reports/{rep_id}")
         self.assertEqual(status, 200)
@@ -370,6 +369,132 @@ class DeliveryTriageAndApiTests(UnifiedTriageWorkspace):
         )
         rep_out = json.loads(cli_rep.stdout)["responses"][0]
         self.assertEqual(rep_out["triage"]["type"], "later")
+
+    def test_hold_waiting_and_operation_decision_accept_and_sheet_framing(self):
+        self.serve()
+        op_doc = make_report(
+            work_type="staff_work",
+            domain="research",
+            spine={
+                "what": "Evaluated candid-advisor prompt across 280 blind responses.",
+                "why": "Eliminates sycophancy on personal dilemmas without hurting accuracy.",
+                "call": "Adopt recipe 1 for personal-dilemma and retro prompts.",
+            },
+            stats=[{"label": "Responses", "value": "280"}, {"label": "Ideas", "value": "320"}],
+            decisions=[{
+                "question": "Adopt calibrated candid-advisor prompt?",
+                "recommendation": "Adopt recipe 1 for personal-dilemma and retro agents.",
+                "why": "Ranked first in 20 of 20 blocks.",
+                "reversibility": "reversible",
+                "confidence": "moderate",
+                "options": [
+                    {"label": "Adopt for dilemma & retro", "recommended": True},
+                    {"label": "Adopt everywhere"},
+                    {"label": "Keep current prompts"},
+                ],
+            }],
+        )
+        rep_id = self.register(op_doc, agent="ood-lab", operation="ood-lab")
+        dlv_id = self.publish(make_delivery(
+            spine={
+                "what": "Dormant teardown cut AWS from $30/day to ~$12/day.",
+                "why": "Six-item safe cleanup saves another $75/mo.",
+                "call": "Apply safe cleanup bundle and add $300/mo budget alert.",
+            },
+        ), key="aws-cleanup", thread_id="thread-aws")
+
+        # Accept a specific option on an Operation decision via /api/operation-triage
+        status, _, body = self.request("/api/operation-triage", {"id": rep_id, "action": "accept", "choice": "Adopt everywhere", "note": "Roll out"})
+        self.assertEqual(status, 200)
+        op_state = json.loads(body)
+        self.assertEqual(op_state["triage"]["type"], "accepted")
+        self.assertEqual(op_state["triage"]["choice"], "Adopt everywhere")
+
+        # Hold (Send & Hold waiting state) on both Operation and Delivery, waking automatically when v2 arrives
+        status, _, body = self.request("/api/operation-triage", {"id": rep_id, "action": "hold", "note": "Add engineering benchmark first"})
+        self.assertEqual(status, 200)
+        self.assertEqual(json.loads(body)["triage"]["type"], "waiting")
+
+        status, _, body = self.request("/api/delivery-response", {"id": dlv_id, "action": "hold", "note": "Resize Langfuse too"})
+        self.assertEqual(status, 200)
+        self.assertEqual(json.loads(body)["response"]["type"], "waiting")
+
+        # Publishing v2 wakes both out of waiting back into Open
+        rep_v2 = self.register({**op_doc, "generated_at": "2026-12-01T10:00:00Z", "changes": [{"text": "Added D01 benchmark", "direction": "better"}]},
+                               agent="ood-lab", operation="ood-lab")
+        self.assertIsNone(self.reports.operations()["operations"][0]["triage"])
+        self.assertIsNotNone(self.reports.operations()["operations"][0]["surprisal_diff"])
+
+        dlv_v2 = self.publish(make_delivery(summary="Updated with Langfuse resize.", changes=["Included Langfuse t3.large"]),
+                              key="aws-cleanup", thread_id="thread-aws")
+        self.assertIsNone(self.deliveries.record(dlv_v2)["response"])
+        self.assertIsNotNone(self.deliveries.record(dlv_v2)["surprisal_diff"])
+
+        # ?sheet=1 allows same-origin framing for Triage Split Sheet while standalone stays DENY
+        status, headers, html_normal = self.request(f"/reports/{rep_v2}")
+        self.assertEqual(status, 200)
+        self.assertEqual(headers.get("X-Frame-Options"), "DENY")
+        self.assertNotIn(b'data-sheet="true"', html_normal)
+
+        status, headers_sheet, html_sheet = self.request(f"/reports/{rep_v2}?sheet=1")
+        self.assertEqual(status, 200)
+        self.assertEqual(headers_sheet.get("X-Frame-Options"), "SAMEORIGIN")
+        self.assertIn(b'data-sheet="true"', html_sheet)
+
+    def test_lifecycle_sync_and_probe_runner(self):
+        import sqlite3
+        import lifecycle_sync
+        import run_probes
+
+        coord_db = self.root / "coord.sqlite3"
+        con = sqlite3.connect(coord_db)
+        con.executescript("""
+            CREATE TABLE sessions (session_id TEXT PRIMARY KEY, ended_at REAL, turn_active INTEGER NOT NULL DEFAULT 0);
+            CREATE TABLE work_threads (thread_id TEXT PRIMARY KEY, attention TEXT NOT NULL DEFAULT 'now', updated_at REAL NOT NULL DEFAULT 0);
+            CREATE TABLE thread_checkpoints (id INTEGER PRIMARY KEY AUTOINCREMENT, thread_id TEXT NOT NULL, phase TEXT NOT NULL,
+                summary TEXT NOT NULL, next_actor TEXT NOT NULL, created_at REAL NOT NULL);
+        """)
+        tid = "3b416c25-824b-463f-aaf1-6d12412ae451"
+        con.execute("INSERT INTO sessions VALUES (?, ?, 0)", (tid, 1795560235.0))
+        con.execute("INSERT INTO work_threads VALUES (?, 'archived', 1795560235.0)", (tid,))
+        con.execute("INSERT INTO thread_checkpoints (thread_id, phase, summary, next_actor, created_at) VALUES (?, 'finished', 'Executed AWS cuts; run rate $160/mo', 'nobody', 1795406814.0)", (tid,))
+        con.commit()
+        con.close()
+
+        dlv_id = self.publish(make_delivery(title="AWS bill cleanup", created_at="2026-11-22T20:00:00Z"), thread_id=tid)
+        received_dt = datetime.fromisoformat(self.deliveries.record(dlv_id)["received_at"])
+        discussed_iso = (received_dt + timedelta(minutes=2)).isoformat()
+        checkpoint_epoch = (received_dt + timedelta(minutes=10)).timestamp()
+        con2 = sqlite3.connect(coord_db)
+        con2.execute("UPDATE thread_checkpoints SET created_at = ? WHERE thread_id = ?", (checkpoint_epoch, tid))
+        con2.commit()
+        con2.close()
+        state_path = self.root / "delivery-state" / f"{dlv_id}.json"
+        state_path.parent.mkdir(parents=True, exist_ok=True)
+        state_path.write_text(json.dumps({
+            "read_at": discussed_iso,
+            "read_version": dlv_id,
+            "response": None,
+            "discussed_at": discussed_iso,
+            "history": [{"action": "discuss", "at": discussed_iso, "version": dlv_id}],
+        }))
+
+        reconciled = lifecycle_sync.reconcile_inbox(self.root, db_path=coord_db, apply=True)
+        self.assertEqual(reconciled["count"], 1)
+        self.assertEqual(self.deliveries.record(dlv_id)["response"]["type"], "absorbed")
+        self.assertIn("$160/mo", self.deliveries.record(dlv_id)["response"]["note"])
+
+        # Deterministic probe runner attaches fresh probe metrics to operation
+        self.register(make_report(title="1099 Bridge funnel"), agent="holdco", operation="holdco-1099-bridge")
+        probe_spec = {
+            "operation": "holdco-1099-bridge",
+            "label": "1099 Bridge live probe",
+            "command": [sys.executable, "-c", 'import json; print(json.dumps({"metrics": [{"label": "Ad spend", "value": "$75.35"}], "alert": False}))'],
+        }
+        res = run_probes.execute_probe(probe_spec, inbox=self.root)
+        self.assertTrue(res["ok"])
+        op = self.reports.operations()["operations"][0]
+        self.assertEqual(op["probe"]["metrics"][0]["value"], "$75.35")
 
 
 if __name__ == "__main__":

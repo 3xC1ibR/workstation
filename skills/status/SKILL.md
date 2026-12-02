@@ -90,28 +90,53 @@ For Open Kernel Challenge, read [references/okc.md](references/okc.md). Its loca
 collector provides a starting snapshot, **not a complete editorial assessment**.
 Review relevant recent decisions and the active conversation before delivering it.
 
-## Write a decision packet, not a wall of text
+## Write a concise Spine + earned-depth packet, not a wall of text
 
 **Read [references/decision-packet.md](references/decision-packet.md) and
 [references/briefing.md](references/briefing.md) before publishing a report or
-proactive delivery.** The reader runs many operations across hundreds of threads
-and wants to work at the report level—often on a phone—without dropping into
-threads to reconstruct options or audit hidden assumptions. Let the work choose
-the posture (decision packet, operation pulse, blocker escalation, or completed
-work) rather than forcing every update into one rigid template.
+proactive delivery.** The reader triages across three review modes (**Triage**
+with an inline full-width split sheet, **Brief**, and **All**), often on a phone.
 
+### 1. Title discipline (≤ 10 words; hard cap 14)
+Write a **short, scan-friendly handle** (`Subject: concrete noun or ask`), never a
+20-word thesis sentence or semicolon-chained summary:
+- Bad: `"Proactive agent, week one: fixes to your systems landed, life nudges and large unrequested builds did not"`
+- Good: `"Proactive agent: week-one keep/kill review"`
+- Bad: `"agent-chaos-bench: 15,758-turn empirical failure study, chaos benchmark & interactive studio"`
+- Good: `"agent-chaos-bench: multi-agent reliability benchmark & studio"`
+
+### 2. Every item leads with a structured ~55w Spine (`spine` + optional `stats`)
+Include `spine: {"what": "...", "why": "...", "call": "..."}` on both reports and
+deliveries (each row 1 crisp sentence, ≤ 20–25 words):
+- **`what`**: Plain English on what was built, found, or changed. Never stuff
+  telemetry counts (`(4,099 sessions, 15,758 turns, 38,815 messages)`) inside the
+  sentence — move counts into `stats: [{"label": "Sessions", "value": "4,099"}, ...]`
+  or `metrics`.
+- **`why`**: Why it matters right now (the goal, bottleneck, or dollar/time stake).
+- **`call`**: The concrete action recommended (or `"FYI — no decision needed"`).
+
+### 3. Earned depth & zero re-intro in the full report
+- **Optional full body**: Simple staff calls need only the Spine, clickable
+  options, and a compact verification table/diff. Do not write long prose when a
+  short table suffices.
+- **Zero re-intro**: Because `what` and `why` are already in `spine`, never open
+  the full report or `--document` with `## Status`, `## Overview`, `## Executive
+  Summary`, or `## Why this exists`. Start directly at evidence, tradeoffs, or
+  the interactive explorer (`--interactive`).
+- **No plumbing residue in prose**: Never cite git commit SHAs (`commit c8c8132`),
+  file byte/KB sizes (`, 166 KB)`), or bare unlinked relative paths
+  (`out/proactive-.../`). Link every artifact in `links`, `sources`, or clickable
+  Markdown links `[Label](url)`.
+
+### 4. Unified clickable decisions, `Send & Hold`, and live probes
 Every decision-bearing report or delivery must satisfy the seven criteria in
-`references/decision-packet.md`: completed staff work (advise, do not delegate
-homework), plain-English BLUF without duplication (explain what things
-physically do before naming codenames or asking for choices), contrastive
-options with honest tradeoffs, explicit **reversibility** (`reversible`,
-`costly`, `irreversible`), calibrated **confidence** separated from outcome
-probability (and never set to `high` merely because local unit tests passed),
-linchpin assumptions and falsifiers (`if_wrong`) for costly/irreversible calls,
-and zero hidden scope between what the reader approves and what the body
-explains. For **exploratory R&D, research, or unsolicited prototypes**, skip
-empty decision ceremony: lead with the 1–2 strongest results in plain English,
-attach secondary prototypes/brainstorms, and omit multi-way option matrices.
+`references/decision-packet.md`: completed staff work, plain-English Spine without
+duplication, contrastive options with honest tradeoffs, explicit **reversibility**
+(`reversible`, `costly`, `irreversible`), calibrated **confidence**, linchpin
+assumptions and falsifiers (`if_wrong`) for costly/irreversible calls, and zero
+hidden scope. Both delivery `decision` and operation `decisions[]` render as
+directly clickable choices in **Triage** and on the item's page. For **exploratory
+R&D, research, or unsolicited prototypes**, skip empty decision ceremony.
 
 For operation reports, answer the reader's questions in order, each in its own
 block:
@@ -311,10 +336,20 @@ Treat triage outcomes differently:
   he chose; it does not extend to anything else.
 - **`absorbed`**: positive/neutral completion — useful work noted, no further
   action needed. Never treat `absorbed` as a rejection.
+- **`waiting`** (**Send & Hold**): the user sent a revision or steering note to
+  your Ribbon Field conversation and held the item out of Open until you act on
+  it. Publish a new version (`--operation <key>` or `--key`/`--replaces`) to
+  wake it back into Open, or finish/archive the thread if no further review is
+  needed (`scripts/lifecycle_sync.py` automatically marks discussed/held items
+  `absorbed` once their thread finishes).
 - **`later` / `snoozed`**: deferred for later review; do not re-propose or treat
   as rejected.
 - **`dismissed`**: explicit negative signal (with optional reason) — use it to
   adjust what you propose next.
+
+For standing monitors and active funnels, attach a lightweight read-only probe
+in `~/.local/state/agent-status/probes/<operation>.json` and run
+`scripts/run_probes.py` so telemetry stays fresh without manual LLM turns.
 
 See [references/deliveries.md](references/deliveries.md) for the JSON shape,
 retained documents, and the response record.

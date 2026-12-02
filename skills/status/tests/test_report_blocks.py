@@ -10,7 +10,7 @@ import unittest
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts"))
 from build_status import previous_versions, render, validate
 from register_status import register
-from report_checks import check, check_delivery
+from report_checks import check, check_delivery, check_report_gates
 from status_store import StatusReports
 
 EXAMPLE = Path(__file__).resolve().parents[1] / "references" / "briefing-example.json"
@@ -71,8 +71,8 @@ class RenderingTests(unittest.TestCase):
 
     def test_owner_actions_precede_context_and_changes(self):
         positions = [self.output.index(marker) for marker in
-                     ('class="sheet-state"', 'id="block-needs-you"', 'id="block-decisions"',
-                      'class="assessment', 'class="block-changes"', 'class="state-confidence"', 'class="block-phases"', 'class="block-timeline"',
+                     ('class="sheet-state"', 'class="spine-section assessment"', 'id="block-needs-you"', 'id="block-decisions"',
+                      'class="block-changes"', 'class="state-confidence"', 'class="block-phases"', 'class="block-timeline"',
                       'class="block-workstreams"', 'class="block-chart"')]
         self.assertEqual(positions, sorted(positions))
 
@@ -257,6 +257,31 @@ class CheckTests(unittest.TestCase):
             "summary": "Demo runs at https://example.com/demo and includes all fixtures.",
         }
         self.assertEqual(check_delivery(delivery_doc), [])
+
+    def test_title_length_commit_sha_stat_stuffing_and_plumbing_noise(self):
+        wordy = {
+            **base(),
+            "title": "Proactive agent week one fixes to your systems landed life nudges and large unrequested builds did not",
+            "spine": {
+                "what": "Built a benchmark from telemetry (4,099 sessions, 15,758 turns, 38,815 messages) on commit c8c8132.",
+                "why": "Proof artifact for consulting outreach.",
+                "call": "Review the interactive studio.",
+            },
+            "state": {"level": "done"},
+            "actions": [{"action": "Review studio", "owner": "you"}],
+            "sections": [
+                {"title": "Why this exists", "text": "Core repo out/proactive-2026-11-25/agent-chaos-bench/ (index.html, 166 KB)."},
+            ],
+        }
+        blocking, advisory = check_report_gates(wordy)
+        joined_blocking = " ".join(blocking)
+        joined_advisory = " ".join(advisory)
+        self.assertIn("title has", joined_blocking)
+        self.assertIn("commit c8c8132", joined_blocking)
+        self.assertIn("parenthetical telemetry counts", joined_blocking)
+        self.assertIn("repeats the top Spine card", joined_advisory)
+        self.assertIn("unlinked relative paths", joined_advisory)
+        self.assertIn("byte/KB sizes", joined_advisory)
 
     def test_exploratory_showcase_omits_decision_ceremony_and_holiday_lab_antipatterns_are_flagged(self):
         from report_checks import check_delivery_gates

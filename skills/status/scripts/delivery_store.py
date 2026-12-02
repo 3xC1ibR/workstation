@@ -29,6 +29,7 @@ from status_store import IDENTIFIER, ResponseConflict, StatusError, moment, read
 from triage_metadata import (
     DELIVERY_ACTIONS,
     METADATA_FIELDS,
+    STRUCTURED_BRIEF_FIELDS,
     compute_delivery_timing,
     enrich_delivery,
     is_snooze_active,
@@ -48,8 +49,8 @@ DELIVERY_KEY = re.compile(r"[a-z0-9]+(-[a-z0-9]+)*\Z")           # the same rule
 STATE_FIELDS = {"read_at", "read_version", "response", "discussed_at", "history"}
 EARLIER_STATE_FIELDS = STATE_FIELDS - {"read_version"}            # records written before deliveries had versions
 DOCUMENT_FIELDS = ({"title", "summary", "recommended_default", "decision", "reversibility", "reversibility_note",
-                    "confidence", "confidence_basis", "category", "links", "thread", "created_at", "effort"}
-                   | METADATA_FIELDS)
+                    "confidence", "confidence_basis", "category", "links", "thread", "created_at", "effort", "changes"}
+                   | METADATA_FIELDS | STRUCTURED_BRIEF_FIELDS)
 
 
 def series_identity(manifest):
@@ -119,6 +120,19 @@ def validate(document):
         if not isinstance(document["created_at"], str):
             raise ValueError("created_at must be an ISO 8601 timestamp with a timezone")
         moment(document["created_at"])
+    if "changes" in document and document["changes"] is not None:
+        changes = document["changes"]
+        if not isinstance(changes, list) or len(changes) > 10:
+            raise ValueError("changes must be a list of at most 10 items")
+        for idx, entry in enumerate(changes):
+            if isinstance(entry, str):
+                text(entry, f"changes[{idx}]", 300, required=True)
+            elif isinstance(entry, dict) and set(entry.keys()) <= {"text", "direction"} and "text" in entry:
+                text(entry["text"], f"changes[{idx}].text", 300, required=True)
+                if "direction" in entry and entry["direction"] not in {"better", "worse", "neutral"}:
+                    raise ValueError(f"changes[{idx}].direction must be better, worse, or neutral")
+            else:
+                raise ValueError(f"changes[{idx}] must be text or {{text, direction}}")
 
 
 def publish(document, *, workspace, agent=None, provider=None, thread_id=None, body=None, attachments=(), root,
@@ -322,16 +336,38 @@ class Deliveries:
         state, latest = self.state(series), versions[0]
         numbers = {version["id"]: len(versions) - index for index, version in enumerate(versions)}
         response, unread = state["response"], state["read_version"] != latest["id"]
-        # Snoozed items automatically wake when their wake time passes or a newer version arrives.
+        # Snoozed items wake when their wake time passes or a newer version arrives; items held for agent changes wake on a newer version.
         if response and response.get("type") == "snoozed":
             if response.get("version") != latest["id"] or not is_snooze_active(response):
                 response = None
+        elif response and response.get("type") == "waiting":
+            if response.get("version") != latest["id"]:
+                response = None
+        surprisal_diff = None
+        if len(versions) > 1:
+            raw_changes = manifest.get("changes") or []
+            norm_changes = [
+                {"text": c, "direction": "neutral"} if isinstance(c, str) else {"text": c["text"], "direction": c.get("direction", "neutral")}
+                for c in raw_changes
+                if (isinstance(c, str) and c.strip()) or (isinstance(c, dict) and c.get("text"))
+            ]
+            prev = versions[1]
+            deltas = []
+            prev_stats = {s["label"]: s["value"] for s in (prev.get("stats") or []) if isinstance(s, dict) and s.get("label")}
+            for s in (manifest.get("stats") or []):
+                if isinstance(s, dict) and s.get("label") in prev_stats and prev_stats[s["label"]] != s.get("value"):
+                    deltas.append({"label": s["label"], "previous": prev_stats[s["label"]], "current": s["value"]})
+            if not norm_changes and prev.get("recommended_default") and manifest.get("recommended_default") and prev["recommended_default"] != manifest["recommended_default"]:
+                norm_changes.append({"text": f"Recommendation updated to: {manifest['recommended_default']}", "direction": "neutral"})
+            if norm_changes or deltas:
+                surprisal_diff = {"changes": norm_changes[:5], "metric_deltas": deltas[:6]}
         record = {**manifest, **state, "response": response, "triage": response,
                   "status": response["type"] if response else "new" if unread else "read",
                   "unread": unread, "series": series, "key": manifest.get("key"), "version": latest["id"],
                   "version_count": len(versions), "number": numbers[manifest["id"]], "latest": manifest["id"] == latest["id"],
                   "response_version_number": numbers.get(response["version"]) if response else None,
                   "first_received_at": versions[-1]["received_at"],
+                  "surprisal_diff": surprisal_diff,
                   "versions": [{"id": version["id"], "received_at": version["received_at"]} for version in versions],
                   "document_state": self.states.summary(series) if any(version["interactive"] for version in versions) else None}
         return enrich_delivery(record, body=self._body_for_timing(manifest))
@@ -383,7 +419,7 @@ class Deliveries:
         """
         manifest = self.manifest(identifier)
         if action not in ACTIONS:
-            raise StatusError("Choose read, accept, absorb, later, snooze, dismiss, discuss, or reopen.")
+            raise StatusError("Choose read, accept, absorb, later, snooze, dismiss, discuss, hold, or reopen.")
         if note is not None and (not isinstance(note, str) or len(note) > 4000):
             raise StatusError("A note is text of at most 4000 characters.")
         note = note.strip() or None if note else None
@@ -435,6 +471,10 @@ class Deliveries:
                 event.update(snooze_until=snooze_until, note=note)
             elif action == "dismiss":
                 state["response"] = {"type": "dismissed", "choice": None, "note": note, "at": now, "version": identifier}
+                event.update(note=note)
+            elif action == "hold":
+                state["response"] = {"type": "waiting", "choice": None, "note": note, "at": now, "version": identifier}
+                state["discussed_at"] = now
                 event.update(note=note)
             elif action == "discuss":
                 state["discussed_at"] = now

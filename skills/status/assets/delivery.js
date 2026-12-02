@@ -1,6 +1,6 @@
 "use strict";
 (() => {
-  const {make, time, moment, shortDate, discussLink, createChoices, createLine, createSnooze, request, measure, localizeTimes} = window.StatusControls;
+  const {make, time, moment, shortDate, discussLink, createChoices, createLine, createSnooze, request, measure, localizeTimes, sendItemMessage} = window.StatusControls;
   const configuration = JSON.parse(document.getElementById("status-configuration").textContent);
   localizeTimes();
   for (const button of document.querySelectorAll(".copy-path")) button.onclick = async () => {
@@ -33,7 +33,7 @@
         ...(note ? {note} : {}),
         ...(snoozeUntil ? {snooze_until: snoozeUntil} : {}),
       });
-      if (["accept", "absorb", "later", "snooze", "dismiss"].includes(action)) { noteText = ""; proposal = null; }
+      if (["accept", "absorb", "later", "snooze", "dismiss", "hold"].includes(action)) { noteText = ""; proposal = null; }
     } catch (error) { failed = error.message + " Your note is still here."; }
     finally { busy = false; render(); }
   }
@@ -70,9 +70,43 @@
     return block;
   }
 
+  async function sendAndHold() {
+    if (busy) return;
+    const trimmed = noteText.trim();
+    if (!trimmed) {
+      panel.querySelector(".response-note")?.focus();
+      failed = "Write what you want changed in the note box, then click Send & Hold.";
+      render();
+      return;
+    }
+    const threadMatch = typeof delivery.thread === "string" && delivery.thread.match(/^agentcoord:\/\/thread\/([A-Za-z0-9_-]{1,128})$/);
+    if (!threadMatch) {
+      failed = "This delivery has no linked Ribbon Field conversation.";
+      render();
+      return;
+    }
+    busy = true; failed = ""; render();
+    try {
+      await sendItemMessage({
+        kind: "delivery",
+        id: delivery.id,
+        session: threadMatch[1],
+        label: `your delivery "${delivery.title}"`,
+        text: trimmed,
+      });
+      delivery = await request("/api/delivery-response", {id: delivery.id, action: "hold", note: trimmed});
+      noteText = ""; proposal = null;
+    } catch (error) {
+      failed = error.message + " Your note is still here.";
+    } finally {
+      busy = false; render();
+    }
+  }
+
   function outcomeMeta(response) {
     if (response.type === "accepted") return {label: "Accepted", className: "outcome-accepted", verb: "accepted"};
     if (response.type === "absorbed") return {label: "Absorbed", className: "outcome-accepted", verb: "marked absorbed"};
+    if (response.type === "waiting") return {label: "Waiting on agent", className: "outcome-quiet", verb: "sent back for changes on"};
     if (response.type === "later") return {label: "Saved for later", className: "outcome-quiet", verb: "moved to Later"};
     if (response.type === "snoozed") return {label: `Snoozed until ${shortDate(response.snooze_until)}`, className: "outcome-quiet", verb: "snoozed"};
     return {label: "Dismissed", className: "outcome-dismissed", verb: "dismissed"};
@@ -98,7 +132,7 @@
         outcome.append(make("p", `You ${meta.verb} ${given}; this is version ${delivery.number}.`, "response-version"));
       }
       if (delivery.latest) {
-        if (response.type === "later" || response.type === "snoozed") add(quiet, "Absorb", () => respond("absorb"), "quiet");
+        if (response.type === "later" || response.type === "snoozed" || response.type === "waiting") add(quiet, "Absorb", () => respond("absorb"), "quiet");
         add(quiet, "Reopen", () => respond("reopen"), "quiet");
       }
       outcome.append(quiet); content.push(outcome);
@@ -106,10 +140,18 @@
     } else if (delivery.latest) {
       // Choices as rows, a line for a note, and one solid button that sends what is chosen. A lone recommendation needs no row.
       if (choices.length > 1) content.push(createChoices("delivery-choice", "Choices", choices, chosen, busy, value => { chosen = value; }));
-      const field = createLine("response-note", noteText, "Note for the agent", "Note for the agent", 4000, text => { noteText = text; });
+      const placeholder = delivery.thread ? "Note for the agent (or ask for changes and click Send & Hold)" : "Note for the agent";
+      const field = createLine("response-note", noteText, placeholder, "Note for the agent", 4000, text => { noteText = text; });
       field.disabled = busy; content.push(field);
       const buttons = make("div", null, "response-buttons");
       if (choices.length) add(buttons, "Do it", () => { if (chosen) respond("accept", chosen); else panel.querySelector(".choice input").focus(); }, "primary");
+      if (delivery.thread) {
+        const holdBtn = make("button", "Send & Hold", choices.length ? "secondary" : "primary");
+        holdBtn.type = "button"; holdBtn.disabled = busy;
+        holdBtn.title = "Send your note to the agent in Ribbon Field and hold this item out of Open until updated";
+        holdBtn.onclick = sendAndHold;
+        buttons.append(holdBtn);
+      }
       add(quiet, "Absorb", () => respond("absorb"), "quiet");
       add(quiet, "Later", () => respond("later"), "quiet");
       quiet.append(createSnooze(until => respond("snooze", undefined, undefined, until), busy));

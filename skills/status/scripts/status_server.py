@@ -18,6 +18,7 @@ from urllib.parse import parse_qs, urlsplit
 from delivery_store import Deliveries
 from document_state import DocumentStates
 import interactive_documents
+import lifecycle_sync
 from register_status import inbox_directory
 from response_access import response_key
 import review_pages
@@ -29,7 +30,7 @@ ASSETS = Path(__file__).resolve().parents[1] / "assets"
 SERVICE = "workstation-status"
 LABEL = "com.workstation.status"
 DEFAULT_PORT = 8766
-VERSION = 6
+VERSION = 7
 PAGE_CSP = ("default-src 'none'; script-src 'self'; style-src 'self'; connect-src 'self'; img-src data:; "
             "base-uri 'none'; form-action 'none'; frame-ancestors 'none'")
 FILES = {"/tokens.css": "text/css", "/style.css": "text/css", "/review.css": "text/css", "/controls.js": "text/javascript",
@@ -38,7 +39,7 @@ FILES = {"/tokens.css": "text/css", "/style.css": "text/css", "/review.css": "te
          "/embedded_host.js": "text/javascript", "/document_bridge.js": "text/javascript", "/selection_messages.js": "text/javascript"}
 DOCUMENT_HELPER = "/document_bridge.js"            # loaded by sandboxed documents, whose origin is opaque
 POSTS = {"/api/dismiss": ({"id", "dismissed"}, set(), 4096),
-         "/api/operation-triage": ({"id", "action"}, {"snooze_until", "note"}, 8192),
+         "/api/operation-triage": ({"id", "action"}, {"choice", "snooze_until", "note"}, 8192),
          "/api/responses": ({"id", "revision", "values"}, set(), 4 * 1024 * 1024),
          "/api/delivery-response": ({"id", "action"}, {"choice", "note", "snooze_until"}, 16 * 1024),
          "/api/document-state": ({"kind", "id", "state"}, set(), 80 * 1024),
@@ -51,6 +52,12 @@ POSTS = {"/api/dismiss": ({"id", "dismissed"}, set(), 4096),
 def page_policy(public):
     """The policy of the service's own pages: they may frame this origin and the public one, and nothing else loosens."""
     return PAGE_CSP + "; frame-src 'self'" + (" " + public[0] if public else "")
+
+
+def sheet_policy(base_policy, public):
+    """Allow the review page itself (and its configured public origin) to frame ?sheet=1 inside the Triage split-sheet."""
+    ancestors = "'self'" + (" " + public[0] if public else "")
+    return base_policy.replace("frame-ancestors 'none'", f"frame-ancestors {ancestors}")
 
 
 def public_address(value):
@@ -66,10 +73,13 @@ def public_address(value):
 
 
 def make_server(root, port=DEFAULT_PORT, *, public_url=None, ask_reader=None, ask_resolver=resolve_ask, ask_replier=reply_to_ask,
-                message_sender=queue_message):
+                message_sender=queue_message, coord_db=None):
     root = Path(root).resolve()
     reports, deliveries, usage, states = StatusReports(root), Deliveries(root), UsageEvents(root), DocumentStates(root)
     asks = ask_reader or AskReader()
+    live_coord_db = coord_db if coord_db is not None else (
+        lifecycle_sync.default_coord_database() if root == inbox_directory().resolve() else None
+    )
     token = secrets.token_urlsafe(32)
     public = public_address(public_url)
     policy = page_policy(public)
@@ -180,7 +190,14 @@ def make_server(root, port=DEFAULT_PORT, *, public_url=None, ask_reader=None, as
             return {**listing, "asks": [{**ask, "replied_at": replied.get(str(ask["id"]))} for ask in listing["asks"]]}
 
         def review(self):
+            if live_coord_db is not None:
+                try:
+                    lifecycle_sync.reconcile_inbox(root, db_path=live_coord_db, apply=True)
+                except Exception:
+                    pass
             operations, delivered, listing = reports.operations(), deliveries.list(), self.with_replies(asks.current())
+            if live_coord_db is not None:
+                lifecycle_sync.attach_thread_lifecycle(operations["operations"], delivered["deliveries"], db_path=live_coord_db)
             for delivery in delivered["deliveries"]:
                 delivery.pop("document_state")       # the list needs no document data; agents read it with read_responses.py
             shared = shared_workspaces(operations["operations"])
@@ -207,7 +224,7 @@ def make_server(root, port=DEFAULT_PORT, *, public_url=None, ask_reader=None, as
                 raise ValueError("This item has no Ribbon Field conversation to send to.")
             return session
 
-        def report_page(self, identifier):
+        def report_page(self, identifier, *, sheet=False):
             manifest = reports._manifest(identifier)
             document = reports.document(identifier)
             if document is None:
@@ -217,7 +234,9 @@ def make_server(root, port=DEFAULT_PORT, *, public_url=None, ask_reader=None, as
             fields, interactive = document.get("response_fields"), manifest["interactive"]
             latest = operation["latest"] == identifier
             configuration = {"report": identifier, "operation": operation["id"], "latest": latest,
-                             "dismissed": bool(manifest["dismissed_at"]), "triage": operation["triage"]}
+                             "dismissed": bool(manifest["dismissed_at"]), "triage": operation["triage"],
+                             "primary_decision": operation.get("primary_decision"),
+                             "public_url": self.public_url()}
             try:
                 session = self.conversation("report", identifier)
             except ValueError:
@@ -245,19 +264,19 @@ def make_server(root, port=DEFAULT_PORT, *, public_url=None, ask_reader=None, as
                         if earlier is not None]
             meta = {key: operation.get(key) for key in ("domain", "work_type", "impact", "impact_note", "deadline", "total_minutes")}
             return render(document, previous=previous, page={"base": base, "scripts": scripts, "configuration": configuration,
-                                          "meta": meta,
+                                          "meta": meta, "sheet": sheet,
                                           "navigation": review_pages.report_navigation(base, operation, identifier),
                                           "after_header": review_pages.OPERATION_ASKS, "after_responses": embedded,
                                           "resolve": lambda target: self.addresses().internal(target, identifier)}), policy
 
-        def delivery_page(self, record):
+        def delivery_page(self, record, *, sheet=False):
             interactive, embedded = record["interactive"], ""
             if interactive:
                 embedded = review_pages.interactive_section(
-                    interactive, self.frame_source(interactive, "/deliveries/" + record["id"]), record["title"],
+                    interactive, self.frame_source(interactive, "/reports/" + record["id"] if False else "/deliveries/" + record["id"]), record["title"],
                     self.public_url() + review_pages.delivery_route(record["series"], record["id"], record["latest"]) if public else None,
                     "delivery")
-            return review_pages.delivery_page(self.addresses(), record, deliveries.document(record["id"]), embedded, self.public_url())
+            return review_pages.delivery_page(self.addresses(), record, deliveries.document(record["id"]), embedded, self.public_url(), sheet=sheet)
 
         def delivery_version(self, identifier):
             """The version a delivery address shows: the latest of the series it names, or the one ?version= names.
@@ -386,15 +405,20 @@ def make_server(root, port=DEFAULT_PORT, *, public_url=None, ask_reader=None, as
                     elif rest:
                         raise StatusError("This page does not exist.")
                     else:
-                        content, report_policy = self.report_page(identifier)
-                        self.send(200, content.encode("utf-8"), "text/html", policy=report_policy)
+                        is_sheet = parse_qs(urlsplit(self.path).query).get("sheet") == ["1"]
+                        content, report_policy = self.report_page(identifier, sheet=is_sheet)
+                        effective_policy = sheet_policy(report_policy, public) if is_sheet else report_policy
+                        self.send(200, content.encode("utf-8"), "text/html", policy=effective_policy,
+                                  framing="SAMEORIGIN" if is_sheet else "DENY")
                 elif path.startswith("/operations/"):
                     operation = reports.operation(path.removeprefix("/operations/"))
                     self.send(302, b"", "text/plain", location=f"{base}/reports/{operation['latest']}")
                 elif path.startswith("/deliveries/"):
                     parts = path.removeprefix("/deliveries/").split("/")
+                    is_sheet = False
                     if len(parts) == 1:
-                        page = self.delivery_page(self.delivery_version(parts[0]))
+                        is_sheet = parse_qs(urlsplit(self.path).query).get("sheet") == ["1"]
+                        page = self.delivery_page(self.delivery_version(parts[0]), sheet=is_sheet)
                     elif len(parts) == 2 and parts[1] == "interactive":      # retained files belong to exactly one version
                         self.send_interactive_document(deliveries.interactive_document(deliveries.version(parts[0])["id"]))
                         return
@@ -403,7 +427,9 @@ def make_server(root, port=DEFAULT_PORT, *, public_url=None, ask_reader=None, as
                         page = review_pages.attachment_page(self.addresses(), record, *deliveries.attachment(record["id"], int(parts[2])))
                     else:
                         raise StatusError("This page does not exist.")
-                    self.send(200, page.encode("utf-8"), "text/html")
+                    self.send(200, page.encode("utf-8"), "text/html",
+                              policy=sheet_policy(policy, public) if is_sheet else policy,
+                              framing="SAMEORIGIN" if is_sheet else "DENY")
                 elif path == "/embedded":
                     self.send(200, self.embedded_page().encode("utf-8"), "text/html")
                 else:
@@ -438,7 +464,8 @@ def make_server(root, port=DEFAULT_PORT, *, public_url=None, ask_reader=None, as
                 elif path == "/api/dismiss":
                     self.send(200, reports.dismiss(body["id"], body["dismissed"]))
                 elif path == "/api/operation-triage":
-                    operation = reports.triage(body["id"], body["action"], snooze_until=body.get("snooze_until"), note=body.get("note"))
+                    operation = reports.triage(body["id"], body["action"], choice=body.get("choice"),
+                                               snooze_until=body.get("snooze_until"), note=body.get("note"))
                     usage.record("response", item_kind="operation", item=operation["latest"], action=body["action"], remote=self.remote())
                     self.send(200, operation)
                 elif path == "/api/ask-reply":

@@ -41,8 +41,11 @@ python3 -B <skill-directory>/scripts/publish_delivery.py /absolute/path/delivery
 
 | Field | Required | Contents |
 | --- | --- | --- |
-| `title` | yes | What it is, at most 300 characters. |
-| `summary` | yes | Crisp BLUF paragraph (target ≤80 words; max 2000 characters): what was done and the bottom line. Put evidence and option tables in `--document`. |
+| `title` | yes | Short scan-friendly handle (`Subject: concrete noun or ask`, target ≤10 words, hard limit 14 words; max 300 characters). Never write a multi-clause thesis sentence in `title`. |
+| `spine` | no (recommended) | `{what, why, call?}` structured at-a-glance card (each row ≤25 words). `what`: what was built/found; `why`: why it matters; `call`: concrete recommendation or `"FYI — no decision needed"`. |
+| `stats` | no | Up to 6 `{label, value}` chips (e.g. `[{"label": "Sessions", "value": "4,099"}]`) so counts stay out of sentences. |
+| `changes` | no | Up to 10 strings or `{text, direction}` items shown in the `Since last version` diff block on `v2+` deliveries. |
+| `summary` | yes | Crisp fallback summary (target ≤80 words; max 2000 characters). Put evidence and option tables in `--document`. |
 | `work_type` | no | `staff_work` (finished, verified, ready for yes/no or merge/deploy), `prototype` (branch/playground/demo to try), `exploratory` (audit/research/findings, optional read), or `standing` (recurring health/ops monitor). Controls review-page grouping. |
 | `domain` | no | Fixed set: `income`, `infra`, `research`, `learning`, `life`, or `meta`. Controls review-page domain filter pills. |
 | `impact` | no | `high`, `medium`, or `low`. High-impact items rise in priority order and show a subtle header note. |

@@ -3,6 +3,15 @@
   "subject": "billing-migration / move billing to us-west-2 with no lost invoices",
   "generated_at": "2026-11-23T07:30:00-06:00",
   "timezone": "America/Chicago",
+  "work_type": "staff_work",
+  "domain": "infra",
+  "impact": "high",
+  "effort_minutes": 12,
+  "spine": {
+    "what": "Shadow traffic ran clean for 36 hours with zero invoice mismatches across 48,210 invoices.",
+    "why": "2:00 PM cutover avoids $240/day in dual-region cost while keeping replication lag under the 5 s threshold.",
+    "call": "Proceed at 2:00 PM if noon lag is under 5 s, and renew the processor IP allowlist by 1:00 PM."
+  },
   "state": {
     "level": "at_risk",
     "label": "Cutover waits on your go/no-go; lag broke its limit overnight",

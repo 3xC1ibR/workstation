@@ -28,10 +28,11 @@ IMPACT_LEVELS = {
     "medium": ("Medium impact", "quiet"),
     "low": ("Low impact", "quiet"),
 }
-TRIAGE_TYPES = {"accepted", "absorbed", "later", "snoozed", "dismissed"}
-OPERATION_TRIAGE_ACTIONS = {"absorb", "later", "snooze", "dismiss", "reopen"}
-DELIVERY_ACTIONS = {"read", "accept", "absorb", "later", "snooze", "dismiss", "discuss", "reopen"}
+TRIAGE_TYPES = {"accepted", "absorbed", "later", "snoozed", "dismissed", "waiting"}
+OPERATION_TRIAGE_ACTIONS = {"accept", "absorb", "later", "snooze", "dismiss", "hold", "reopen"}
+DELIVERY_ACTIONS = {"read", "accept", "absorb", "later", "snooze", "dismiss", "discuss", "hold", "reopen"}
 METADATA_FIELDS = {"work_type", "domain", "impact", "impact_note", "effort_minutes", "deadline"}
+STRUCTURED_BRIEF_FIELDS = {"spine", "stats"}
 
 WORDS_PER_MINUTE = 220
 
@@ -88,6 +89,135 @@ def validate_metadata(document, *, allow_effort_text=False):
             raise ValueError("effort must be nonempty text of at most 80 characters")
     if "deadline" in document:
         parse_timestamp(document["deadline"], "deadline")
+    validate_structured_brief(document)
+
+
+def validate_structured_brief(document):
+    """Validate optional structured spine ({what, why, call}) and compact stats ([{label, value}])."""
+    if "spine" in document and document["spine"] is not None:
+        spine = document["spine"]
+        if not isinstance(spine, dict) or not {"what", "why"} <= spine.keys() or spine.keys() - {"what", "why", "call"}:
+            raise ValueError("spine requires 'what' and 'why' and accepts optional 'call'")
+        for key in ("what", "why"):
+            val = spine.get(key)
+            if not isinstance(val, str) or not val.strip() or len(val) > 400:
+                raise ValueError(f"spine.{key} must be nonempty text of at most 400 characters")
+        if "call" in spine and spine["call"] is not None:
+            call = spine["call"]
+            if not isinstance(call, str) or not call.strip() or len(call) > 400:
+                raise ValueError("spine.call must be nonempty text of at most 400 characters")
+    if "stats" in document and document["stats"] is not None:
+        stats = document["stats"]
+        if not isinstance(stats, list) or len(stats) > 6:
+            raise ValueError("stats must be a list of at most 6 {label, value} items")
+        for index, entry in enumerate(stats):
+            if not isinstance(entry, dict) or set(entry.keys()) != {"label", "value"}:
+                raise ValueError(f"stats[{index}] requires label and value")
+            if not isinstance(entry["label"], str) or not entry["label"].strip() or len(entry["label"]) > 60:
+                raise ValueError(f"stats[{index}].label must be nonempty text of at most 60 characters")
+            if not isinstance(entry["value"], str) or not entry["value"].strip() or len(entry["value"]) > 80:
+                raise ValueError(f"stats[{index}].value must be nonempty text of at most 80 characters")
+
+
+_SENTENCE_SPLIT = re.compile(r"(?<=[.!?])\s+(?=[A-Z0-9$\"'(])")
+
+
+def extract_primary_decision(document):
+    """Extract normalized clickable decision payload from an operation report document, if present."""
+    if not isinstance(document, dict):
+        return None
+    decisions = document.get("decisions")
+    if not isinstance(decisions, list) or not decisions:
+        return None
+    first = decisions[0]
+    if not isinstance(first, dict) or not first.get("question"):
+        return None
+    options = []
+    for opt in first.get("options") or []:
+        if not isinstance(opt, dict) or not opt.get("label"):
+            continue
+        options.append({
+            "label": opt["label"],
+            "recommended": bool(opt.get("recommended")),
+            "summary": opt.get("summary"),
+            "upside": opt.get("upside"),
+            "downside": opt.get("downside"),
+        })
+    return {
+        "question": first["question"],
+        "recommendation": first.get("recommendation"),
+        "why": first.get("why"),
+        "reversibility": first.get("reversibility"),
+        "reversibility_note": first.get("reversibility_note"),
+        "confidence": first.get("confidence"),
+        "confidence_basis": first.get("confidence_basis"),
+        "if_wrong": first.get("if_wrong"),
+        "options": options,
+    }
+
+
+def extract_surprisal_diff(document, previous_document=None):
+    """Extract concise changes and metric deltas for multi-version items (05 · Surprisal Diff)."""
+    if not isinstance(document, dict):
+        return None
+    changes = []
+    for item in document.get("changes") or []:
+        if isinstance(item, dict) and item.get("text"):
+            changes.append({"text": item["text"], "direction": item.get("direction", "neutral")})
+    metric_deltas = []
+    if isinstance(previous_document, dict):
+        prev_by_label = {
+            m.get("label"): m.get("value")
+            for m in (previous_document.get("metrics") or [])
+            if isinstance(m, dict) and m.get("label")
+        }
+        for m in (document.get("metrics") or [])[:8]:
+            if not isinstance(m, dict) or not m.get("label"):
+                continue
+            label, val = m["label"], str(m.get("value") or "")
+            prev_val = prev_by_label.get(label)
+            if prev_val is not None and str(prev_val) != val:
+                metric_deltas.append({"label": label, "previous": str(prev_val), "current": val})
+    if not changes and not metric_deltas:
+        return None
+    return {"changes": changes[:5], "metric_deltas": metric_deltas[:6]}
+
+
+def derive_spine(item, *, kind, document=None):
+    """Return a normalized {what, why, call} Spine for any report or delivery (explicit or synthesized)."""
+    explicit = item.get("spine") or (document.get("spine") if isinstance(document, dict) else None)
+    primary = item.get("primary_decision") or extract_primary_decision(document)
+    default_call = (
+        item.get("recommended_default")
+        if kind == "delivery"
+        else (primary.get("recommendation") if primary else None)
+    )
+    if not default_call and isinstance(document, dict) and document.get("needs_you"):
+        first_need = document["needs_you"][0]
+        if isinstance(first_need, dict) and first_need.get("action"):
+            default_call = first_need["action"]
+    if isinstance(explicit, dict) and explicit.get("what") and explicit.get("why"):
+        return {
+            "what": explicit["what"].strip(),
+            "why": explicit["why"].strip(),
+            "call": (explicit.get("call") or default_call or "").strip() or None,
+        }
+    summary = (item.get("summary") or "").strip()
+    sentences = [s.strip() for s in _SENTENCE_SPLIT.split(summary) if s.strip()] if summary else []
+    what = sentences[0] if sentences else (item.get("title") or "").strip()
+    impact_note = (item.get("impact_note") or "").strip()
+    if impact_note:
+        why = impact_note
+    elif len(sentences) > 1:
+        why = " ".join(sentences[1:]).strip()
+    else:
+        subject = (item.get("subject") or "").strip()
+        why = subject if subject and subject.lower() not in {"operator", "status"} else ""
+    return {
+        "what": what,
+        "why": why or None,
+        "call": (default_call or "").strip() or None,
+    }
 
 
 def _unit_minutes(value, unit):
@@ -398,7 +528,15 @@ def enrich_operation(operation, *, document=None, now=None):
         ask_count=operation.get("ask_count") or 0,
         now=now,
     )
-    return {
+    primary_decision = operation.get("primary_decision") or extract_primary_decision(document)
+    stats = operation.get("stats") or (document.get("stats") if isinstance(document, dict) else None)
+    if not stats and isinstance(document, dict) and document.get("metrics"):
+        stats = [
+            {"label": m["label"], "value": str(m["value"])}
+            for m in document["metrics"][:4]
+            if isinstance(m, dict) and m.get("label") and m.get("value") is not None
+        ] or None
+    enriched = {
         **operation,
         "work_type": work_type,
         "domain": domain,
@@ -408,7 +546,11 @@ def enrich_operation(operation, *, document=None, now=None):
         "effort_minutes": effort_minutes,
         "total_minutes": total_minutes,
         "deadline": deadline,
+        "primary_decision": primary_decision,
+        "stats": stats,
     }
+    enriched["spine"] = derive_spine(enriched, kind="operation", document=document)
+    return enriched
 
 
 def enrich_delivery(delivery, *, body=None, now=None):
@@ -446,7 +588,7 @@ def enrich_delivery(delivery, *, body=None, now=None):
         deadline=deadline,
         now=now,
     )
-    return {
+    enriched = {
         **delivery,
         "work_type": work_type,
         "domain": domain,
@@ -457,6 +599,8 @@ def enrich_delivery(delivery, *, body=None, now=None):
         "total_minutes": total_minutes,
         "deadline": deadline,
     }
+    enriched["spine"] = derive_spine(enriched, kind="delivery")
+    return enriched
 
 
 def is_snooze_active(triage, *, now=None):

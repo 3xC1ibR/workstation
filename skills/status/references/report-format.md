@@ -5,7 +5,8 @@ Python standard library. This is a presentation format, not a questionnaire.
 Each build is one version of its operation's living report; see
 [review-page.md](review-page.md) for operation identity and `--operation`.
 
-Required: `title`, `subject`, `generated_at` (ISO 8601 with timezone), `summary`.
+Required: `title` (≤10-word handle, hard limit 14 words), `subject`, `generated_at` (ISO 8601 with timezone), `summary`.
+Optional `spine` (`{what, why, call?}`) and `stats` (`[{label, value}]`) provide the structured ~55w Spine card at the top of Triage, Brief, and the report page.
 Optional `timezone` defaults to `UTC` and accepts an IANA name.
 
 ### Classification and timing (optional, recommended)

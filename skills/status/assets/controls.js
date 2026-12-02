@@ -213,7 +213,31 @@
   }
   const WORK_TYPES = {staff_work: "Staff work", prototype: "Prototype", exploratory: "Exploratory", standing: "Standing"};
   const DOMAINS = {income: "Income", infra: "Infra", research: "Research", learning: "Learning", life: "Life", meta: "Meta"};
-  const TRIAGE_WORDS = {accepted: "Accepted", absorbed: "Absorbed", later: "Later", snoozed: "Snoozed", dismissed: "Dismissed"};
+  const TRIAGE_WORDS = {accepted: "Accepted", absorbed: "Absorbed", later: "Later", snoozed: "Snoozed", dismissed: "Dismissed", waiting: "Waiting on agent"};
+
+  async function sendItemMessage({kind, id, session, label, text}) {
+    const trimmed = String(text || "").trim();
+    if (!trimmed) throw Error("Write a note or change request for the agent first.");
+    const formatted = [
+      `Revision / steering request from the Status review page on ${label}:`,
+      "",
+      trimmed,
+      "",
+      "Act on this and publish an updated version on Status (or mark your thread finished if no further review is needed).",
+    ].join("\n");
+    const rf = window.StatusAsks?.ribbonField;
+    if (!rf || rf.local) {
+      return request("/api/item-message", {kind, id, message: formatted});
+    }
+    if (!session) throw Error("This item has no linked Ribbon Field conversation.");
+    const {state} = await rf.connect();
+    if (state === "unpaired") throw Error("This browser is not paired with Ribbon Field. Pair it in Ribbon Field on your Mac, or send from the Mac.");
+    if (state !== "ready") throw Error("Ribbon Field is not reachable from this address. Send from the Mac.");
+    return rf.send(`/api/browser/sessions/${encodeURIComponent(session)}/queue`, {
+      message: formatted,
+      requestId: "review-page-hold-" + crypto.randomUUID(),
+    });
+  }
   const shortDate = value => {
     const date = new Date(value);
     if (Number.isNaN(date.getTime())) return "";
@@ -290,5 +314,5 @@
   });
   window.StatusControls = {make, time, moment, elapsed, shortDate, listTitle, fitTitles, discussLink, addressText,
     createChoices, createLine, createPicker, createSnooze, pickers, base, request, measure, localizeTimes, destination,
-    WORK_TYPES, DOMAINS, TRIAGE_WORDS};
+    sendItemMessage, WORK_TYPES, DOMAINS, TRIAGE_WORDS};
 })();

@@ -103,10 +103,12 @@ def review_page(base):
     return (ASSETS / "review.html").read_text(encoding="utf-8").replace("{{base}}", escape(base))
 
 
-def document(title, base, body, scripts, configuration=None):
+def document(title, base, body, scripts, configuration=None, *, sheet=False):
     tags = "".join(f'<script src="{escape(base)}/{name}" defer></script>' for name in scripts)
-    return (f'<!doctype html><html lang="en" data-base="{escape(base)}"><head><meta charset="utf-8">'
-            f'<meta name="viewport" content="width=device-width, initial-scale=1"><title>{escape(title)}</title>'
+    sheet_attr = ' data-sheet="true"' if sheet else ""
+    icon = '<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns=\'http://www.w3.org/2000/svg\' viewBox=\'0 0 32 32\'%3E%3Crect width=\'32\' height=\'32\' rx=\'7\' fill=\'%232c56c4\'/%3E%3Ccircle cx=\'16\' cy=\'16\' r=\'6\' fill=\'%23ffffff\'/%3E%3C/svg%3E">'
+    return (f'<!doctype html><html lang="en" data-base="{escape(base)}"{sheet_attr}><head><meta charset="utf-8">'
+            f'<meta name="viewport" content="width=device-width, initial-scale=1"><title>{escape(title)}</title>{icon}'
             f'<link rel="stylesheet" href="{escape(base)}/tokens.css"><link rel="stylesheet" href="{escape(base)}/style.css">'
             f'<link rel="stylesheet" href="{escape(base)}/review.css">'
             f'{tags}</head><body><main>{body}{data_block(configuration) if configuration is not None else ""}</main></body></html>')
@@ -214,14 +216,79 @@ def without_repeated_title(body):
     return "\n".join(lines[1:]) if lines and re.match(r"#\s+\S", lines[0]) else body
 
 
-def delivery_page(addresses, delivery, body, embedded="", public_url=None):
+def render_spine_block(spine, stats=None, fallback_summary=""):
+    """Render a structured at-a-glance Spine card (What / Why / Call) plus optional stat chips."""
+    stats_html = ""
+    if stats:
+        chips = "".join(
+            f'<div class="spine-stat"><dt>{escape(s["label"])}</dt><dd>{escape(s["value"])}</dd></div>'
+            for s in stats if isinstance(s, dict) and s.get("label") and s.get("value") is not None
+        )
+        if chips:
+            stats_html = f'<dl class="spine-stats">{chips}</dl>'
+    if isinstance(spine, dict) and spine.get("what") and spine.get("why"):
+        rows = [
+            f'<div class="spine-row"><dt>What</dt><dd>{escape(spine["what"])}</dd></div>',
+            f'<div class="spine-row"><dt>Why</dt><dd>{escape(spine["why"])}</dd></div>',
+        ]
+        if spine.get("call"):
+            rows.append(f'<div class="spine-row spine-row-call"><dt>Call</dt><dd>{escape(spine["call"])}</dd></div>')
+        return f'<section class="spine-section assessment" aria-label="At a glance"><dl class="spine-card">{"".join(rows)}</dl>{stats_html}</section>'
+    return f'<p class="assessment text">{escape(fallback_summary)}</p>{stats_html}'
+
+
+def render_surprisal_diff(surprisal):
+    """Render concise changes and metric deltas when an item has multiple versions."""
+    if not isinstance(surprisal, dict):
+        return ""
+    deltas = surprisal.get("metric_deltas") or []
+    changes = surprisal.get("changes") or []
+    if not deltas and not changes:
+        return ""
+    parts = ['<section class="surprisal-diff" aria-label="Changes since earlier version"><h2 class="surprisal-heading">Since last version</h2>']
+    if deltas:
+        chips = "".join(
+            f'<span class="delta-chip"><strong>{escape(d["label"])}</strong> {escape(d["previous"])} → {escape(d["current"])}</span>'
+            for d in deltas
+        )
+        parts.append(f'<div class="delta-strip">{chips}</div>')
+    if changes:
+        items = "".join(
+            f'<li data-direction="{escape(c.get("direction", "neutral"))}">{escape(c["text"])}</li>'
+            for c in changes
+        )
+        parts.append(f'<ul class="surprisal-list">{items}</ul>')
+    parts.append("</section>")
+    return "".join(parts)
+
+
+def delivery_page(addresses, delivery, body, embedded="", public_url=None, *, sheet=False):
     """One version of a delivery. `embedded` is the markup of its interactive document, placed under the response panel."""
     base = addresses.base
     body = without_repeated_title(body) if body else body
     decision = delivery.get("decision") or {}
+    has_explicit_spine = isinstance(delivery.get("spine"), dict) and delivery["spine"].get("what") and delivery["spine"].get("why")
+    # If delivery has an explicit Spine, inspect delivery.json directly vs derived spine: always show structured Spine when why is distinct.
+    raw_spine = delivery.get("spine") if has_explicit_spine and delivery["spine"].get("why") else None
+    assessment_html = render_spine_block(raw_spine, delivery.get("stats"), delivery.get("summary", ""))
+    surprisal_html = render_surprisal_diff(delivery.get("surprisal_diff")) if delivery.get("version_count", 1) > 1 else ""
     recommendation = (f'<p class="recommendation"><strong>Recommended:</strong> {escape(delivery["recommended_default"])}</p>'
                       if delivery.get("recommended_default") else "")
     question = f'<p class="decision-question">{escape(decision["question"])}</p>' if decision else ""
+    decision_badges = []
+    if delivery.get("reversibility"):
+        word, tone = REVERSIBILITY_LEVELS[delivery["reversibility"]]
+        show_note = delivery["reversibility"] != "reversible" and delivery.get("reversibility_note")
+        note = f" ({escape(delivery['reversibility_note'])})" if show_note else ""
+        title_attr = f' title="{escape(delivery["reversibility_note"])}"' if delivery.get("reversibility_note") else ""
+        decision_badges.append(f'<span class="decision-flag tone-{tone}"{title_attr}>{word}</span>{note}')
+    if delivery.get("confidence"):
+        word, tone = CONFIDENCE_LEVELS[delivery["confidence"]]
+        show_basis = delivery["confidence"] != "high" and delivery.get("confidence_basis")
+        basis = f": {escape(delivery['confidence_basis'])}" if show_basis else ""
+        title_attr = f' title="{escape(delivery["confidence_basis"])}"' if delivery.get("confidence_basis") else ""
+        decision_badges.append(f'<span class="tone-{tone}"{title_attr}>{word}</span>{basis}')
+    decision_meta = f'<p class="decision-meta">{" · ".join(decision_badges)}</p>' if decision_badges else ""
     linked = {Path(link["target"]).name for link in delivery.get("links", [])} & set(delivery["attachments"])
     references = "".join(link_item(link, addresses, delivery) for link in delivery.get("links", [])) + "".join(
         f'<li><a href="{escape(base)}/deliveries/{delivery["id"]}/attachments/{index}">{escape(name)}</a></li>'
@@ -234,50 +301,29 @@ def delivery_page(addresses, delivery, body, embedded="", public_url=None):
     header_parts = []
     if delivery.get("domain") in DOMAINS:
         header_parts.append(f'<span>{escape(DOMAINS[delivery["domain"]])}</span>')
-    if delivery.get("work_type") in WORK_TYPES:
-        header_parts.append(f'<span>{escape(WORK_TYPES[delivery["work_type"]])}</span>')
-    if delivery.get("total_minutes"):
-        header_parts.append(f'<span>~{int(delivery["total_minutes"])}m</span>')
-    if origin_text(delivery) and (delivery.get("category") or "").strip().lower() != (delivery.get("domain") or ""):
-        header_parts.append(f'<span>{origin_text(delivery)}</span>')
     header_parts.append(moment_tag(delivery["received_at"]))
-    packet_parts = []
-    if delivery.get("impact") == "high":
-        word, tone = IMPACT_LEVELS["high"]
-        note = f": {escape(delivery['impact_note'])}" if delivery.get("impact_note") else ""
-        packet_parts.append(f'<span><span class="tone-{tone}">{word}</span>{note}</span>')
-    elif delivery.get("impact_note") and delivery.get("impact") in IMPACT_LEVELS:
-        word, tone = IMPACT_LEVELS[delivery["impact"]]
-        packet_parts.append(f'<span><span class="tone-{tone}">{word}</span>: {escape(delivery["impact_note"])}</span>')
     if delivery.get("deadline"):
-        packet_parts.append(f'<span><span class="tone-attention">Due {moment_tag(delivery["deadline"])}</span></span>')
-    if delivery.get("reversibility"):
-        word, tone = REVERSIBILITY_LEVELS[delivery["reversibility"]]
-        note = f" ({escape(delivery['reversibility_note'])})" if delivery.get("reversibility_note") else ""
-        packet_parts.append(f'<span><span class="decision-flag tone-{tone}">{word}</span>{note}</span>')
-    if delivery.get("confidence"):
-        word, tone = CONFIDENCE_LEVELS[delivery["confidence"]]
-        basis = f": {escape(delivery['confidence_basis'])}" if delivery.get("confidence_basis") else ""
-        packet_parts.append(f'<span><span class="tone-{tone}">{word}</span>{basis}</span>')
-    packet_meta = f'<p class="sheet-meta packet-meta">{"".join(packet_parts)}</p>' if packet_parts else ""
+        header_parts.append(f'<span><span class="tone-attention">Due {moment_tag(delivery["deadline"])}</span></span>')
+    jump = '<a class="decision-jump" href="#delivery-decision">Decision ↓</a>' if (decision or delivery.get("recommended_default")) else ""
     content = (
         f'{navigation}'
         f'<article class="sheet delivery"><header class="sheet-header"><h1>{escape(delivery["title"])}</h1>'
-        f'<p class="sheet-meta">{"".join(header_parts)}<a class="decision-jump" href="#delivery-decision">Decision ↓</a></p>'
-        f'{packet_meta}</header>'
-        f'<p class="assessment text">{escape(delivery["summary"])}</p>'
-        f'<section id="delivery-decision" class="response-panel" aria-label="Your response">{recommendation}{question}'
+        f'<p class="sheet-meta">{"".join(header_parts)}{jump}</p>'
+        f'</header>'
+        f'{assessment_html}'
+        f'<section id="delivery-decision" class="response-panel" aria-label="Your response">{question}{decision_meta}{recommendation}'
         f'<div id="delivery-response"><noscript><p class="note">Enable JavaScript to respond to this delivery.</p></noscript></div></section>'
+        + surprisal_html
         + embedded
         + (f'<section class="document">{markdown_text.render(body, delivery_resolver(addresses, delivery))}</section>' if body else "")
         + (f'<section><h2 class="section-heading">{heading}</h2><ul class="link-list">{references}</ul></section>' if references else "")
         + '</article>')
-    configuration = {"delivery": {key: value for key, value in delivery.items() if key != "document_state"}}
+    configuration = {"delivery": {key: value for key, value in delivery.items() if key != "document_state"}, "public_url": public_url}
     if delivery["interactive"]:
         configuration["embedded"] = {"kind": "delivery", "item": delivery["id"], "latest": delivery["latest"], "public_url": public_url}
     return document(delivery["title"], base, content,
                     ("controls.js", "delivery.js", "asks.js", "selection_messages.js") + (("embedded_host.js",) if delivery["interactive"] else ()),
-                    configuration)
+                    configuration, sheet=sheet)
 
 
 def attachment_page(addresses, delivery, name, content):

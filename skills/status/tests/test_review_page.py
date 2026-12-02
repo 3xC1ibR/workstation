@@ -207,11 +207,11 @@ class DeliveryTests(Workspace):
         ))
         self.serve()
         plain_html = self.request("/deliveries/" + plain)[2].decode()
-        self.assertNotIn("packet-meta", plain_html)
+        self.assertNotIn('class="decision-meta"', plain_html)
         marked_html = self.request("/deliveries/" + marked)[2].decode()
-        self.assertIn('class="sheet-meta packet-meta"', marked_html)
-        self.assertIn('<span class="decision-flag tone-critical">Irreversible</span> (Deletes cloud resources permanently)', marked_html)
-        self.assertIn('<span class="tone-attention">Low confidence</span>: No traffic check on weekends yet', marked_html)
+        self.assertIn('class="decision-meta"', marked_html)
+        self.assertIn('<span class="decision-flag tone-critical" title="Deletes cloud resources permanently">Irreversible</span> (Deletes cloud resources permanently)', marked_html)
+        self.assertIn('<span class="tone-attention" title="No traffic check on weekends yet">Low confidence</span>: No traffic check on weekends yet', marked_html)
 
     def test_each_response_is_recorded_with_its_time_and_can_be_reopened(self):
         identifier = self.publish(thread_id="thread-1")
