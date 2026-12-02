@@ -1,0 +1,92 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="theme-color" content="#f6f5f1" media="(prefers-color-scheme: light)">
+  <meta name="theme-color" content="#141416" media="(prefers-color-scheme: dark)">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-status-bar-style" content="default">
+  <meta name="apple-mobile-web-app-title" content="Apps">
+  <title>Applications</title>
+  <link rel="manifest" href="/manifest.webmanifest">
+  <link rel="icon" href="/favicon.svg" type="image/svg+xml">
+  <link rel="apple-touch-icon" href="/apple-touch-icon.png">
+  <link rel="stylesheet" href="/tokens.css">
+  <link rel="stylesheet" href="/directory.css">
+</head>
+<body>
+  <main class="page">
+    <header class="page-header">
+      <div class="header-row">
+        <div class="title-group">
+          <h1 class="page-title">Applications</h1>
+          <span class="title-count" id="total-count" aria-live="polite"></span>
+        </div>
+        <div class="header-actions">
+          <nav class="workspace-links" id="workspace-links" aria-label="Workstation surfaces"></nav>
+          <button type="button" class="utility-button" id="refresh-button">Refresh</button>
+        </div>
+      </div>
+
+      <div class="toolbar">
+        <div class="filter-strip" role="group" aria-label="Filter by source">
+          <button type="button" class="filter-pill" data-filter="all" aria-pressed="true">All</button>
+          <button type="button" class="filter-pill" data-filter="hosted" aria-pressed="false">Hosted</button>
+          <button type="button" class="filter-pill" data-filter="tailnet_service" aria-pressed="false">Services</button>
+          <button type="button" class="filter-pill" data-filter="status_document" aria-pressed="false">From Status</button>
+        </div>
+        <div class="search-wrap">
+          <input
+            type="search"
+            class="search-input"
+            id="search-input"
+            placeholder="Filter applications"
+            aria-label="Filter applications"
+            autocomplete="off"
+            spellcheck="false"
+          >
+        </div>
+      </div>
+    </header>
+
+    <div class="banner banner--error" id="error-banner" role="alert" hidden>
+      <span id="error-message"></span>
+      <button type="button" class="utility-button" id="retry-button">Retry</button>
+    </div>
+
+    <div id="catalog-root" aria-live="polite"></div>
+
+    <footer class="page-footer">
+      <span>Publish new apps with <code>personal-applications publish &lt;id&gt; &lt;path&gt;</code></span>
+      <span id="origin-note">Isolated origin · Status &amp; Ribbon Field stay on port 443</span>
+    </footer>
+  </main>
+
+  <div class="action-menu" id="action-menu" role="menu" hidden></div>
+
+  <div class="dialog-backdrop" id="rename-dialog" hidden>
+    <div class="dialog-panel" role="dialog" aria-modal="true" aria-labelledby="rename-dialog-title">
+      <h2 class="dialog-title" id="rename-dialog-title">Rename application</h2>
+      <form id="rename-form">
+        <label class="field-label">
+          Title
+          <input type="text" class="field-input" id="rename-title-input" maxlength="140" autocomplete="off">
+        </label>
+        <label class="field-label">
+          Summary (optional)
+          <input type="text" class="field-input" id="rename-summary-input" maxlength="300" autocomplete="off">
+        </label>
+        <div class="dialog-actions">
+          <button type="button" class="utility-button" id="rename-cancel">Cancel</button>
+          <button type="submit" class="primary-button">Save</button>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <div class="toast" id="toast" role="status" aria-live="polite" hidden></div>
+
+  <script src="/directory.js"></script>
+</body>
+</html>

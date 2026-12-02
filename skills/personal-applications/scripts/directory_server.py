@@ -1,0 +1,698 @@
+#!/usr/bin/env python3
+"""HTTP server, static site host, local reverse proxy, and macOS service manager for the personal application directory."""
+from __future__ import annotations
+
+import argparse
+from functools import lru_cache
+import html
+import http.client
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+import json
+import mimetypes
+import os
+from pathlib import Path
+import secrets
+import struct
+import subprocess
+import sys
+import time
+import urllib.error
+import urllib.request
+from urllib.parse import unquote, urlsplit
+import zlib
+
+from directory_store import (
+    DirectoryError,
+    DirectoryStore,
+    IDENTIFIER_PATTERN,
+    MAX_STATE_BYTES,
+    default_state_home,
+    default_status_inbox,
+)
+
+ASSETS_DIR = Path(__file__).resolve().parents[1] / "assets"
+SERVICE_NAME = "workstation-personal-applications"
+LAUNCHD_LABEL = "com.workstation.personal-applications"
+DEFAULT_PORT = 8768
+DEFAULT_PUBLIC_PORT = 8447
+VERSION = 1
+
+DIRECTORY_CSP = (
+    "default-src 'none'; script-src 'self'; style-src 'self'; connect-src 'self'; "
+    "img-src 'self' data:; manifest-src 'self'; worker-src 'self'; "
+    "base-uri 'none'; form-action 'none'; frame-ancestors 'none'"
+)
+VIEWER_CSP = (
+    "default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' data:; "
+    "frame-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'"
+)
+
+STATIC_ASSETS = {
+    "/tokens.css": ("tokens.css", "text/css; charset=utf-8"),
+    "/directory.css": ("directory.css", "text/css; charset=utf-8"),
+    "/directory.js": ("directory.js", "text/javascript; charset=utf-8"),
+    "/viewer.css": ("viewer.css", "text/css; charset=utf-8"),
+    "/service-worker.js": ("service-worker.js", "text/javascript; charset=utf-8"),
+    "/favicon.svg": ("favicon.svg", "image/svg+xml"),
+}
+
+HOP_BY_HOP_HEADERS = frozenset(
+    {
+        "connection",
+        "keep-alive",
+        "proxy-authenticate",
+        "proxy-authorization",
+        "te",
+        "trailers",
+        "transfer-encoding",
+        "upgrade",
+    }
+)
+
+MUTATION_ROUTES = {
+    "/api/pin": ({"id", "pinned"}, set(), 4096),
+    "/api/archive": ({"id", "archived"}, set(), 4096),
+    "/api/rename": ({"id"}, {"title", "summary"}, 8192),
+    "/api/open": ({"id"}, set(), 4096),
+    "/api/promote": ({"id"}, {"identifier", "title", "summary", "pin"}, 8192),
+}
+
+
+def parse_public_origin(value: str | None) -> tuple[str, str, str, int] | None:
+    """Return (origin, netloc, hostname, port) for an HTTPS public URL."""
+    if not value:
+        return None
+    parsed = urlsplit(value.strip())
+    if parsed.scheme != "https" or not parsed.hostname or parsed.username or parsed.password or parsed.query or parsed.fragment:
+        raise ValueError("Public URL must be an HTTPS origin such as https://host.tailnet.ts.net:8447.")
+    if parsed.path not in ("", "/"):
+        raise ValueError("Public URL must be an origin without a path prefix.")
+    port = parsed.port or 443
+    origin = f"https://{parsed.netloc}"
+    return origin, parsed.netloc, parsed.hostname, port
+
+
+def _png_chunk(chunk_type: bytes, data: bytes) -> bytes:
+    crc = zlib.crc32(chunk_type + data) & 0xFFFFFFFF
+    return struct.pack(">I", len(data)) + chunk_type + data + struct.pack(">I", crc)
+
+
+@lru_cache(maxsize=8)
+def render_pwa_icon_png(size: int) -> bytes:
+    """Render a crisp ivory-and-graphite architectural 2x2 grid emblem as a PNG without external libraries."""
+    bg = (0xF6, 0xF5, 0xF1, 0xFF)       # Warm ivory
+    frame = (0x1D, 0x1D, 0x1F, 0xFF)    # Graphite
+    tile = (0x1D, 0x1D, 0x1F, 0xFF)     # Graphite
+    accent = (0x2C, 0x56, 0xC4, 0xFF)   # Restrained workstation blue (top-right tile)
+    border_px = max(2, size // 36)
+    margin = int(size * 0.21)
+    gap = max(4, int(size * 0.08))
+    tile_size = (size - 2 * margin - gap) // 2
+
+    # 4 tiles in a 2x2 grid.
+    x0, x1 = margin, margin + tile_size + gap
+    y0, y1 = margin, margin + tile_size + gap
+    tiles = [
+        (x0, y0, x0 + tile_size, y0 + tile_size, tile),
+        (x1, y0, x1 + tile_size, y0 + tile_size, accent),
+        (x0, y1, x0 + tile_size, y1 + tile_size, tile),
+        (x1, y1, x1 + tile_size, y1 + tile_size, tile),
+    ]
+    corner_r = max(2, tile_size // 5)
+
+    def in_rounded_rect(px: int, py: int, left: int, top: int, right: int, bottom: int, radius: int) -> bool:
+        if px < left or px >= right or py < top or py >= bottom:
+            return False
+        cx = left + radius if px < left + radius else (right - radius - 1 if px >= right - radius else px)
+        cy = top + radius if py < top + radius else (bottom - radius - 1 if py >= bottom - radius else py)
+        dx = px - cx
+        dy = py - cy
+        return (dx * dx + dy * dy) <= (radius * radius)
+
+    rows = bytearray()
+    for y in range(size):
+        rows.append(0)  # filter type 0
+        for x in range(size):
+            color = bg
+            if x < border_px or x >= size - border_px or y < border_px or y >= size - border_px:
+                color = (0xE0, 0xDF, 0xDA, 0xFF)
+            else:
+                for left, top, right, bottom, fill in tiles:
+                    if in_rounded_rect(x, y, left, top, right, bottom, corner_r):
+                        color = fill
+                        break
+            rows.extend(color)
+
+    header = struct.pack(">IIBBBBB", size, size, 8, 6, 0, 0, 0)
+    compressed = zlib.compress(bytes(rows), level=6)
+    return b"\x89PNG\r\n\x1a\n" + _png_chunk(b"IHDR", header) + _png_chunk(b"IDAT", compressed) + _png_chunk(b"IEND", b"")
+
+
+def render_viewer_page(identifier: str, title: str, target_path: str) -> str:
+    safe_title = html.escape(title)
+    safe_target = html.escape(target_path, quote=True)
+    safe_id = html.escape(identifier, quote=True)
+    return f"""<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="theme-color" content="#f6f5f1" media="(prefers-color-scheme: light)">
+  <meta name="theme-color" content="#141416" media="(prefers-color-scheme: dark)">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <title>{safe_title} · Applications</title>
+  <link rel="icon" href="/favicon.svg" type="image/svg+xml">
+  <link rel="stylesheet" href="/tokens.css">
+  <link rel="stylesheet" href="/viewer.css">
+</head>
+<body class="viewer-body" data-application-id="{safe_id}">
+  <header class="viewer-bar">
+    <a class="viewer-back" href="/">&#8592; Applications</a>
+    <h1 class="viewer-title">{safe_title}</h1>
+    <a class="viewer-direct" href="{safe_target}" target="_blank" rel="noopener">Direct &#8599;</a>
+  </header>
+  <iframe class="viewer-frame" src="{safe_target}" title="{safe_title}" allow="clipboard-write"></iframe>
+</body>
+</html>
+"""
+
+
+def manifest_bytes() -> bytes:
+    payload = {
+        "name": "Applications",
+        "short_name": "Apps",
+        "description": "Personal web application directory for this workstation.",
+        "start_url": "/",
+        "scope": "/",
+        "display": "standalone",
+        "background_color": "#f6f5f1",
+        "theme_color": "#f6f5f1",
+        "icons": [
+            {"src": "/icon-192.png", "sizes": "192x192", "type": "image/png", "purpose": "any maskable"},
+            {"src": "/icon-512.png", "sizes": "512x512", "type": "image/png", "purpose": "any maskable"},
+        ],
+    }
+    return json.dumps(payload, ensure_ascii=False, indent=2).encode("utf-8")
+
+
+def make_server(
+    store: DirectoryStore,
+    *,
+    port: int = DEFAULT_PORT,
+    public_url: str | None = None,
+) -> ThreadingHTTPServer:
+    effective_public = public_url or store.saved_public_url()
+    public = parse_public_origin(effective_public)
+    if public and store.self_public_port is None:
+        store.self_public_port = public[3]
+    if store.self_port is None:
+        store.self_port = port
+    token = secrets.token_urlsafe(32)
+
+    class Handler(BaseHTTPRequestHandler):
+        protocol_version = "HTTP/1.1"
+
+        def setup(self):
+            super().setup()
+            self.connection.settimeout(15)
+
+        def log_message(self, format_string, *args):
+            if args and str(args[1] if len(args) > 1 else "").startswith(("4", "5")):
+                super().log_message(format_string, *args)
+
+        def local_hosts(self) -> set[str]:
+            actual_port = self.server.server_port
+            return {f"127.0.0.1:{actual_port}", f"localhost:{actual_port}"}
+
+        def accepted_host(self) -> bool:
+            host = self.headers.get("Host", "")
+            if host in self.local_hosts():
+                return True
+            if public and host in {public[1], public[2]}:
+                return True
+            return False
+
+        def trusted_origin(self) -> bool:
+            origin = self.headers.get("Origin")
+            if not origin:
+                return False
+            allowed = {f"http://{host}" for host in self.local_hosts()}
+            if public:
+                allowed.add(public[0])
+            return origin in allowed
+
+        def send_payload(
+            self,
+            status: int,
+            body: bytes | object,
+            content_type: str = "application/json; charset=utf-8",
+            *,
+            csp: str | None = DIRECTORY_CSP,
+            frame_options: str | None = "DENY",
+            cache_control: str = "no-store",
+            location: str | None = None,
+        ) -> None:
+            if not isinstance(body, bytes):
+                body = json.dumps(body, ensure_ascii=False).encode("utf-8")
+            self.send_response(status)
+            self.send_header("Content-Type", content_type)
+            self.send_header("Content-Length", str(len(body)))
+            self.send_header("Cache-Control", cache_control)
+            self.send_header("X-Content-Type-Options", "nosniff")
+            self.send_header("Referrer-Policy", "no-referrer")
+            if csp:
+                self.send_header("Content-Security-Policy", csp)
+            if frame_options:
+                self.send_header("X-Frame-Options", frame_options)
+            if location:
+                self.send_header("Location", location)
+            try:
+                self.end_headers()
+                if self.command != "HEAD":
+                    self.wfile.write(body)
+            except ConnectionError:
+                self.close_connection = True
+
+        def _serve_hosted_application(self, raw_path: str) -> None:
+            remainder = raw_path[len("/applications/"):]
+            identifier, slash, rel = remainder.partition("/")
+            if not IDENTIFIER_PATTERN.fullmatch(identifier):
+                self.send_payload(404, {"error": "Application not found."})
+                return
+            if not slash:
+                self.send_payload(308, b"", "text/plain; charset=utf-8", location=f"/applications/{identifier}/")
+                return
+            decoded_rel = unquote(rel)
+            file_path = store.resolve_site_file(identifier, decoded_rel)
+            if file_path is None:
+                self.send_payload(404, {"error": "File not found in hosted application."})
+                return
+            guessed_type, _ = mimetypes.guess_type(str(file_path))
+            content_type = guessed_type or "application/octet-stream"
+            if content_type.startswith("text/") or content_type in ("application/javascript", "application/json", "image/svg+xml"):
+                content_type += "; charset=utf-8"
+            data = file_path.read_bytes()
+            # No restrictive CSP on hosted personal apps; origin isolation is enforced by port :8447.
+            self.send_payload(
+                200,
+                data,
+                content_type,
+                csp=None,
+                frame_options="SAMEORIGIN",
+                cache_control="no-cache",
+            )
+
+        def _serve_proxied_application(self, method: str) -> None:
+            parsed = urlsplit(self.path)
+            remainder = parsed.path[len("/proxy/"):]
+            identifier, slash, rest = remainder.partition("/")
+            if not IDENTIFIER_PATTERN.fullmatch(identifier):
+                self.send_payload(404, {"error": "Proxied application not found."})
+                return
+            entry = store.get_registered_application(identifier)
+            if not entry or entry.get("kind") != "proxied_service" or not entry.get("port"):
+                self.send_payload(404, {"error": "Proxied application is not registered."})
+                return
+            if not slash and method in ("GET", "HEAD"):
+                self.send_payload(308, b"", "text/plain; charset=utf-8", location=f"/proxy/{identifier}/")
+                return
+
+            upstream_port = int(entry["port"])
+            prefix = entry.get("path_prefix") or ""
+            upstream_path = f"{prefix}/{rest}".replace("//", "/")
+            if parsed.query:
+                upstream_path = f"{upstream_path}?{parsed.query}"
+
+            content_length = int(self.headers.get("Content-Length") or "0")
+            if content_length > 16 * 1024 * 1024:
+                self.send_payload(413, {"error": "Request body exceeds proxy limit."})
+                return
+            body = self.rfile.read(content_length) if content_length > 0 else None
+
+            forward_headers = {}
+            for key, value in self.headers.items():
+                lower = key.lower()
+                if lower in HOP_BY_HOP_HEADERS or lower == "host":
+                    continue
+                forward_headers[key] = value
+            forward_headers["Host"] = f"127.0.0.1:{upstream_port}"
+            forward_headers["X-Forwarded-Prefix"] = f"/proxy/{identifier}"
+
+            connection = http.client.HTTPConnection("127.0.0.1", upstream_port, timeout=15)
+            try:
+                connection.request(method, upstream_path, body=body, headers=forward_headers)
+                upstream_response = connection.getresponse()
+                response_bytes = upstream_response.read()
+                self.send_response(upstream_response.status, upstream_response.reason)
+                for key, value in upstream_response.getheaders():
+                    lower = key.lower()
+                    if lower in HOP_BY_HOP_HEADERS or lower in ("content-length", "x-frame-options"):
+                        continue
+                    self.send_header(key, value)
+                self.send_header("X-Frame-Options", "SAMEORIGIN")
+                self.send_header("Content-Length", str(len(response_bytes)))
+                self.end_headers()
+                if method != "HEAD":
+                    self.wfile.write(response_bytes)
+            except (OSError, http.client.HTTPException):
+                self.send_payload(502, {"error": f"Upstream service for '{identifier}' on port {upstream_port} is unreachable."})
+            finally:
+                connection.close()
+
+        def _handle_state_read(self, identifier: str) -> None:
+            try:
+                record = store.read_application_state(identifier)
+                self.send_payload(200, record)
+            except DirectoryError as error:
+                self.send_payload(400, {"error": str(error)})
+
+        def _handle_state_write(self, identifier: str) -> None:
+            # Accept same-origin browser calls or loopback/CLI calls without Origin header.
+            if self.headers.get("Origin") and not self.trusted_origin():
+                self.send_payload(403, {"error": "Cross-origin state writes are not permitted."})
+                return
+            try:
+                length = int(self.headers.get("Content-Length") or "0")
+                if not 0 < length <= MAX_STATE_BYTES + 1024:
+                    raise DirectoryError(f"State payload must be between 1 and {MAX_STATE_BYTES} bytes.")
+                if self.headers.get("Content-Type", "").split(";")[0].strip() != "application/json":
+                    raise DirectoryError("Content-Type must be application/json.")
+                payload = json.loads(self.rfile.read(length))
+                if not isinstance(payload, dict) or "state" not in payload:
+                    raise DirectoryError("Request JSON must include a 'state' key.")
+                saved = store.write_application_state(identifier, payload["state"])
+                self.send_payload(200, saved)
+            except (DirectoryError, ValueError, UnicodeError) as error:
+                self.send_payload(400, {"error": str(error)})
+
+        def do_HEAD(self):
+            self.do_GET()
+
+        def do_GET(self):
+            if not self.accepted_host():
+                self.send_payload(403, {"error": "Use the Personal Applications address configured for this workstation."})
+                return
+            parsed = urlsplit(self.path)
+            path = parsed.path
+
+            if path == "/":
+                html_bytes = (ASSETS_DIR / "directory.html").read_bytes()
+                self.send_payload(200, html_bytes, "text/html; charset=utf-8")
+            elif path in STATIC_ASSETS:
+                filename, content_type = STATIC_ASSETS[path]
+                self.send_payload(200, (ASSETS_DIR / filename).read_bytes(), content_type, cache_control="no-cache")
+            elif path == "/manifest.webmanifest":
+                self.send_payload(200, manifest_bytes(), "application/manifest+json; charset=utf-8", cache_control="no-cache")
+            elif path == "/icon-192.png":
+                self.send_payload(200, render_pwa_icon_png(192), "image/png", cache_control="public, max-age=86400")
+            elif path == "/icon-512.png":
+                self.send_payload(200, render_pwa_icon_png(512), "image/png", cache_control="public, max-age=86400")
+            elif path == "/apple-touch-icon.png":
+                self.send_payload(200, render_pwa_icon_png(180), "image/png", cache_control="public, max-age=86400")
+            elif path == "/health":
+                self.send_payload(
+                    200,
+                    {
+                        "service": SERVICE_NAME,
+                        "version": VERSION,
+                        "state_home": str(store.root),
+                        "public_url": public[0] if public else None,
+                    },
+                )
+            elif path == "/api/config":
+                self.send_payload(200, {"token": token, "public_url": public[0] if public else None})
+            elif path == "/api/catalog":
+                fresh = "fresh=1" in parsed.query
+                self.send_payload(200, store.catalog(base_origin="", fresh=fresh))
+            elif path.startswith("/api/applications/") and path.endswith("/state"):
+                identifier = path[len("/api/applications/"):-len("/state")]
+                self._handle_state_read(identifier)
+            elif path.startswith("/open/"):
+                identifier = path[len("/open/"):].strip("/")
+                entry = store.get_registered_application(identifier)
+                if not entry or entry.get("kind") not in ("hosted_static", "proxied_service"):
+                    self.send_payload(404, {"error": "Hosted application not found."})
+                    return
+                store.record_open(identifier)
+                target = f"/applications/{identifier}/" if entry["kind"] == "hosted_static" else f"/proxy/{identifier}/"
+                page = render_viewer_page(identifier, entry.get("title") or identifier, target)
+                self.send_payload(200, page.encode("utf-8"), "text/html; charset=utf-8", csp=VIEWER_CSP)
+            elif path.startswith("/applications/"):
+                self._serve_hosted_application(path)
+            elif path.startswith("/proxy/"):
+                self._serve_proxied_application("HEAD" if self.command == "HEAD" else "GET")
+            else:
+                self.send_payload(404, {"error": "Page not found."})
+
+        def do_PUT(self):
+            if not self.accepted_host():
+                self.send_payload(403, {"error": "Host not allowed."})
+                return
+            path = urlsplit(self.path).path
+            if path.startswith("/api/applications/") and path.endswith("/state"):
+                identifier = path[len("/api/applications/"):-len("/state")]
+                self._handle_state_write(identifier)
+            elif path.startswith("/proxy/"):
+                self._serve_proxied_application("PUT")
+            else:
+                self.send_payload(404, {"error": "Endpoint not found."})
+
+        def do_DELETE(self):
+            if not self.accepted_host():
+                self.send_payload(403, {"error": "Host not allowed."})
+                return
+            path = urlsplit(self.path).path
+            if path.startswith("/proxy/"):
+                self._serve_proxied_application("DELETE")
+            else:
+                self.send_payload(404, {"error": "Endpoint not found."})
+
+        def do_PATCH(self):
+            if not self.accepted_host():
+                self.send_payload(403, {"error": "Host not allowed."})
+                return
+            path = urlsplit(self.path).path
+            if path.startswith("/proxy/"):
+                self._serve_proxied_application("PATCH")
+            else:
+                self.send_payload(404, {"error": "Endpoint not found."})
+
+        def do_OPTIONS(self):
+            if not self.accepted_host():
+                self.send_payload(403, {"error": "Host not allowed."})
+                return
+            path = urlsplit(self.path).path
+            if path.startswith("/proxy/"):
+                self._serve_proxied_application("OPTIONS")
+            else:
+                self.send_payload(405, {"error": "Method not allowed."})
+
+        def do_POST(self):
+            if not self.accepted_host():
+                self.send_payload(403, {"error": "Host not allowed."})
+                return
+            path = urlsplit(self.path).path
+            if path.startswith("/proxy/"):
+                self._serve_proxied_application("POST")
+                return
+            if path not in MUTATION_ROUTES:
+                self.send_payload(404, {"error": "Action not found."})
+                return
+            if not self.trusted_origin() or not secrets.compare_digest(self.headers.get("X-Directory-Token", ""), token):
+                self.send_payload(403, {"error": "Refresh the Applications page before modifying items."})
+                return
+
+            required, optional, max_bytes = MUTATION_ROUTES[path]
+            try:
+                length = int(self.headers.get("Content-Length") or "0")
+                if not 0 < length <= max_bytes or self.headers.get("Content-Type", "").split(";")[0].strip() != "application/json":
+                    raise DirectoryError("Expected a JSON payload within size limits.")
+                body = json.loads(self.rfile.read(length))
+                if not isinstance(body, dict) or not required <= body.keys() or (body.keys() - required - optional):
+                    raise DirectoryError("Unexpected or missing fields in request payload.")
+
+                if path == "/api/pin":
+                    result = store.set_pinned(body["id"], bool(body["pinned"]))
+                elif path == "/api/archive":
+                    result = store.set_archived(body["id"], bool(body["archived"]))
+                elif path == "/api/rename":
+                    result = store.rename_application(
+                        body["id"],
+                        title=body.get("title"),
+                        summary=body.get("summary"),
+                    )
+                elif path == "/api/open":
+                    result = store.record_open(body["id"])
+                elif path == "/api/promote":
+                    result = store.promote_status_item(
+                        body["id"],
+                        identifier=body.get("identifier"),
+                        title=body.get("title"),
+                        summary=body.get("summary") or "",
+                        pin=body.get("pin", True) is not False,
+                    )
+                else:
+                    raise DirectoryError("Unsupported action.")
+                self.send_payload(200, {"ok": True, "result": result})
+            except (DirectoryError, ValueError, UnicodeError) as error:
+                self.send_payload(400, {"error": str(error)})
+            except OSError:
+                self.send_payload(503, {"error": "Directory storage is unavailable."})
+
+    return ThreadingHTTPServer(("127.0.0.1", port), Handler)
+
+
+def inspect_running_service(root: Path, port: int) -> dict | None:
+    try:
+        with urllib.request.urlopen(f"http://127.0.0.1:{port}/health", timeout=1) as response:
+            payload = json.load(response)
+    except urllib.error.HTTPError as error:
+        raise DirectoryError(f"Port {port} is occupied by another HTTP service.") from error
+    except (urllib.error.URLError, TimeoutError, ConnectionError, OSError):
+        return None
+    except (ValueError, UnicodeError) as error:
+        raise DirectoryError(f"Port {port} did not return a valid health payload.") from error
+    if payload.get("service") != SERVICE_NAME or payload.get("state_home") != str(root):
+        raise DirectoryError(f"Port {port} belongs to another service or state home.")
+    return payload
+
+
+def wait_for_service(root: Path, port: int, process: subprocess.Popen | None = None) -> dict:
+    for _ in range(40):
+        health = inspect_running_service(root, port)
+        if health is not None:
+            return health
+        if process is not None and process.poll() is not None:
+            break
+        time.sleep(0.1)
+    raise DirectoryError(f"Personal Applications service did not start. Check {root / 'service' / 'service.log'}.")
+
+
+def start_detached(root: Path, port: int, public_url: str | None = None) -> dict:
+    existing = inspect_running_service(root, port)
+    if existing is not None:
+        return existing
+    log_dir = root / "service"
+    log_dir.mkdir(parents=True, exist_ok=True)
+    log_file = log_dir / "service.log"
+    command = [
+        sys.executable,
+        "-B",
+        str(Path(__file__).resolve()),
+        "serve",
+        "--state-home",
+        str(root),
+        "--port",
+        str(port),
+    ]
+    if public_url:
+        command.extend(["--public-url", public_url])
+    with log_file.open("ab") as sink:
+        process = subprocess.Popen(command, stdin=subprocess.DEVNULL, stdout=sink, stderr=sink, start_new_session=True)
+    return wait_for_service(root, port, process)
+
+
+def install_launch_agent(root: Path, port: int, public_url: str | None = None) -> dict:
+    store = DirectoryStore(root)
+    if public_url:
+        parse_public_origin(public_url)
+        store.save_public_url(public_url)
+    effective_public = public_url or store.saved_public_url()
+
+    log_dir = root / "service"
+    log_dir.mkdir(parents=True, exist_ok=True)
+    log_path = log_dir / "service.log"
+
+    arguments = [
+        sys.executable,
+        "-B",
+        str(Path(__file__).resolve()),
+        "serve",
+        "--state-home",
+        str(root),
+        "--port",
+        str(port),
+    ]
+    if effective_public:
+        arguments.extend(["--public-url", effective_public])
+
+    plist_path = Path.home() / "Library" / "LaunchAgents" / f"{LAUNCHD_LABEL}.plist"
+    plist_path.parent.mkdir(parents=True, exist_ok=True)
+    escaped_args = "\n".join(f"    <string>{html.escape(arg)}</string>" for arg in arguments)
+    plist_xml = (
+        '<?xml version="1.0" encoding="UTF-8"?>\n'
+        '<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" '
+        '"http://www.apple.com/DTDs/PropertyList-1.0.dtd">\n'
+        '<plist version="1.0">\n'
+        "<dict>\n"
+        f"  <key>Label</key>\n  <string>{html.escape(LAUNCHD_LABEL)}</string>\n"
+        f"  <key>ProgramArguments</key>\n  <array>\n{escaped_args}\n  </array>\n"
+        "  <key>RunAtLoad</key>\n  <true/>\n"
+        "  <key>KeepAlive</key>\n  <true/>\n"
+        f"  <key>StandardOutPath</key>\n  <string>{html.escape(str(log_path))}</string>\n"
+        f"  <key>StandardErrorPath</key>\n  <string>{html.escape(str(log_path))}</string>\n"
+        "  <key>EnvironmentVariables</key>\n  <dict>\n"
+        "    <key>PATH</key>\n"
+        "    <string>/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin</string>\n"
+        "  </dict>\n"
+        "</dict>\n"
+        "</plist>\n"
+    )
+    plist_path.write_text(plist_xml, encoding="utf-8")
+
+    domain = f"gui/{os.getuid()}"
+    subprocess.run(["launchctl", "bootout", f"{domain}/{LAUNCHD_LABEL}"], capture_output=True, check=False)
+    time.sleep(0.2)
+    subprocess.run(["launchctl", "bootstrap", domain, str(plist_path)], check=True)
+    health = wait_for_service(root, port)
+    return {"plist": str(plist_path), "health": health}
+
+
+def main(argv: list[str] | None = None) -> int:
+    parser = argparse.ArgumentParser(description="Personal Applications HTTP directory server.")
+    subparsers = parser.add_subparsers(dest="command", required=True)
+
+    for name in ("serve", "start", "install", "status"):
+        sub = subparsers.add_parser(name)
+        sub.add_argument("--state-home", default=str(default_state_home()))
+        sub.add_argument("--status-inbox", default=str(default_status_inbox()))
+        sub.add_argument("--port", type=int, default=DEFAULT_PORT)
+        sub.add_argument("--public-url", default=None)
+
+    args = parser.parse_args(argv)
+    root = Path(args.state_home).expanduser().resolve()
+    status_inbox = Path(args.status_inbox).expanduser().resolve()
+
+    if args.command == "serve":
+        store = DirectoryStore(root, status_inbox=status_inbox, self_port=args.port)
+        server = make_server(store, port=args.port, public_url=args.public_url)
+        actual_port = server.server_port
+        print(f"http://127.0.0.1:{actual_port}/", flush=True)
+        try:
+            server.serve_forever()
+        except KeyboardInterrupt:
+            pass
+        finally:
+            server.server_close()
+        return 0
+
+    if args.command == "start":
+        health = start_detached(root, args.port, args.public_url)
+        print(json.dumps({"local_url": f"http://127.0.0.1:{args.port}/", "health": health}, indent=2))
+        return 0
+
+    if args.command == "install":
+        result = install_launch_agent(root, args.port, args.public_url)
+        print(json.dumps({"local_url": f"http://127.0.0.1:{args.port}/", **result}, indent=2))
+        return 0
+
+    if args.command == "status":
+        health = inspect_running_service(root, args.port)
+        print(json.dumps({"running": health is not None, "local_url": f"http://127.0.0.1:{args.port}/", "health": health}, indent=2))
+        return 0
+
+    return 1
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
