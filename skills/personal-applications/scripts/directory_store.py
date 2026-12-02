@@ -627,7 +627,8 @@ class DirectoryStore:
                     continue
 
                 normalized_route = "/" + route_path.strip("/") if route_path.strip("/") else "/"
-                full_url = origin if normalized_route == "/" else f"{origin}{normalized_route}"
+                # Always include a trailing slash so relative asset/API paths (e.g. ./style.css) resolve inside the mount.
+                full_url = f"{origin}/" if normalized_route == "/" else f"{origin}{normalized_route}/"
 
                 if https_port == 443:
                     suffix = normalized_route.lstrip("/")

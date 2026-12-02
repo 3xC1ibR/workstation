@@ -111,7 +111,9 @@ class DirectoryStoreTests(unittest.TestCase):
         active_by_id = {item["id"]: item for item in catalog["active"]}
         self.assertEqual(set(active_by_id.keys()), {"tailnet:root", "tailnet:films"})
         self.assertEqual(active_by_id["tailnet:films"]["title"], "Night Screening")
+        self.assertEqual(active_by_id["tailnet:films"]["url"], "https://workstation.tailnet.ts.net/films/")
         self.assertEqual(active_by_id["tailnet:root"]["title"], "Root App")
+        self.assertEqual(active_by_id["tailnet:root"]["url"], "https://workstation.tailnet.ts.net/")
 
         inactive_ids = [item["id"] for item in catalog["inactive"]]
         self.assertEqual(inactive_ids, ["tailnet:crt"])
