@@ -1,0 +1,2 @@
+# NetumScan NS8360L (POS80): allow the print server's group to claim the USB printer interface.
+SUBSYSTEM=="usb", ATTRS{idVendor}=="0416", ATTRS{idProduct}=="5011", MODE="0660", GROUP="plugdev"

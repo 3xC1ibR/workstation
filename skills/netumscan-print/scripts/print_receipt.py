@@ -1,13 +1,20 @@
 #!/usr/bin/env python3
-"""Prepare or submit one bounded text or monochrome image print over USB."""
+"""Prepare or submit one bounded text or monochrome image print over USB or a tailnet print server."""
 
 import argparse
 from datetime import datetime, timezone
 import hashlib
 import json
+import os
 from pathlib import Path
+import socket
 import sys
 import textwrap
+import time
+import urllib.error
+from urllib.parse import quote, urlencode
+import urllib.request
+import uuid
 
 VENDOR_ID = 0x0416
 PRODUCT_ID = 0x5011
@@ -21,6 +28,11 @@ MAX_EXTENDED_LENGTH_MM = 70000  # one nominal 230 ft roll; a software guard, not
 MAX_EXTENDED_IMAGE_HEIGHT = MAX_EXTENDED_LENGTH_MM * 8
 USB_CHUNK_BYTES = 65536
 USB_CHUNK_TIMEOUT_MS = 30000
+CLIENT_CONFIGURATION = Path.home() / ".config/netumscan-print/client.json"
+SERVER_PORT = 8631
+REMOTE_STATUS_TIMEOUT_SECONDS = 12
+REMOTE_JOB_TIMEOUT_SECONDS = 600
+REMOTE_CONFIRMATION_SECONDS = 120
 
 
 def timestamp():
@@ -124,6 +136,12 @@ def open_printer():
     if printer is None:
         raise RuntimeError("NetumScan USB printer not found; check power and the USB cable.")
     try:
+        try:
+            # Linux binds the usblp driver to printer-class interfaces; macOS reports this as unsupported.
+            if printer.is_kernel_driver_active(0):
+                printer.detach_kernel_driver(0)
+        except (NotImplementedError, usb.core.USBError):
+            pass
         interface = printer.get_active_configuration()[(0, 0)]
         endpoints = {endpoint.bEndpointAddress for endpoint in interface}
         if interface.bInterfaceClass != 7 or not {0x01, 0x81}.issubset(endpoints):
@@ -163,6 +181,163 @@ def save_record(path, record):
     temporary.replace(path)
 
 
+def printer_status():
+    import usb.util
+    printer = open_printer()
+    try:
+        return read_status(printer)
+    finally:
+        usb.util.dispose_resources(printer)
+
+
+def submit_payload(payload, record, receipt):
+    """Send one prepared payload over USB, recording each state before it can be lost."""
+    import usb.util
+    printer = None
+    transfer_started = False
+    try:
+        printer = open_printer()
+        record["status_before"] = read_status(printer)
+        if not record["status_before"]["ready"]:
+            raise RuntimeError("Printer is not ready: " + ", ".join(record["status_before"]["faults"]))
+        record.update(state="submission_started", submitted_at=timestamp())
+        save_record(receipt, record)
+        transfer_started = True
+        # Chunked writes keep each USB timeout independent of job length; the printer
+        # throttles the host to its print speed, so one long write could time out mid-job.
+        transferred = 0
+        for offset in range(0, len(payload), USB_CHUNK_BYTES):
+            chunk = payload[offset:offset + USB_CHUNK_BYTES]
+            written = printer.write(0x01, chunk, timeout=USB_CHUNK_TIMEOUT_MS)
+            transferred += written
+            if written != len(chunk):
+                break
+        record["bytes_transferred"] = transferred
+        if transferred != len(payload):
+            raise RuntimeError(f"Partial USB transfer: {transferred}/{len(payload)} bytes; inspect output before retrying.")
+        record.update(state="usb_transfer_complete", transferred_at=timestamp())
+        save_record(receipt, record)
+        try:
+            record["status_after"] = read_status(printer)
+        except Exception as error:
+            record["status_after_error"] = str(error)
+    except Exception as error:
+        record.update(state="transfer_uncertain" if transfer_started else "not_submitted", error=str(error))
+        save_record(receipt, record)
+        raise
+    finally:
+        if printer is not None:
+            usb.util.dispose_resources(printer)
+    save_record(receipt, record)
+    return record
+
+
+def configured_printer(argument):
+    """Return a print server address, or None for the directly attached USB printer."""
+    value = argument or os.environ.get("NETUMSCAN_PRINTER")
+    if not value and CLIENT_CONFIGURATION.is_file():
+        value = json.loads(CLIENT_CONFIGURATION.read_text()).get("printer")
+    if not value or value == "usb":
+        return None
+    return value
+
+
+def server_url(printer, path):
+    host, separator, port = printer.rpartition(":")
+    if not separator or not port.isdigit():
+        host, port = printer, str(SERVER_PORT)
+    return f"http://{host}:{port}{path}"
+
+
+def request_json(method, url, *, body=None, headers=None, timeout):
+    request = urllib.request.Request(url, data=body, method=method, headers=headers or {})
+    try:
+        with urllib.request.urlopen(request, timeout=timeout) as response:
+            return response.status, json.loads(response.read() or b"{}")
+    except urllib.error.HTTPError as error:
+        try:
+            return error.code, json.loads(error.read() or b"{}")
+        except ValueError:
+            return error.code, {"error": str(error.reason)}
+
+
+def remote_status(printer):
+    status, response = request_json("GET", server_url(printer, "/v1/status"),
+                                    timeout=REMOTE_STATUS_TIMEOUT_SECONDS)
+    if status != 200:
+        raise RuntimeError(f"Print server {printer} refused the status request: "
+                           f"{response.get('error', status)}")
+    return response
+
+
+def connection_not_established(error):
+    reason = getattr(error, "reason", error)
+    return isinstance(reason, (ConnectionRefusedError, socket.gaierror))
+
+
+def confirm_remote_job(printer, job_id):
+    """Ask the server what became of a job whose response was lost. Never resubmits."""
+    url = server_url(printer, "/v1/jobs/" + quote(job_id, safe=""))
+    deadline = time.monotonic() + REMOTE_CONFIRMATION_SECONDS
+    absent_checks = 0
+    while time.monotonic() < deadline:
+        try:
+            status, response = request_json("GET", url, timeout=REMOTE_STATUS_TIMEOUT_SECONDS)
+        except (OSError, urllib.error.URLError):
+            time.sleep(5)
+            continue
+        if status == 404:
+            # A job becomes visible as soon as its body arrives; repeated absence means it never did.
+            absent_checks += 1
+            if absent_checks >= 3:
+                return None
+        elif status == 200 and response.get("state") not in ("received", "submission_started"):
+            return response
+        time.sleep(3)
+    return {"state": "transfer_uncertain", "error": "The print server did not confirm the job's outcome."}
+
+
+def submit_remote(printer, kind, body, parameters, record, receipt):
+    job_id = f"{datetime.now(timezone.utc):%Y%m%dT%H%M%S}-{uuid.uuid4().hex[:16]}"
+    url = server_url(printer, "/v1/jobs?" + urlencode({"kind": kind, **parameters}))
+    content_type = "image/png" if kind == "image" else "text/plain; charset=utf-8"
+    record.update(state="submission_started", submitted_at=timestamp(),
+                  server={"printer": printer, "job_id": job_id})
+    save_record(receipt, record)
+    try:
+        status, response = request_json("POST", url, body=body, timeout=REMOTE_JOB_TIMEOUT_SECONDS,
+                                         headers={"Job-Id": job_id, "Content-Type": content_type})
+        server_record = response.get("record", response)
+        if status == 409 or server_record.get("state") in ("received", "submission_started"):
+            server_record = confirm_remote_job(printer, job_id) or server_record
+    except (OSError, urllib.error.URLError) as error:
+        if connection_not_established(error):
+            record.update(state="not_submitted", error=f"Print server {printer} is unreachable: {error}")
+            save_record(receipt, record)
+            raise RuntimeError(record["error"]) from error
+        server_record = confirm_remote_job(printer, job_id)
+        if server_record is None:
+            record.update(state="not_submitted", error=f"The print server never received the job: {error}")
+            save_record(receipt, record)
+            raise RuntimeError(record["error"]) from error
+        response = {"error": server_record.get("error")}
+    server_state = server_record.get("state")
+    record["server"]["record"] = server_record
+    if kind != "calibration" and server_record.get("sha256"):
+        record["server"]["payload_matches"] = server_record["sha256"] == record["sha256"]
+    if server_state == "usb_transfer_complete":
+        record.update(state="usb_transfer_complete", transferred_at=server_record.get("transferred_at"),
+                      status_before=server_record.get("status_before"),
+                      status_after=server_record.get("status_after"))
+        save_record(receipt, record)
+        return record
+    local_state = "transfer_uncertain" if server_state in ("transfer_uncertain", "submission_started") else "not_submitted"
+    message = response.get("error") or server_record.get("error") or server_record.get("reason") or server_state
+    record.update(state=local_state, error=f"Print server {printer}: {message}")
+    save_record(receipt, record)
+    raise RuntimeError(record["error"])
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     source = parser.add_mutually_exclusive_group(required=True)
@@ -174,19 +349,18 @@ def main():
     parser.add_argument("--maximum-length-mm", type=int, help=f"Explicit image length bound, 1-{MAX_EXTENDED_LENGTH_MM} mm; default 512 mm.")
     parser.add_argument("--submit", action="store_true", help="Print one copy and make one partial cut.")
     parser.add_argument("--output-directory", type=Path, help="New runtime directory; must not already exist.")
+    parser.add_argument("--printer", help="Print server host[:port] on the tailnet, or 'usb' for the attached printer. "
+                        f"Defaults to NETUMSCAN_PRINTER, then {CLIENT_CONFIGURATION}, then USB.")
     arguments = parser.parse_args()
+    printer_address = configured_printer(arguments.printer)
     if arguments.maximum_length_mm is not None:
         if not arguments.image or not 1 <= arguments.maximum_length_mm <= MAX_EXTENDED_LENGTH_MM:
             parser.error(f"--maximum-length-mm requires --image and a value from 1 to {MAX_EXTENDED_LENGTH_MM}")
     if arguments.status:
         if arguments.submit or arguments.output_directory:
             parser.error("--status cannot be combined with --submit or --output-directory")
-        import usb.util
-        printer = open_printer()
-        try:
-            print(json.dumps(read_status(printer), indent=2))
-        finally:
-            usb.util.dispose_resources(printer)
+        status = remote_status(printer_address) if printer_address else printer_status()
+        print(json.dumps(status, indent=2))
         return
 
     image_preview = None
@@ -225,43 +399,18 @@ def main():
         print(json.dumps(record, indent=2))
         return
 
-    import usb.util
-    printer = None
-    transfer_started = False
-    try:
-        printer = open_printer()
-        record["status_before"] = read_status(printer)
-        if not record["status_before"]["ready"]:
-            raise RuntimeError("Printer is not ready: " + ", ".join(record["status_before"]["faults"]))
-        record.update(state="submission_started", submitted_at=timestamp())
-        save_record(receipt, record)
-        transfer_started = True
-        # Chunked writes keep each USB timeout independent of job length; the printer
-        # throttles the host to its print speed, so one long write could time out mid-job.
-        transferred = 0
-        for offset in range(0, len(payload), USB_CHUNK_BYTES):
-            chunk = payload[offset:offset + USB_CHUNK_BYTES]
-            written = printer.write(0x01, chunk, timeout=USB_CHUNK_TIMEOUT_MS)
-            transferred += written
-            if written != len(chunk):
-                break
-        record["bytes_transferred"] = transferred
-        if transferred != len(payload):
-            raise RuntimeError(f"Partial USB transfer: {transferred}/{len(payload)} bytes; inspect output before retrying.")
-        record.update(state="usb_transfer_complete", transferred_at=timestamp())
-        save_record(receipt, record)
-        try:
-            record["status_after"] = read_status(printer)
-        except Exception as error:
-            record["status_after_error"] = str(error)
-    except Exception as error:
-        record.update(state="transfer_uncertain" if transfer_started else "not_submitted", error=str(error))
-        save_record(receipt, record)
-        raise
-    finally:
-        if printer is not None:
-            usb.util.dispose_resources(printer)
-    save_record(receipt, record)
+    if printer_address:
+        if arguments.image:
+            kind, body = "image", arguments.image.read_bytes()
+            parameters = ({"maximum_length_mm": arguments.maximum_length_mm}
+                          if arguments.maximum_length_mm is not None else {})
+        elif arguments.test:
+            kind, body, parameters = "calibration", b"", {}
+        else:
+            kind, body, parameters = "text", text.encode("utf-8"), {}
+        submit_remote(printer_address, kind, body, parameters, record, receipt)
+    else:
+        submit_payload(payload, record, receipt)
     print(json.dumps(record, indent=2))
 
 

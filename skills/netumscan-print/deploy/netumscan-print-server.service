@@ -1,0 +1,22 @@
+[Unit]
+Description=NetumScan NS8360L tailnet print server
+After=network-online.target tailscaled.service
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=netumscan-print
+Group=netumscan-print
+SupplementaryGroups=plugdev
+ExecStart=/usr/bin/python3 /opt/netumscan-print-server/print_server.py --configuration /etc/netumscan-print-server.json --state-directory /var/lib/netumscan-print-server
+StateDirectory=netumscan-print-server
+StateDirectoryMode=0750
+Restart=on-failure
+RestartSec=5
+NoNewPrivileges=true
+ProtectSystem=full
+ProtectHome=true
+PrivateTmp=true
+
+[Install]
+WantedBy=multi-user.target

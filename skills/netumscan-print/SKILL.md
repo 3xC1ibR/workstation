@@ -14,6 +14,20 @@ The NS8360L is physically verified over USB on this Mac. Use the native USB help
 ~/.local/bin/netumscan-print --image /absolute/path/status_strip.png
 ```
 
+## Tailnet print server (bedside Raspberry Pi)
+
+The printer may instead be attached to the Raspberry Pi Zero W `bedside-printer`, which runs `scripts/print_server.py` on port 8631. The same commands print there when given `--printer bedside-printer`, or when `NETUMSCAN_PRINTER` or `~/.config/netumscan-print/client.json` (`{"printer": "bedside-printer"}`) names it; `--printer usb` forces the attached printer.
+
+The client still prepares and saves the local preview and record. It sends only the PNG or text (never ESC/POS bytes) with a unique `Job-Id`, then mirrors the server's result into `receipt.json`; `server.payload_matches` confirms both sides produced identical printer data. The server re-prepares the job with the same helper code and enforces policy:
+- It accepts only senders on the allowlist in `/etc/netumscan-print-server.json` (identified by `tailscale whois`).
+- Quiet hours are 22:00–06:30; jobs sent then are refused, not held.
+- A job may be at most 5 m long (10 m from `rs-macbook-pro`), and the daily paper budget is 10 m.
+- It prints one job at a time and keeps every record under `/var/lib/netumscan-print-server/`.
+
+A repeated `Job-Id` returns the original record and never prints again. If a response is lost, the client asks `GET /v1/jobs/{id}` and does not resubmit. Refusals and an unreachable server leave the local record `not_submitted`.
+
+Deploy or update the server with `deploy/deploy_print_server.sh [host]` (SSH as a user with sudo on the Pi). Edit the live configuration on the device and restart `netumscan-print-server`. The plan, rollout and measurements are in `/opt/projects/out/proactive-2026-11-23-gemini/morning-edition/hardware_bom.md`.
+
 Text, file, and image commands prepare and preview only. For a user-authorized physical print, add `--submit`. Each submission prints one copy, feeds to the cutter, and requests one partial cut. `--test` prepares a short calibration strip; it also needs `--submit` to print. Ronnie intends this printer for experimental artifacts, not sales receipts.
 
 Text mode wraps at 48 columns in the 12 x 24 dot font, converts common typographic punctuation, and encodes CP437. Unsupported characters, embedded control commands, empty text, and prints exceeding 120 lines are rejected.

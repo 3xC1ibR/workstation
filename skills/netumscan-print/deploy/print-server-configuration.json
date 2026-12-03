@@ -1,0 +1,15 @@
+{
+  "port": 8631,
+  "senders": {
+    "rs-macbook-pro": {"maximum_job_length_mm": 10000},
+    "ribbon-field": {},
+    "iphone-15-pro": {},
+    "ipad-air-gen-4": {},
+    "localhost": {}
+  },
+  "maximum_job_length_mm": 5000,
+  "daily_paper_budget_mm": 10000,
+  "quiet_hours": {"start": "22:00", "end": "06:30"},
+  "time_zone": "America/Chicago",
+  "retention_days": 90
+}
