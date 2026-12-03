@@ -1,6 +1,6 @@
 "use strict";
 (() => {
-  const {make, time, elapsed, shortDate, listTitle, fitTitles, discussLink, createChoices, createLine, createSnooze, createChevron, createReviewMetadata, reviewAge, pathTitle,
+  const {make, time, elapsed, shortDate, listTitle, fitTitles, discussLink, createChoices, createLine, createSnooze, createChevron, createReviewMetadata, reviewAge, inlineText, appendReviewContext, pathTitle,
          base, request, measure, sendItemMessage, WORK_TYPES, DOMAINS} = window.StatusControls;
   const element = id => document.getElementById(id);
   const root = element("review-root");
@@ -207,11 +207,13 @@
   }
 
   function packetText(tag, text, className) {
-    const node = make(tag, null, className);
-    for (const part of String(text || "").split(/(`[^`]+`)/)) {
-      node.append(part.startsWith("`") && part.endsWith("`") ? make("code", part.slice(1, -1)) : part);
-    }
-    return node;
+    return inlineText(tag, text, className, false);
+  }
+
+  function previewText(item) {
+    return ["prototype", "exploratory"].includes(item.work_type)
+      ? item.spine?.what || item.summary || ""
+      : item.spine?.call || item.recommended_default || item.primary_decision?.recommendation || "";
   }
 
   function makeSpineElement(item) {
@@ -365,8 +367,8 @@
     const isUnread = item.unread && bucket === "open";
     const flags = [createReviewMetadata(item, {outcome})];
     const href = itemHref(item);
-    const callText = item.spine?.call || item.recommended_default || item.primary_decision?.recommendation;
-    const excerptNode = callText ? make("span", callText) : null;
+    const callText = previewText(item);
+    const excerptNode = callText ? inlineText("span", callText) : null;
     const node = row({
       key, kind: item.kind, state: isUnread ? "unread" : "read", closed, href, title: item.title,
       flags, excerptNode, at: item.received_at, actionNodes: buildActions(item, bucket)
@@ -739,6 +741,7 @@
       const holdBtn = make("button", "Send & Hold", choices.length ? "secondary" : "primary");
       holdBtn.type = "button"; holdBtn.disabled = disabled;
       holdBtn.setAttribute("aria-describedby", "send-hold-outcome");
+      holdBtn.title = "Send & Hold sends your note and moves this to Waiting until the agent revises it.";
       holdBtn.onclick = () => sendAndHoldFromTriage(active);
       btnRow.append(holdBtn);
     }
@@ -760,7 +763,7 @@
     header.append(inspectBtn);
     actionPanel.append(btnRow);
     if (session) {
-      const outcome = make("p", "Send & Hold sends your note and moves this to Waiting until the agent revises it.", "send-hold-outcome");
+      const outcome = make("p", "Send & Hold sends your note and moves this to Waiting until the agent revises it.", "send-hold-outcome visually-hidden");
       outcome.id = "send-hold-outcome"; actionPanel.append(outcome);
     }
 
@@ -775,7 +778,7 @@
     utilRow.append(createSnooze(until => act("snooze", {snooze_until: until}), disabled));
     addUtil("Dismiss", () => act("dismiss"));
     const rfHref = itemThreadLink(active);
-    if (rfHref) utilRow.append(discussLink(rfHref));
+    if (rfHref) { const link = discussLink(rfHref); link.textContent = "Discuss ↗"; utilRow.append(link); }
 
     const summary = packetText("p", active.spine?.what || active.summary || "", "triage-summary");
     header.append(summary);
@@ -839,26 +842,20 @@
         const entry = make("li", null, "overview-entry");
         const button = make("button", null, "overview-open"); button.type = "button";
         button.onclick = () => { openItemInTriage(item); window.scrollTo({top: 0}); };
-        const title = make("span", item.title, "overview-title");
+        const title = pathTitle(make("span", null, "overview-title"), item.title);
         const meta = make("span", null, "overview-meta");
         meta.append(createReviewMetadata(item, {ask: item.kind === "ask"}));
         const sourceText = item.kind === "ask" ? item.thread_title || item.project_label || "" : "";
-        const ageStamp = reviewAge(item.received_at || item.created_at, sourceText);
-        if (ageStamp) {
-          const age = make("span", null, "row-age"); age.append(" · ", ageStamp.cloneNode(true)); meta.append(age);
-          const aside = make("span", null, "overview-age"); aside.append(ageStamp); button.append(aside);
-        }
-        meta.title = meta.textContent;
+        const ageStamp = reviewAge(item.received_at || item.created_at);
+        appendReviewContext(meta, item.received_at || item.created_at, sourceText);
+        const aside = make("span", null, "overview-age"); aside.append(ageStamp); button.append(aside);
         button.append(title, meta, make("span", "→", "overview-arrow"));
-        if (sourceText) {
-          const source = make("span", sourceText, "row-source"); source.title = sourceText; source.setAttribute("aria-label", sourceText); button.append(source);
-        } else {
-          const call = item.spine?.call || item.recommended_default || item.primary_decision?.recommendation;
-          if (call) {
-            const preview = make("span", call, "overview-recommendation");
-            preview.title = call; preview.setAttribute("aria-label", call); button.append(preview);
-          }
+        const preview = item.kind === "ask" ? "" : previewText(item);
+        if (preview) {
+          const line = inlineText("span", preview, "overview-recommendation");
+          line.title = preview; line.setAttribute("aria-label", preview); button.append(line);
         }
+        button.setAttribute("aria-label", [item.title, meta.textContent, preview].filter(Boolean).join(" · "));
         entry.append(button); list.append(entry);
       }
       section.append(list);
@@ -870,14 +867,13 @@
       parent.append(section);
     };
     addSection(left, "Needs you", decisionQueue.filter(item => item.kind === "ask"), "asks", Math.max(5, asks.filter(item => item.blocking).length));
-    const alerts = standing.filter(item => ["blocked", "off_track", "at_risk"].includes(item.state));
-    for (const item of alerts) {
-      const link = make("a", null, "overview-alert"); link.href = itemHref(item);
-      link.id = "brief-exception-" + itemKey(item);
-      link.append(flag(STATE_WORDS[item.state], "flag-attention"), make("span", item.title));
-      const due = deadlineFlag(item.deadline); if (due) link.append(due);
-      link.title = [STATE_WORDS[item.state], item.title, due?.textContent].filter(Boolean).join(" · ");
-      link.setAttribute("aria-label", link.title); start.before(link);
+    for (const state of ["blocked", "off_track", "at_risk"]) {
+      const entries = standing.filter(item => item.state === state);
+      if (!entries.length) continue;
+      const link = make("a", `${entries.length} ${STATE_WORDS[state].toLowerCase()}`, "standing-summary-link");
+      link.dataset.state = state;
+      link.href = "#brief-standing-" + itemKey(entries[0]);
+      counts.append(" · ", link);
     }
     addSection(left, "Prototypes & exploratory", explore, "explore", 3);
     addSection(right, "Staff work ready for decision", decisions, "decisions", 6);
@@ -905,22 +901,16 @@
       const entries = items.filter(item => (STATE_WORDS[item.state] ? item.state : "unknown") === state)
         .sort((a, b) => (priorityScore(b) - priorityScore(a)) || (Date.parse(b.received_at) - Date.parse(a.received_at)));
       if (!entries.length) continue;
-      if (node !== element("standing") && ["blocked", "off_track", "at_risk"].includes(state)) {
-        const counts = make("div", null, "standing-exception-counts");
-        const link = make("a", STATE_WORDS[state], "standing-exception-count");
-        link.append(make("span", String(entries.length), "count"));
-        link.href = "#brief-exception-" + itemKey(entries[0]);
-        link.title = entries.map(entry => entry.title).join(" · ");
-        link.setAttribute("aria-label", `${STATE_WORDS[state]} ${entries.length}: ${link.title}`); counts.append(link);
-        groups.push(counts); continue;
-      }
       const group = make("div", null, "operation-group"), heading = make("h3", STATE_WORDS[state] || "State not reported", "operation-subhead");
       heading.dataset.state = state;
       heading.append(make("span", String(entries.length), "count"));
       const list = make("ol", null, "rows");
       fill(list, entries, item => {
         const record = unifiedRow(item);
-        if (node !== element("standing")) record.querySelector(".row-actions")?.remove();
+        if (node !== element("standing")) {
+          record.id = "brief-standing-" + itemKey(item);
+          record.querySelector(".row-actions")?.remove();
+        }
         return record;
       });
       group.append(heading, list);

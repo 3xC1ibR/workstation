@@ -103,8 +103,7 @@ with an 8 px gap. Secondary ink is #5a5a60 or darker in light mode and
 gutters and 22 px active-item headings.
 Report titles are 32 px, phone titles 24 px; review title 30 px.
 Review section headings are 16 px; active-item headings are 22 px. Report
-sections remain 24 px; prose 16 px; review secondary prose 15 px; metadata 13 px. Spacing remains the
-4 px scale. Report and delivery layouts retain main 592 px, rail 480 px, gutter 48 px
+sections remain 24 px; prose 16 px; review secondary prose 15 px; metadata 13 px. Spacing uses the 4 px scale with a 2 px text gap for dense register rows. Report and delivery layouts retain main 592 px, rail 480 px, gutter 48 px
 and their 1184 px breakpoint. Review workspace columns begin at 960 px.
 
 ## Layout and hierarchy
@@ -131,7 +130,7 @@ and their 1184 px breakpoint. Review workspace columns begin at 960 px.
   Document bottom padding
   leaves the final content reachable above the strip. The full report fills
   the phone viewport with Close report and a standalone-page link.
-- **Asks:** one full title, one metadata line and a separate source line and a conversation link.
+- **Asks:** one full title, one metadata line ending in source context, and a conversation link when expanded.
   Resolution-only asks commit with direct buttons: the first filled, the rest
   outlined, all 40 px desktop and 44 px phone. Answer options use native radios
   in ruled 44 px rows, followed by Send; choice alone never sends. Disabled Send
@@ -144,10 +143,9 @@ and their 1184 px breakpoint. Review workspace columns begin at 960 px.
   desktop summary no taller than 132 px. The first five asks (plus every blocking
   ask) lead the left column; ranked decisions lead the right. Each row has a title
   and one metadata line; decisions also show the agent call in 14/20 px secondary
-  ink, one line with a full tooltip and accessible name. Exploration
+  ink, up to two lines with a full tooltip and accessible name. Exploration
   follows asks on the left; the Standing count register follows
-  decisions on the right; promoted exceptions link from counts instead of repeating full rows. A linked 44 px exception row bounded by the 592 px main column directly under the count
-  summary groups at-risk standing work and its due date. The first six
+  decisions on the right; the summary links severity counts to the expanded Standing rows. The title appears only in the register, whose rows match All. The first six
   decisions and first asks have explicit All links to the full lists.
 - **All:** state navigation is Open / Waiting / Later / Done / Everything.
   Domain, Work type and Time controls use themed native selects with the current
@@ -161,7 +159,7 @@ and their 1184 px breakpoint. Review workspace columns begin at 960 px.
   and its closed Older group below the asks and Standing below decisions. Standing
   has 24 px padding, radius 12, severity groups and a closed On track and done
   group. Rows use minmax(0, 1fr) plus a 56 px age column; asks below 480 px
-  put age in the metadata line with an 8 px gap and give the title full width.
+  put age in the metadata line with identical text separators and give the title full width.
   Phone All sections use heading-led boundaries without an extra separator or reserved band. Titles
   remain complete; meta
   lines use width ellipsis with full accessible names and tooltips. Quick
@@ -209,12 +207,12 @@ and their 1184 px breakpoint. Review workspace columns begin at 960 px.
 - Ask choices are ruled rows, never outlined delivery cards; the note alone is
   boxed with a ruled footer containing Reply without resolving. Context precedes
   choices, note and primary-first buttons, then trailing Snooze and Dismiss.
-- Decision utilities sit within the response column, 16 px below the primary row, with a rule
-  hairline, 44 px targets, 15 px secondary text and 24 px gaps. Discuss aligns at the trailing
-  edge without a divider. Send & Hold has a visible 13/18 px outcome description and the same
-  accessible description; on phones it stays in document flow above the fixed-strip clearance.
-  Keyboard hints use 12 px keys
-  with a strong hairline and 4 px radius.
+- Decision primary buttons share ask metrics: Do it is at least 96 px wide and 40 px high
+  (44 px phone); outlined Send & Hold matches the height, 12 px away. Its outcome explanation
+  remains in a tooltip and visually hidden accessible description. Utilities sit beneath a rule
+  in the response column: 13/18 px secondary text, left aligned, 20 px gaps and 44 px hit areas.
+  Discuss ↗ uses accent ink after a 1 × 16 px divider. Keyboard hints use 12 px keys,
+  a strong hairline and 4 px radius.
 - Triage action notices report the outcome and remaining count, preserving Undo
   for reversible item actions. Buttons press at 0.98 scale over 80 ms; queue and
   index rows use quiet hover surfaces. Reduced motion disables all movement.
@@ -224,11 +222,9 @@ and their 1184 px breakpoint. Review workspace columns begin at 960 px.
   Blocking is the first metadata token, regular weight, and the only red on an ask.
 - Triage queue is 296 px, sticky with its own viewport-bounded scroll. Complete
     titles use 15/21 px at 500; one 13/18 px tertiary line shows state, kind/domain and effort
-  only. Rows have 10 px vertical padding and hairline dividers; path tokens break after slash
-  and underscore only, using wbr. Source and age appear in the active panel, never in the rail.
-  The frozen home fixture shows seven complete rows at 1440 × 900: its first ten require 1,018
-  px with this typography and padding, exceeding the 728 px viewport allowance; complete titles
-  take precedence over the ten-row density target.
+  only. Rows have 12 px vertical padding and hairline dividers; path tokens break after slash
+  and underscore only, using wbr. Source and age appear in the active panel, never in the rail (a navigation control rather than a collection row).
+  Complete titles take precedence over a fixed number of visible queue rows.
   Selection scrolls fully into view on every navigation route, with scroll
   padding and snapping to row starts.
 - Phone decisions place plain label/value stats directly above the question in
@@ -239,18 +235,26 @@ and their 1184 px breakpoint. Review workspace columns begin at 960 px.
   overdue, stale and at-risk states; critical names Blocking and failures;
   accent marks unread, links and focus. Counts stay neutral.
 
-- Every review list shares one metadata grammar: at most three tokens in state · kind/domain ·
-  ~N min order; 400-weight tertiary ink at 13/18 px desktop and 14/18 px phone. Only Blocking is
-  critical; Overdue, Due date and At risk use attention. Quiet lifecycle and outcome states
-  remain tertiary. Source context occupies a separate single ellipsized line on asks (complete
-  tooltip, accessible name and expanded reading); no source in the queue. Staff/explore/standing
-  calls occupy a separate 14/20 px secondary line without a Call prefix, with complete tooltip
-  and accessible name. Updated remains assistive-only; Interactive is a quiet trailing token on
-  interactive prototypes only.
-- Ages occupy a fixed right-aligned 56 px title-line column above 479 px, then end the metadata
-  line below 480 px. Suppress generated calendar ages when the source ends in that same date.
-  Each viewport renders an age only once. Titles have no reserved empty line; metadata follows
-  with a fixed 4 px gap.
+- Every review list shares state · kind/domain · ~N min metadata, 400-weight tertiary ink
+  at 13/18 px desktop and 14/18 px phone. Blocking is critical; due, overdue and at-risk
+  states use attention. Ask source context is the last token on this same line; it ellipsizes
+  by width on desktop and wraps to at most two lines on phones. Complete text remains in
+  tooltips, accessible names and the expanded ask. The queue omits source context.
+- Staff-work and Standing rows show one 14/20 px secondary preview line; Brief staff-work
+  permits two. Prototypes and exploratory work preview their own what/summary, never the call;
+  missing summaries reserve no line. Backtick spans use inline code styling (monospace,
+  quiet surface, 4 px radius, 2 px side padding, .92em text); unmatched backticks are removed in previews.
+  Full packets retain the agent's complete text.
+- Desktop ages always fill the right-aligned 56 px column with tabular figures: relative
+  under 24 hours, otherwise a date. Phone age is inline before ask source context and is
+  omitted only when the source ends in the same calendar date. Each viewport shows age once.
+  Title and metadata gaps are 2 px; rows have 12 px vertical desktop padding and 10 px phone
+  padding, with 44 px minimum targets. One-line asks total 66 px before the divider;
+  three-line staff-work totals 88 px before the divider (the requested ~70 px conflicts with
+  these line heights and padding). Phone ask titles use 20 px leading; three-line asks with two metadata lines total 119 px including the divider.
+- Standing severity groups remain expanded in Brief and All; only On track and done is
+  closed. Labels are 15 px/600, counts 400, amber for At risk and Off track, red for Blocked.
+  Brief's count register links each severity to its first row, without a separate exception row.
 - Staff/explore rows in All have one whole-row navigation target with a trailing 16 px arrow
   after the age, quiet hover and a visible focus ring. Every review menu/disclosure uses the
   same 12 px stroked chevron at 1.5 px in secondary ink, including native select overlays and
@@ -321,6 +325,8 @@ Undo or Reopen. Reduced motion removes transitions; no information depends on
 animation.
 
 ## Decision record
+
+- 2026-12-02: Round 5 consolidates ask sources into metadata, restores 2 px text gaps, keeps desktop ages, renders inline code, quiets decision utilities, and expands severity rows in Brief with linked counts; full agent text and palette remain locked.
 
 - 2026-12-02: **Refinement round 4.** Unify regular metadata and separate sources/calls; restore
   visible phone boundaries and response-column utilities; remove repeated Brief exceptions,

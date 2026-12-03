@@ -99,7 +99,7 @@
     return date.toLocaleDateString(undefined, {month: "short", day: "numeric",
       ...(date.getFullYear() === new Date(now).getFullYear() ? {} : {year: "numeric"})});
   }
-  // Shared review grammar: one state, kind/domain, then effort. Source and call are separate lines.
+  // Shared review grammar: state, kind/domain, then effort. Ask source follows inline.
   function createReviewMetadata(item, {ask = false, outcome = null} = {}) {
     const line = make("span", null, "metadata-tokens");
     const due = item.deadline || item.due_at;
@@ -118,6 +118,24 @@
     if (!ask && item.interactive && item.work_type === "prototype") parts.push("Interactive");
     parts.forEach((part, index) => { if (index) line.append(" · "); line.append(part); });
     return line;
+  }
+  // Format author-written inline code without interpreting markup or changing the words.
+  function inlineText(tag, text, className, stripUnmatched = true) {
+    const node = make(tag, null, className);
+    for (const part of String(text || "").split(/(`[^`]+`)/)) {
+      node.append(part.startsWith("`") && part.endsWith("`")
+        ? make("code", part.slice(1, -1)) : stripUnmatched ? part.replace(/`/g, "") : part);
+    }
+    return node;
+  }
+  function appendReviewContext(line, value, source = "") {
+    const inlineAge = reviewAge(value, source);
+    if (inlineAge) {
+      const age = make("span", null, "row-age"); age.append(" · ", inlineAge); line.append(age);
+    }
+    if (source) { line.append(" · ", inlineText("span", source, "metadata-source")); }
+    line.title = line.textContent;
+    line.setAttribute("aria-label", line.textContent);
   }
   function reviewAge(value, source = "") {
     const age = elapsed(value);
@@ -163,7 +181,10 @@
       const full = node.dataset.full || node.textContent, named = node.closest("a, button");
       node.dataset.full = full; node.textContent = full; node.removeAttribute("title");
       if (named && named.dataset.fitted) { named.removeAttribute("aria-label"); delete named.dataset.fitted; }
-      if (node.closest(".ask")) continue; // Ask titles are always shown whole at every width.
+      if (node.closest(".ask")) {
+        node.replaceChildren(); pathTitle(node, full);
+        continue; // Whole ask titles wrap paths at component boundaries.
+      }
       node.title = full;
       if (node.scrollHeight <= node.clientHeight + 1) continue;
       const words = full.split(" "); let low = 1, high = words.length - 1;
@@ -364,6 +385,6 @@
     }
   });
   window.StatusControls = {make, time, moment, elapsed, shortDate, listTitle, fitTitles, discussLink, addressText,
-    createReviewMetadata, reviewAge, pathTitle, createChoices, createLine, createPicker, createChevron, createSnooze, pickers, base, request, measure, localizeTimes, destination,
+    createReviewMetadata, reviewAge, inlineText, appendReviewContext, pathTitle, createChoices, createLine, createPicker, createChevron, createSnooze, pickers, base, request, measure, localizeTimes, destination,
     sendItemMessage, WORK_TYPES, DOMAINS, TRIAGE_WORDS};
 })();

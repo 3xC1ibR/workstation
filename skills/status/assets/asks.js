@@ -2,7 +2,7 @@
 // Asks belong to Ribbon Field. This component shows one ask in full and, when this browser is paired with
 // Ribbon Field on the same address, sends the user's resolution straight to Ribbon Field. Nothing is stored here.
 (() => {
-  const {make, elapsed, listTitle, fitTitles, addressText, createChoices, createLine, createChevron, createReviewMetadata, reviewAge, request, measure, destination} = window.StatusControls;
+  const {make, elapsed, listTitle, fitTitles, addressText, createChoices, createLine, createChevron, createReviewMetadata, reviewAge, appendReviewContext, request, measure, destination} = window.StatusControls;
   const LABELS = {answered: "Send", done: "Done", not_done: "Not done", approved: "Approve", declined: "Decline",
                   accepted: "Accept", changes_requested: "Request changes", granted: "Grant", dismissed: "Dismiss"};
   const OUTCOMES = {answered: "Answered", done: "Marked done", not_done: "Marked not done", approved: "Approved", declined: "Declined",
@@ -89,20 +89,16 @@
     const marker = make("span", null, "marker"); marker.setAttribute("aria-hidden", "true"); marker.append(createChevron());
     const main = make("div", null, "row-main"), toggle = make("button", null, "ask-toggle");
     const sourceText = within !== "operation" ? (ask.thread_title || ask.project_label || "") : "";
-    const ageStamp = reviewAge(ask.created_at, sourceText);
+    const ageStamp = reviewAge(ask.created_at);
     const aside = make("span", null, "row-aside"); if (ageStamp) aside.append(ageStamp);
     toggle.type = "button"; toggle.append(make("span", listTitle(ask.title), "row-title"));
     const meta = make("p", null, "row-meta"); meta.append(createReviewMetadata(ask, {ask: true}));
-    if (ageStamp) {
-      const age = make("span", null, "row-age"); age.append(" · ", ageStamp.cloneNode(true)); meta.append(age);
-    }
-    meta.title = meta.textContent;
-    const source = make("p", sourceText, "row-source");
-    source.title = sourceText; source.setAttribute("aria-label", sourceText); source.hidden = !sourceText;
+    appendReviewContext(meta, ask.created_at, sourceText);
+    toggle.setAttribute("aria-label", `${ask.title} · ${meta.textContent}`);
     // The age stays beside the first title line; metadata has the full row width.
     const body = make("div", null, "ask-detail"); body.id = `ask-${ask.id}-detail`;
     toggle.setAttribute("aria-controls", body.id);
-    main.append(toggle, meta, source, aside, body);
+    main.append(toggle, meta, aside, body);
     item.append(marker, main);
 
     async function resolve(payload, action) {
@@ -231,8 +227,8 @@
       main.querySelector(".ask-header-meta")?.remove();
       if (state.open) {
         const header = make("div", null, "ask-header-meta");
-        header.append(meta, discuss()); toggle.after(header); header.after(source);
-      } else { toggle.after(meta); meta.after(source); }
+        header.append(meta, discuss()); toggle.after(header);
+      } else { toggle.after(meta); }
       if (item.isConnected) fitTitles(item);             // an open ask shows its whole title
       if (!state.open) { body.replaceChildren(); return; }
       // Show the entire question and context before asking the owner to respond.
