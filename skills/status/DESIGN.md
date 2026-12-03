@@ -117,8 +117,8 @@ and their 1184 px breakpoint. Review workspace columns begin at 960 px.
   `i` toggles the full report; Escape closes it.
 - **Decision sheet:** metadata and the Full report control share a row, then
   the full title and What summary. On desktop, Why/Call, measures and changes
-  occupy the left half; question, reversibility/confidence, radio choices,
-  note, primary actions and utilities occupy the right. Passive measures are
+  occupy the left column; question, reversibility/confidence, radio choices,
+  note, primary actions and utilities occupy the slightly wider right column (1 : 1.12), keeping all five quiet actions on one baseline at 1440 px. Passive measures are
   plain definition rows, with no pill silhouette. Full report expands the
   workspace into a 380 px response column and a report iframe. Report and
   delivery internals keep their own existing layout and trust boundaries.
@@ -131,7 +131,7 @@ and their 1184 px breakpoint. Review workspace columns begin at 960 px.
   Document bottom padding
   leaves the final content reachable above the strip. The full report fills
   the phone viewport with Close report and a standalone-page link.
-- **Asks:** one full title, one source/effort line and a conversation link.
+- **Asks:** one full title, one metadata line and a separate source line and a conversation link.
   Resolution-only asks commit with direct buttons: the first filled, the rest
   outlined, all 40 px desktop and 44 px phone. Answer options use native radios
   in ruled 44 px rows, followed by Send; choice alone never sends. Disabled Send
@@ -144,10 +144,10 @@ and their 1184 px breakpoint. Review workspace columns begin at 960 px.
   desktop summary no taller than 132 px. The first five asks (plus every blocking
   ask) lead the left column; ranked decisions lead the right. Each row has a title
   and one metadata line; decisions also show the agent call in 14/20 px secondary
-  ink, at most two lines with a full tooltip and accessible name. Exploration
-  follows asks on the left; the full Standing register follows
-  decisions on the right. A linked 44 px exception row directly under the count
-  summary names at-risk standing work, with its due date. The first six
+  ink, one line with a full tooltip and accessible name. Exploration
+  follows asks on the left; the Standing count register follows
+  decisions on the right; promoted exceptions link from counts instead of repeating full rows. A linked 44 px exception row bounded by the 592 px main column directly under the count
+  summary groups at-risk standing work and its due date. The first six
   decisions and first asks have explicit All links to the full lists.
 - **All:** state navigation is Open / Waiting / Later / Done / Everything.
   Domain, Work type and Time controls use themed native selects with the current
@@ -156,13 +156,13 @@ and their 1184 px breakpoint. Review workspace columns begin at 960 px.
   disclosure. Clear appears only with active filters. The phone index reads
   Needs you,
   Decisions, Explore, Standing, with neutral counts and a 2 px ink underline
-  tracking the current section. Repeated section headings are assistive-only.
+  tracking the current section. Below 480 px, the first visible section heading is assistive-only; every subsequent section has a visible 15/20 px, 650-weight heading, neutral regular count 8 px away, 24 px above and 8 px below, with a rule hairline.
   Desktop aligns Needs you with Staff work ready for decision, with exploration
   and its closed Older group below the asks and Standing below decisions. Standing
   has 24 px padding, radius 12, severity groups and a closed On track and done
   group. Rows use minmax(0, 1fr) plus a 56 px age column; asks below 480 px
   put age in the metadata line with an 8 px gap and give the title full width.
-  Phone sections have 32 px separation and a full-width strong hairline. Titles
+  Phone All sections use heading-led boundaries without an extra separator or reserved band. Titles
   remain complete; meta
   lines use width ellipsis with full accessible names and tooltips. Quick
   actions are available on hover/focus; touch users open the item page.
@@ -209,8 +209,11 @@ and their 1184 px breakpoint. Review workspace columns begin at 960 px.
 - Ask choices are ruled rows, never outlined delivery cards; the note alone is
   boxed with a ruled footer containing Reply without resolving. Context precedes
   choices, note and primary-first buttons, then trailing Snooze and Dismiss.
-- Footer utilities share one baseline, 24 px gaps and a 12 px inline Snooze
-  chevron. Discuss has a 1 × 16 px rule divider. Keyboard hints use 12 px keys
+- Decision utilities sit within the response column, 16 px below the primary row, with a rule
+  hairline, 44 px targets, 15 px secondary text and 24 px gaps. Discuss aligns at the trailing
+  edge without a divider. Send & Hold has a visible 13/18 px outcome description and the same
+  accessible description; on phones it stays in document flow above the fixed-strip clearance.
+  Keyboard hints use 12 px keys
   with a strong hairline and 4 px radius.
 - Triage action notices report the outcome and remaining count, preserving Undo
   for reversible item actions. Buttons press at 0.98 scale over 80 ms; queue and
@@ -218,19 +221,43 @@ and their 1184 px breakpoint. Review workspace columns begin at 960 px.
 
 - One ask comparator in every view: Blocking, then overdue/deadline, then newest.
   Closed threads and inactive agents retain their position with tertiary text.
-  Blocking is the first metadata token, 13 px / 600, and the only red on an ask.
+  Blocking is the first metadata token, regular weight, and the only red on an ask.
 - Triage queue is 296 px, sticky with its own viewport-bounded scroll. Complete
-  titles use 15/19 px at 500; one 13 px tertiary line shows kind/effort/source or
-  domain/deadline. A two-line title row has a pitch no greater than 84 px.
+    titles use 15/21 px at 500; one 13/18 px tertiary line shows state, kind/domain and effort
+  only. Rows have 10 px vertical padding and hairline dividers; path tokens break after slash
+  and underscore only, using wbr. Source and age appear in the active panel, never in the rail.
+  The frozen home fixture shows seven complete rows at 1440 × 900: its first ten require 1,018
+  px with this typography and padding, exceeding the 728 px viewport allowance; complete titles
+  take precedence over the ten-row density target.
   Selection scrolls fully into view on every navigation route, with scroll
   padding and snapping to row starts.
 - Phone decisions place plain label/value stats directly above the question in
   three columns and at most two rows, reading left to right. Do it and Send & Hold are equal buttons in the fixed strip;
   the latter has surface fill and a strong rule outline. The strip has a top
   hairline and safe-area padding; document padding keeps notes reachable.
-- Updated and routine kind words use tertiary ink. Attention names due,
+- Routine kind words use tertiary ink; Updated is assistive-only. Attention names due,
   overdue, stale and at-risk states; critical names Blocking and failures;
   accent marks unread, links and focus. Counts stay neutral.
+
+- Every review list shares one metadata grammar: at most three tokens in state · kind/domain ·
+  ~N min order; 400-weight tertiary ink at 13/18 px desktop and 14/18 px phone. Only Blocking is
+  critical; Overdue, Due date and At risk use attention. Quiet lifecycle and outcome states
+  remain tertiary. Source context occupies a separate single ellipsized line on asks (complete
+  tooltip, accessible name and expanded reading); no source in the queue. Staff/explore/standing
+  calls occupy a separate 14/20 px secondary line without a Call prefix, with complete tooltip
+  and accessible name. Updated remains assistive-only; Interactive is a quiet trailing token on
+  interactive prototypes only.
+- Ages occupy a fixed right-aligned 56 px title-line column above 479 px, then end the metadata
+  line below 480 px. Suppress generated calendar ages when the source ends in that same date.
+  Each viewport renders an age only once. Titles have no reserved empty line; metadata follows
+  with a fixed 4 px gap.
+- Staff/explore rows in All have one whole-row navigation target with a trailing 16 px arrow
+  after the age, quiet hover and a visible focus ring. Every review menu/disclosure uses the
+  same 12 px stroked chevron at 1.5 px in secondary ink, including native select overlays and
+  phone Filters.
+- Phone ask strips retain commitment buttons first, followed by quiet 44 px Snooze and Dismiss
+  targets on the same row when they fit. Otherwise utilities form a compact second row separated
+  by 8 px; document clearance follows the measured strip height.
 
 ## Components and signature
 
@@ -294,6 +321,11 @@ Undo or Reopen. Reduced motion removes transitions; no information depends on
 animation.
 
 ## Decision record
+
+- 2026-12-02: **Refinement round 4.** Unify regular metadata and separate sources/calls; restore
+  visible phone boundaries and response-column utilities; remove repeated Brief exceptions,
+  standardize disclosure/navigation signifiers and compact phone action strips. Preserve the
+  accepted grids, one-tap commitments, palette, counts and reduced-motion behavior.
 
 - 2026-12-02: **Refinement round 3.** Restore direct ask resolutions; align Brief
   and All on the shared decision-first desktop grid and phone section order;

@@ -99,6 +99,50 @@
     return date.toLocaleDateString(undefined, {month: "short", day: "numeric",
       ...(date.getFullYear() === new Date(now).getFullYear() ? {} : {year: "numeric"})});
   }
+  // Shared review grammar: one state, kind/domain, then effort. Source and call are separate lines.
+  function createReviewMetadata(item, {ask = false, outcome = null} = {}) {
+    const line = make("span", null, "metadata-tokens");
+    const due = item.deadline || item.due_at;
+    const dueTime = Date.parse(due);
+    let state = null;
+    if (outcome) state = outcome;
+    else if (ask && item.blocking) state = make("span", "Blocking", "flag-blocking");
+    else if (item.overdue || dueTime < Date.now()) state = make("span", "Overdue", "flag-attention");
+    else if (dueTime - Date.now() <= 7 * 86400e3) state = make("span", "Due " + shortDate(due), "flag-attention");
+    else if (item.state === "at_risk") state = make("span", "At risk", "flag-attention");
+    else if (ask && (item.thread_closed || item.stale)) state = make("span", item.thread_closed ? "Thread closed" : "Agent inactive", "tone-quiet");
+    const askKind = item.ask_kind || item.kind;
+    const kind = ask ? (askKind ? askKind[0].toUpperCase() + askKind.slice(1) : "Request") : DOMAINS[item.domain];
+    const minutes = ask ? item.effort_minutes : item.total_minutes;
+    const parts = [state, kind, minutes ? `~${minutes} min` : null].filter(Boolean);
+    if (!ask && item.interactive && item.work_type === "prototype") parts.push("Interactive");
+    parts.forEach((part, index) => { if (index) line.append(" · "); line.append(part); });
+    return line;
+  }
+  function reviewAge(value, source = "") {
+    const age = elapsed(value);
+    // Only calendar ages can duplicate the trailing calendar date in an author's source context.
+    if (!/ago$|^now$/.test(age)) {
+      const iso = source.match(/(\d{4}-\d{2}-\d{2})[)\s]*$/);
+      const named = source.match(/((?:Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec)[a-z]*\s+\d{1,2}(?:,?\s+\d{4})?)[)\s]*$/i);
+      const trailing = iso ? iso[1] : named ? named[1] : null;
+      if (trailing) {
+        const date = new Date(iso ? trailing + "T12:00:00" : /\d{4}/.test(trailing) ? trailing : trailing + " " + new Date(value).getFullYear());
+        const original = new Date(value);
+        if (date.getFullYear() === original.getFullYear() && date.getMonth() === original.getMonth() && date.getDate() === original.getDate()) return null;
+      }
+    }
+    const node = make("time", age); node.dateTime = value; node.title = time(value); return node;
+  }
+  function pathTitle(node, title) {
+    for (const token of String(title).split(/(\S*[\/_]\S*)/)) {
+      if (!/[\/_]/.test(token)) { node.append(token); continue; }
+      const path = make("span", null, "path-token");
+      token.split(/(?<=[\/_])/).forEach(part => { path.append(make("span", part, "path-component")); if (/[\/_]$/.test(part)) path.append(make("wbr")); });
+      node.append(path);
+    }
+    return node;
+  }
   // A list title is set without its closing full stop; question marks and ellipses stay.
   const listTitle = text => String(text);
   // The way to the conversation, as one quiet word; its full name stays for assistive technology and the tooltip.
@@ -320,6 +364,6 @@
     }
   });
   window.StatusControls = {make, time, moment, elapsed, shortDate, listTitle, fitTitles, discussLink, addressText,
-    createChoices, createLine, createPicker, createChevron, createSnooze, pickers, base, request, measure, localizeTimes, destination,
+    createReviewMetadata, reviewAge, pathTitle, createChoices, createLine, createPicker, createChevron, createSnooze, pickers, base, request, measure, localizeTimes, destination,
     sendItemMessage, WORK_TYPES, DOMAINS, TRIAGE_WORDS};
 })();

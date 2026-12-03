@@ -86,3 +86,10 @@
   --queue-meter-width: 48px; --keyboard-text: 12px;
   --press-duration: 80ms; --press-scale: .98;
 }
+
+/* Refinement round 4: consistent row typography and compact queue rhythm. */
+:root {
+  --weight-regular: 400; --metadata-leading: 18px; --preview-leading: 20px;
+  --queue-title-leading: 21px; --queue-row-padding: 10px;
+  --decision-columns: minmax(0, 1fr) minmax(0, 1.12fr);
+}

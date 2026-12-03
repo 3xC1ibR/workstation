@@ -2,13 +2,14 @@
 // Asks belong to Ribbon Field. This component shows one ask in full and, when this browser is paired with
 // Ribbon Field on the same address, sends the user's resolution straight to Ribbon Field. Nothing is stored here.
 (() => {
-  const {make, time, elapsed, shortDate, listTitle, fitTitles, addressText, createChoices, createLine, createChevron, request, measure, destination} = window.StatusControls;
+  const {make, elapsed, listTitle, fitTitles, addressText, createChoices, createLine, createChevron, createReviewMetadata, reviewAge, request, measure, destination} = window.StatusControls;
   const LABELS = {answered: "Send", done: "Done", not_done: "Not done", approved: "Approve", declined: "Decline",
                   accepted: "Accept", changes_requested: "Request changes", granted: "Grant", dismissed: "Dismiss"};
   const OUTCOMES = {answered: "Answered", done: "Marked done", not_done: "Marked not done", approved: "Approved", declined: "Declined",
                     accepted: "Accepted", changes_requested: "Changes requested", granted: "Granted", dismissed: "Dismissed", snoozed: "Snoozed"};
   const drafts = new Map();          // ask id -> {open, text, option, error, busy}; survives list refreshes
   const draft = id => drafts.get(id) || drafts.set(id, {open: false, text: "", option: null, error: "", busy: false}).get(id);
+  let stripObserver = null;
   let connection = null;             // {state: "local"} | {state: "ready", token} | {state: "unpaired"} | {state: "elsewhere"}
   const LOCAL = ["127.0.0.1", "localhost", "[::1]"].includes(location.hostname);
 
@@ -85,39 +86,23 @@
     const state = draft(ask.id), item = make("li", null, "row ask");
     if (defaultOpen && !state.open) state.open = true;
     item.dataset.key = "ask-" + ask.id; item.dataset.kind = "ask"; item.dataset.state = ask.blocking ? "blocking" : "waiting";
-    const marker = make("span", null, "marker"); marker.setAttribute("aria-hidden", "true");
+    const marker = make("span", null, "marker"); marker.setAttribute("aria-hidden", "true"); marker.append(createChevron());
     const main = make("div", null, "row-main"), toggle = make("button", null, "ask-toggle");
-    const stamp = make("time", elapsed(ask.created_at)); stamp.dateTime = ask.created_at; stamp.title = time(ask.created_at);
-    const aside = make("span", null, "row-aside"); aside.append(stamp);
-    toggle.type = "button"; toggle.append(make("span", listTitle(ask.title), "row-title"));       // the whole heading line toggles; the margin chevron shows it
-    // A decision is the ordinary ask, so only the other kinds are named. Inside an operation's report its own name is left out.
-    const kind = ask.kind && ask.kind !== "decision" ? ask.kind[0].toUpperCase() + ask.kind.slice(1) : "";
-    const effort = ask.effort_minutes ? `~${ask.effort_minutes} min` : "";
-    // The line under the title has one order: state words, then what it costs him, then where it comes from.
-    const meta = make("p", null, "row-meta"), cost = [kind, effort].filter(Boolean).join(", ");
-    const parts = [ask.blocking && make("span", "Blocking", "flag-blocking"), (ask.overdue || Date.parse(ask.due_at) < Date.now()) ? make("span", "Overdue", "flag-attention")
-      : ask.due_at && make("span", "Due " + shortDate(ask.due_at), "flag-attention"),
-      (ask.thread_closed || ask.stale) && make("span", ask.thread_closed ? "Thread closed" : "Agent inactive", "ask-lifecycle"),
-      ask.replied_at && make("span", "Replied", "flag-needs"), cost && make("span", cost, "flag-needs"),
-      within !== "operation" && (ask.thread_title || ask.project_label)].filter(Boolean);
-    parts.forEach((part, index) => {
-      if (index) meta.append(" · ");
-      if (typeof part !== "string") { meta.append(part); return; }
-      // Keep ISO dates together without changing any author text.
-      for (const text of part.split(/(\b\d{4}-\d{2}-\d{2}\b)/)) {
-        meta.append(/^\d{4}-\d{2}-\d{2}$/.test(text) ? make("span", text, "row-date") : text);
-      }
-    });
-    meta.title = `${meta.textContent} · ${stamp.textContent}`;
-    meta.setAttribute("aria-label", `${meta.textContent} · ${stamp.textContent}`);
-    // Phone ages follow the state and source metadata; Blocking stays the first token.
-    const age = make("span", null, "row-age");
-    age.append(stamp.cloneNode(true));
-    meta.append(age);
+    const sourceText = within !== "operation" ? (ask.thread_title || ask.project_label || "") : "";
+    const ageStamp = reviewAge(ask.created_at, sourceText);
+    const aside = make("span", null, "row-aside"); if (ageStamp) aside.append(ageStamp);
+    toggle.type = "button"; toggle.append(make("span", listTitle(ask.title), "row-title"));
+    const meta = make("p", null, "row-meta"); meta.append(createReviewMetadata(ask, {ask: true}));
+    if (ageStamp) {
+      const age = make("span", null, "row-age"); age.append(" · ", ageStamp.cloneNode(true)); meta.append(age);
+    }
+    meta.title = meta.textContent;
+    const source = make("p", sourceText, "row-source");
+    source.title = sourceText; source.setAttribute("aria-label", sourceText); source.hidden = !sourceText;
     // The age stays beside the first title line; metadata has the full row width.
     const body = make("div", null, "ask-detail"); body.id = `ask-${ask.id}-detail`;
     toggle.setAttribute("aria-controls", body.id);
-    main.append(toggle, meta, aside, body);
+    main.append(toggle, meta, source, aside, body);
     item.append(marker, main);
 
     async function resolve(payload, action) {
@@ -197,6 +182,15 @@
       if ((ask.resolutions || []).includes("dismissed")) add(utilities, "Dismiss", () => resolve({resolution: "dismissed", ...note()}, "dismissed"), "quiet");
       buttons.append(utilities);
       panel.append(buttons);
+      requestAnimationFrame(() => {
+        if (!buttons.isConnected || !buttons.closest(".triage-ask-mount")) return;
+        stripObserver?.disconnect();
+        stripObserver = new ResizeObserver(() => {
+          if (!buttons.isConnected) { stripObserver.disconnect(); return; }
+          document.getElementById("review-root")?.style.setProperty("--phone-ask-clearance", `${buttons.getBoundingClientRect().height}px`);
+        });
+        stripObserver.observe(buttons);
+      });
       return panel;
     }
     // What answering enables, and the place where the work is done, stay beside the controls.
@@ -237,8 +231,8 @@
       main.querySelector(".ask-header-meta")?.remove();
       if (state.open) {
         const header = make("div", null, "ask-header-meta");
-        header.append(meta, discuss()); toggle.after(header);
-      } else toggle.after(meta);
+        header.append(meta, discuss()); toggle.after(header); header.after(source);
+      } else { toggle.after(meta); meta.after(source); }
       if (item.isConnected) fitTitles(item);             // an open ask shows its whole title
       if (!state.open) { body.replaceChildren(); return; }
       // Show the entire question and context before asking the owner to respond.

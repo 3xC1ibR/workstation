@@ -1,6 +1,6 @@
 "use strict";
 (() => {
-  const {make, time, elapsed, shortDate, listTitle, fitTitles, discussLink, createChoices, createLine, createSnooze,
+  const {make, time, elapsed, shortDate, listTitle, fitTitles, discussLink, createChoices, createLine, createSnooze, createChevron, createReviewMetadata, reviewAge, pathTitle,
          base, request, measure, sendItemMessage, WORK_TYPES, DOMAINS} = window.StatusControls;
   const element = id => document.getElementById(id);
   const root = element("review-root");
@@ -63,14 +63,6 @@
 
   const stamp = value => { const node = make("time", elapsed(value)); node.dateTime = value; node.title = time(value); return node; };
   const flag = (text, className) => make("span", text, className);
-  function excerpt(text, lead) {
-    if (!text) return null;
-    const node = make("span", null, "row-excerpt" + (lead ? " row-recommendation" : ""));
-    if (lead) node.append(make("strong", lead + " "));
-    node.append(text);
-    return node;
-  }
-
   function itemKey(item) {
     if (item.kind === "ask") return `ask-${item.id}`;
     return `${item.kind}-${item.kind === "delivery" ? item.series : item.id}`;
@@ -159,17 +151,6 @@
     const dueB = Number.isFinite(deadlineB) ? deadlineB : Infinity;
     if (dueA !== dueB) return dueA - dueB;
     return (Date.parse(b.created_at) || 0) - (Date.parse(a.created_at) || 0);
-  }
-
-  function askMeta(item) {
-    const meta = make("span");
-    const parts = [item.blocking ? flag("Blocking", "flag-blocking") : null,
-      item.overdue ? flag("Overdue", "flag-attention") : deadlineFlag(item.deadline || item.due_at),
-      item.thread_closed ? flag("Thread closed", "tone-quiet") : item.stale ? flag("Agent inactive", "tone-quiet") : null,
-      "Ask", item.effort_minutes ? `~${item.effort_minutes} min` : null,
-      item.thread_title || item.project_label].filter(Boolean);
-    parts.forEach((part, index) => { if (index) meta.append(" · "); meta.append(part); });
-    return meta;
   }
 
   function deadlineFlag(deadline) {
@@ -315,24 +296,30 @@
     const item = make("li", null, "row");
     item.dataset.key = key; item.dataset.state = state; item.dataset.closed = String(Boolean(closed));
     item.dataset.kind = kind;
-    const main = make("div", null, "row-main"), link = make("a", listTitle(title), "row-title");
-    link.href = href;
-    if (state === "unread") link.setAttribute("aria-label", "Unread: " + title);
-    main.append(link);
-    const parts = flags.filter(Boolean);
-    if (excerptNode) parts.push(excerptNode);
-    if (parts.length) {
-      const details = make("p", null, "row-meta");
-      parts.forEach((part, index) => { if (index) details.append(" · "); details.append(part); });
-      details.title = details.textContent;
-      details.setAttribute("aria-label", details.textContent);
-      main.append(details);
+    const main = make("a", null, "row-main row-open"), titleNode = make("span", listTitle(title), "row-title");
+    main.href = href;
+    if (state === "unread") main.setAttribute("aria-label", "Unread: " + title);
+    main.append(titleNode);
+    const details = make("p", null, "row-meta");
+    flags.filter(Boolean).forEach((part, index) => { if (index) details.append(" · "); details.append(part); });
+    const ageStamp = reviewAge(at);
+    if (ageStamp) {
+      const age = make("span", null, "row-age"); age.append(" · ", ageStamp.cloneNode(true)); details.append(age);
+    }
+    details.title = details.textContent;
+    main.append(details);
+    if (excerptNode) {
+      excerptNode.className = "row-preview";
+      excerptNode.title = excerptNode.textContent; excerptNode.setAttribute("aria-label", excerptNode.textContent);
+      main.append(excerptNode);
     }
     const marker = make("span", null, "marker"); marker.setAttribute("aria-hidden", "true");
-    const aside = make("div", null, "row-aside"); aside.append(stamp(at));
+    const aside = make("div", null, "row-aside"); if (ageStamp) aside.append(ageStamp);
+    const arrow = make("span", "→", "row-arrow"); arrow.setAttribute("aria-hidden", "true");
     const controls = make("div", null, "row-actions");
     for (const node of actionNodes || []) controls.append(node);
-    item.append(marker, main, aside, controls);
+    main.append(aside, arrow);
+    item.append(marker, main, controls);
     return item;
   }
 
@@ -375,35 +362,24 @@
     const closed = bucket === "done";
     const key = itemKey(item);
     const outcome = triageOutcomeFlag(item);
-    const domainWord = DOMAINS[item.domain] ? flag(DOMAINS[item.domain], "row-domain") : null;
     const isUnread = item.unread && bucket === "open";
-    const flags = [];
-    if (outcome) flags.push(outcome);
-    if (bucket === "open") {
-      const due = deadlineFlag(item.deadline);
-      if (due) flags.push(due);
-      if (item.interactive) flags.push(flag("Interactive", "row-domain"));
-      if (item.surprisal_diff) flags.push(flag("Updated", "tone-quiet"));
-    }
-    if (domainWord) flags.push(domainWord);
-    if (item.total_minutes) flags.push(flag(`~${item.total_minutes} min`, "row-time"));
-
+    const flags = [createReviewMetadata(item, {outcome})];
     const href = itemHref(item);
     const callText = item.spine?.call || item.recommended_default || item.primary_decision?.recommendation;
-    const whatText = item.spine?.what || item.summary;
-    const excerptNode = (bucket === "open" && callText)
-      ? excerpt(callText, "Call:")
-      : excerpt(whatText);
+    const excerptNode = callText ? make("span", callText) : null;
     const node = row({
       key, kind: item.kind, state: isUnread ? "unread" : "read", closed, href, title: item.title,
       flags, excerptNode, at: item.received_at, actionNodes: buildActions(item, bucket)
     });
     if (item.kind === "operation") {
       node.dataset.operationState = item.state || "unknown";
-      const link = node.querySelector(".row-title"), stateWord = STATE_WORDS[item.state] || "State not reported";
+      const link = node.querySelector(".row-open"), stateWord = STATE_WORDS[item.state] || "State not reported";
       link.setAttribute("aria-label", `${isUnread ? "Unread: " : ""}${item.title} · ${stateWord}`);
       link.title = `${item.title} · ${stateWord}`;
     }
+    const link = node.querySelector(".row-open");
+    const accessible = [link.getAttribute("aria-label") || item.title, callText, item.surprisal_diff ? "Updated" : null].filter(Boolean).join(" · ");
+    link.setAttribute("aria-label", accessible); link.title = accessible;
     return node;
   }
 
@@ -427,7 +403,7 @@
   function computeTriageQueue(allItems, asks, query) {
     const openItems = allItems
       .filter(item => itemBucket(item) === "open" && item.work_type !== "standing" && itemMatchesFilters(item, query));
-    const askItems = [...asks].sort(compareAsks).map(a => ({...a, kind: "ask", received_at: a.created_at}));
+    const askItems = [...asks].sort(compareAsks).map(a => ({...a, ask_kind: a.kind, kind: "ask", received_at: a.created_at}));
     const decisions = openItems.filter(isActionable).sort((a, b) => (priorityScore(b) - priorityScore(a))
       || ((Date.parse(b.received_at) || 0) - (Date.parse(a.received_at) || 0)));
     const decisionQueue = [...askItems, ...decisions];
@@ -503,7 +479,7 @@
       option.selected = triageScope === value; scopeSelect.append(option);
     }
     scopeSelect.onchange = () => { triageScope = scopeSelect.value; render(); };
-    scopeGroup.append(scopeSelect);
+    scopeGroup.append(scopeSelect, createChevron());
 
     const navInfo = make("div", null, "triage-stepper");
     if (!queue.length) {
@@ -577,16 +553,9 @@
       btn.type = "button";
       btn.onclick = () => { triageActiveKey = k; render(); window.scrollTo({top: 0}); };
       if (k === activeKey) btn.setAttribute("aria-current", "true");
-      const titleSpan = make("span", entry.title, "triage-rail-title");
+      const titleSpan = pathTitle(make("span", null, "triage-rail-title"), entry.title);
       const metaSpan = make("span", null, "triage-rail-meta");
-      if (entry.kind === "ask") metaSpan.append(askMeta(entry));
-      else {
-        metaSpan.append(DOMAINS[entry.domain] || "Item");
-        const due = deadlineFlag(entry.deadline);
-        if (due) metaSpan.append(" · ", due);
-        if (entry.total_minutes) metaSpan.append(` · ~${entry.total_minutes} min`);
-      }
-      if (entry.received_at || entry.created_at) metaSpan.append(" · ", stamp(entry.received_at || entry.created_at));
+      metaSpan.append(createReviewMetadata(entry, {ask: entry.kind === "ask"}));
       metaSpan.title = metaSpan.textContent;
       metaSpan.setAttribute("aria-label", metaSpan.textContent);
       btn.append(titleSpan, metaSpan);
@@ -769,7 +738,7 @@
     if (session) {
       const holdBtn = make("button", "Send & Hold", choices.length ? "secondary" : "primary");
       holdBtn.type = "button"; holdBtn.disabled = disabled;
-      holdBtn.title = "Send your note to the agent in Ribbon Field and hold out of Open until updated";
+      holdBtn.setAttribute("aria-describedby", "send-hold-outcome");
       holdBtn.onclick = () => sendAndHoldFromTriage(active);
       btnRow.append(holdBtn);
     }
@@ -790,6 +759,10 @@
     };
     header.append(inspectBtn);
     actionPanel.append(btnRow);
+    if (session) {
+      const outcome = make("p", "Send & Hold sends your note and moves this to Waiting until the agent revises it.", "send-hold-outcome");
+      outcome.id = "send-hold-outcome"; actionPanel.append(outcome);
+    }
 
     const utilRow = make("div", null, "triage-utility-buttons");
     const addUtil = (label, handler) => {
@@ -806,7 +779,9 @@
 
     const summary = packetText("p", active.spine?.what || active.summary || "", "triage-summary");
     header.append(summary);
-    card.append(actionPanel, utilRow);
+    // The same node stays in the phone's established flow, and joins the response column on desktop.
+    if (matchMedia("(max-width: 640px)").matches) card.append(actionPanel, utilRow);
+    else { actionPanel.append(utilRow); card.append(actionPanel); }
     if (!typingInCard) {
       replaceActiveCard(card);
     }
@@ -866,16 +841,18 @@
         button.onclick = () => { openItemInTriage(item); window.scrollTo({top: 0}); };
         const title = make("span", item.title, "overview-title");
         const meta = make("span", null, "overview-meta");
-        if (item.kind === "ask") meta.append(askMeta(item));
-        else {
-          if (DOMAINS[item.domain]) meta.append(DOMAINS[item.domain]);
-          const due = deadlineFlag(item.deadline); if (due) meta.append(" · ", due);
-          if (item.total_minutes) meta.append(` · ~${item.total_minutes} min`);
+        meta.append(createReviewMetadata(item, {ask: item.kind === "ask"}));
+        const sourceText = item.kind === "ask" ? item.thread_title || item.project_label || "" : "";
+        const ageStamp = reviewAge(item.received_at || item.created_at, sourceText);
+        if (ageStamp) {
+          const age = make("span", null, "row-age"); age.append(" · ", ageStamp.cloneNode(true)); meta.append(age);
+          const aside = make("span", null, "overview-age"); aside.append(ageStamp); button.append(aside);
         }
-        if (item.received_at || item.created_at) meta.append(" · ", stamp(item.received_at || item.created_at));
-        meta.title = meta.textContent; meta.setAttribute("aria-label", meta.textContent);
+        meta.title = meta.textContent;
         button.append(title, meta, make("span", "→", "overview-arrow"));
-        if (kind === "decisions") {
+        if (sourceText) {
+          const source = make("span", sourceText, "row-source"); source.title = sourceText; source.setAttribute("aria-label", sourceText); button.append(source);
+        } else {
           const call = item.spine?.call || item.recommended_default || item.primary_decision?.recommendation;
           if (call) {
             const preview = make("span", call, "overview-recommendation");
@@ -893,12 +870,13 @@
       parent.append(section);
     };
     addSection(left, "Needs you", decisionQueue.filter(item => item.kind === "ask"), "asks", Math.max(5, asks.filter(item => item.blocking).length));
-    const alerts = standing.filter(item => item.state === "at_risk");
+    const alerts = standing.filter(item => ["blocked", "off_track", "at_risk"].includes(item.state));
     for (const item of alerts) {
       const link = make("a", null, "overview-alert"); link.href = itemHref(item);
-      link.append(flag("At risk", "flag-attention"), make("span", item.title));
+      link.id = "brief-exception-" + itemKey(item);
+      link.append(flag(STATE_WORDS[item.state], "flag-attention"), make("span", item.title));
       const due = deadlineFlag(item.deadline); if (due) link.append(due);
-      link.title = ["At risk", item.title, due?.textContent].filter(Boolean).join(" · ");
+      link.title = [STATE_WORDS[item.state], item.title, due?.textContent].filter(Boolean).join(" · ");
       link.setAttribute("aria-label", link.title); start.before(link);
     }
     addSection(left, "Prototypes & exploratory", explore, "explore", 3);
@@ -919,7 +897,7 @@
     const collapseQuiet = show === "open" || show === "all";
     const quiet = make("details", null, "operation-disclosure");
     const quietCount = items.filter(item => ["on_track", "paused", "done"].includes(item.state)).length;
-    quiet.append(make("summary", `On track and done · ${quietCount}`));
+    const quietSummary = make("summary", `On track and done · ${quietCount}`); quietSummary.append(createChevron()); quiet.append(quietSummary);
     quiet.open = Boolean(query) || quietStandingOpen;
     quiet.ontoggle = () => { if (quiet.isConnected && !query) quietStandingOpen = quiet.open; };
     const groups = [];
@@ -927,6 +905,15 @@
       const entries = items.filter(item => (STATE_WORDS[item.state] ? item.state : "unknown") === state)
         .sort((a, b) => (priorityScore(b) - priorityScore(a)) || (Date.parse(b.received_at) - Date.parse(a.received_at)));
       if (!entries.length) continue;
+      if (node !== element("standing") && ["blocked", "off_track", "at_risk"].includes(state)) {
+        const counts = make("div", null, "standing-exception-counts");
+        const link = make("a", STATE_WORDS[state], "standing-exception-count");
+        link.append(make("span", String(entries.length), "count"));
+        link.href = "#brief-exception-" + itemKey(entries[0]);
+        link.title = entries.map(entry => entry.title).join(" · ");
+        link.setAttribute("aria-label", `${STATE_WORDS[state]} ${entries.length}: ${link.title}`); counts.append(link);
+        groups.push(counts); continue;
+      }
       const group = make("div", null, "operation-group"), heading = make("h3", STATE_WORDS[state] || "State not reported", "operation-subhead");
       heading.dataset.state = state;
       heading.append(make("span", String(entries.length), "count"));
@@ -994,7 +981,7 @@
         option.selected = active === value; select.append(option);
       }
       select.onchange = () => { filterDisclosureOpen = Boolean(bar.querySelector(".filter-disclosure")?.open); onSelect(select.value ? entries.find(([value]) => String(value) === select.value)[0] : null); syncUrl(); render(); };
-      const chevron = make("span", "▾", "filter-chevron"); chevron.setAttribute("aria-hidden", "true");
+      const chevron = make("span", null, "filter-chevron"); chevron.append(createChevron());
       group.append(caption, select, chevron);
       return group;
     };
@@ -1004,6 +991,7 @@
     const active = [DOMAINS[filters.domain], WORK_TYPES[filters.workType], filters.maxMinutes ? `≤ ${filters.maxMinutes}m` : null].filter(Boolean);
     const disclosure = make("details", null, "filter-disclosure");
     const trigger = make("summary", `Filters${active.length ? ` · ${active.length}` : ""}`);
+    trigger.append(createChevron());
     const controls = make("div", null, "filter-controls");
     controls.append(domainGroup, typeGroup, timeGroup);
     disclosure.append(trigger, controls);
@@ -1137,6 +1125,8 @@
           : show === "done" ? "Items you accept, absorb, or dismiss are kept here."
           : "";
       }
+      const sections = [...element("mode-all").querySelectorAll(".review-section")].filter(section => !section.hidden);
+      element("mode-all").querySelectorAll(".review-section").forEach(section => section.classList.toggle("is-first-section", section === sections[0]));
       fitTitles();
       updateSection();
     }
@@ -1339,8 +1329,9 @@
   };
   addEventListener("scroll", updateSection, {passive: true});
   addEventListener("resize", updateSection);
-  matchMedia("(max-width: 640px)").addEventListener("change", renderFilters);
+  matchMedia("(max-width: 640px)").addEventListener("change", () => { renderFilters(); if (review && mode() === "triage") render(); });
   matchMedia("(min-width: 1184px)").addEventListener("change", () => { arrangeRegisters(); updateSection(); });
+  document.querySelectorAll(".older > summary, .snoozed-disclosure > summary").forEach(summary => summary.append(createChevron()));
   load().then(() => {
     if (mode() === "all" && location.hash) {
       const section = element(location.hash.slice(1));
