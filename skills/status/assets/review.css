@@ -1123,6 +1123,11 @@ html[data-sheet="true"] .sheet section:first-of-type { margin-top: 0; padding-to
   }
   .review #mode-all .row.ask[data-open="true"] .row-meta { -webkit-line-clamp: unset; overflow: visible; }
   .review #mode-all .row.ask .row-age { display: inline; margin: 0; }
+  /* Source context takes its own line on phones, so no date or phrase splits across lines. */
+  .review :is(#mode-all .row.ask .row-meta, .overview-asks .overview-meta) .metadata-separator { display: none; }
+  .review :is(#mode-all .row.ask .row-meta, .overview-asks .overview-meta) .metadata-source {
+    display: block; white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+  }
   .review .overview-standing .row .row-aside { display: none; }
   .review .overview-standing .row .row-arrow { grid-column: 2; }
   .review .overview-standing .row .row-age { display: inline; }

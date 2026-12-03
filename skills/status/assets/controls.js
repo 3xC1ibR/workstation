@@ -133,7 +133,7 @@
     if (inlineAge) {
       const age = make("span", null, "row-age"); age.append(" · ", inlineAge); line.append(age);
     }
-    if (source) { line.append(" · ", inlineText("span", source, "metadata-source")); }
+    if (source) { line.append(make("span", " · ", "metadata-separator"), inlineText("span", source, "metadata-source")); }
     line.title = line.textContent;
     line.setAttribute("aria-label", line.textContent);
   }
