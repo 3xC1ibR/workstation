@@ -2,13 +2,13 @@
 // Asks belong to Ribbon Field. This component shows one ask in full and, when this browser is paired with
 // Ribbon Field on the same address, sends the user's resolution straight to Ribbon Field. Nothing is stored here.
 (() => {
-  const {make, time, elapsed, shortDate, listTitle, fitTitles, addressText, createChoices, createLine, request, measure, destination} = window.StatusControls;
+  const {make, time, elapsed, shortDate, listTitle, fitTitles, addressText, createChoices, createLine, createChevron, request, measure, destination} = window.StatusControls;
   const LABELS = {answered: "Send", done: "Done", not_done: "Not done", approved: "Approve", declined: "Decline",
                   accepted: "Accept", changes_requested: "Request changes", granted: "Grant", dismissed: "Dismiss"};
   const OUTCOMES = {answered: "Answered", done: "Marked done", not_done: "Marked not done", approved: "Approved", declined: "Declined",
                     accepted: "Accepted", changes_requested: "Changes requested", granted: "Granted", dismissed: "Dismissed", snoozed: "Snoozed"};
-  const drafts = new Map();          // ask id -> {open, text, option, resolution, error, busy}; survives list refreshes
-  const draft = id => drafts.get(id) || drafts.set(id, {open: false, text: "", option: null, resolution: null, error: "", busy: false}).get(id);
+  const drafts = new Map();          // ask id -> {open, text, option, error, busy}; survives list refreshes
+  const draft = id => drafts.get(id) || drafts.set(id, {open: false, text: "", option: null, error: "", busy: false}).get(id);
   let connection = null;             // {state: "local"} | {state: "ready", token} | {state: "unpaired"} | {state: "elsewhere"}
   const LOCAL = ["127.0.0.1", "localhost", "[::1]"].includes(location.hostname);
 
@@ -92,7 +92,7 @@
     toggle.type = "button"; toggle.append(make("span", listTitle(ask.title), "row-title"));       // the whole heading line toggles; the margin chevron shows it
     // A decision is the ordinary ask, so only the other kinds are named. Inside an operation's report its own name is left out.
     const kind = ask.kind && ask.kind !== "decision" ? ask.kind[0].toUpperCase() + ask.kind.slice(1) : "";
-    const effort = ask.effort_minutes ? `${ask.effort_minutes} min` : "";
+    const effort = ask.effort_minutes ? `~${ask.effort_minutes} min` : "";
     // The line under the title has one order: state words, then what it costs him, then where it comes from.
     const meta = make("p", null, "row-meta"), cost = [kind, effort].filter(Boolean).join(", ");
     const parts = [ask.blocking && make("span", "Blocking", "flag-blocking"), (ask.overdue || Date.parse(ask.due_at) < Date.now()) ? make("span", "Overdue", "flag-attention")
@@ -108,13 +108,12 @@
         meta.append(/^\d{4}-\d{2}-\d{2}$/.test(text) ? make("span", text, "row-date") : text);
       }
     });
-    meta.title = meta.textContent;
-    meta.setAttribute("aria-label", meta.textContent);
-    // Standalone report asks retain their phone age; review uses its fixed age column.
+    meta.title = `${meta.textContent} · ${stamp.textContent}`;
+    meta.setAttribute("aria-label", `${meta.textContent} · ${stamp.textContent}`);
+    // Phone ages follow the state and source metadata; Blocking stays the first token.
     const age = make("span", null, "row-age");
     age.append(stamp.cloneNode(true));
-    if (parts.length) age.append(" · ");
-    meta.prepend(age);
+    meta.append(age);
     // The age stays beside the first title line; metadata has the full row width.
     const body = make("div", null, "ask-detail"); body.id = `ask-${ask.id}-detail`;
     toggle.setAttribute("aria-controls", body.id);
@@ -144,10 +143,10 @@
       };
       let sendButton = null;
       const updateAvailability = () => {
-        if (sendButton) sendButton.disabled = state.busy || (decision ? (!state.option && !state.text.trim()) : !state.resolution);
+        if (sendButton) sendButton.disabled = state.busy || (!state.option && !state.text.trim());
       };
       const decision = (ask.resolutions || []).includes("answered"), options = ask.options || [];
-      if (options.length) panel.append(createChoices(`ask-${ask.id}-choice`, "Choices", options.map(option => ({value: option, label: option})),
+      if (decision && options.length) panel.append(createChoices(`ask-${ask.id}-choice`, "Choices", options.map(option => ({value: option, label: option})),
         state.option, state.busy, option => { state.option = option; updateAvailability(); }));
       const field = createLine("ask-note", state.text, !decision ? "Note for the agent" : options.length ? "Other answer or note" : "Your answer",
         decision ? "Your answer or a note" : "Note for the agent", 8000, text => { state.text = text; updateAvailability(); });
@@ -162,21 +161,12 @@
         else if (state.text.trim()) resolve({resolution: "answered", answer: state.text.trim()}, "answered");
         else (panel.querySelector(".choice input") || field).focus();
       };
-      if (!decision && document.querySelector(".review")) {
-        const resolutions = (ask.resolutions || []).filter(value => value !== "dismissed");
-        panel.prepend(createChoices(`ask-${ask.id}-resolution`, "Resolution", resolutions.map(value => ({value, label: LABELS[value] || value.replace(/_/g, " ")})),
-          state.resolution, state.busy, value => { state.resolution = value; updateAvailability(); }));
-        sendButton = add(buttons, "Send", () => {
-          if (state.resolution) resolve({resolution: state.resolution, ...note()}, state.resolution);
-        }, "primary");
-      } else {
-        let primary = "primary";
-        for (const resolution of ask.resolutions || []) {
-          if (resolution === "dismissed") continue;
-          if (resolution === "answered") sendButton = add(buttons, LABELS.answered, answer, primary);
-          else add(buttons, LABELS[resolution] || resolution.replace(/_/g, " "), () => resolve({resolution, ...note()}, resolution), primary);
-          primary = "";
-        }
+      let primary = "primary";
+      for (const resolution of ask.resolutions || []) {
+        if (resolution === "dismissed") continue;
+        if (resolution === "answered") sendButton = add(buttons, LABELS.answered, answer, primary);
+        else add(buttons, LABELS[resolution] || resolution.replace(/_/g, " "), () => resolve({resolution, ...note()}, resolution), primary);
+        primary = "secondary";
       }
       // A reply sends his own words to the asking conversation and leaves the ask open: for when no offered answer fits.
       const reply = async () => {
@@ -198,9 +188,9 @@
       const replyButton = add(footer, "Reply without resolving", reply, "quiet");
       updateAvailability();
       replyButton.title = "Send your words to the agent's conversation and keep the ask open";
-      buttons.append(make("span", null, "spacer"));
       const later = make("details", null, "ask-snooze"), menu = make("div", null, "ask-snooze-choices");
-      later.append(make("summary", "Snooze"), menu);
+      const snooze = make("summary", "Snooze"); snooze.append(createChevron());
+      later.append(snooze, menu);
       for (const [label, until] of snoozeChoices()) add(menu, label, () => resolve({until: Math.floor(until / 1000)}, "snoozed"), "quiet");
       const utilities = make("div", null, "ask-utilities");
       utilities.append(later);

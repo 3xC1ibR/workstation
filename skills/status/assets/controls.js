@@ -94,8 +94,8 @@
   function elapsed(value, now = Date.now()) {
     const seconds = Math.max(0, (now - new Date(value).getTime()) / 1000), date = new Date(value);
     if (seconds < 90) return "now";
-    if (seconds < 3600) return `${Math.round(seconds / 60)}m`;
-    if (seconds < 86400) return `${Math.round(seconds / 3600)}h`;
+    if (seconds < 3600) return `${Math.round(seconds / 60)}m ago`;
+    if (seconds < 86400) return `${Math.round(seconds / 3600)}h ago`;
     return date.toLocaleDateString(undefined, {month: "short", day: "numeric",
       ...(date.getFullYear() === new Date(now).getFullYear() ? {} : {year: "numeric"})});
   }
@@ -260,10 +260,17 @@
       {label: "Next week", until: localNineAM(untilMonday)},
     ];
   }
+  function createChevron() {
+    const icon = document.createElementNS("http://www.w3.org/2000/svg", "svg");
+    icon.setAttribute("viewBox", "0 0 12 12"); icon.setAttribute("aria-hidden", "true");
+    icon.classList.add("control-chevron");
+    const path = document.createElementNS("http://www.w3.org/2000/svg", "path");
+    path.setAttribute("d", "M3 4.5 6 7.5 9 4.5"); icon.append(path); return icon;
+  }
   function createSnooze(onChoose, disabled = false) {
     const menu = make("details", null, "ask-snooze triage-snooze");
     const summary = make("summary", "Snooze");
-    summary.setAttribute("aria-label", "Snooze until a later date");
+    summary.setAttribute("aria-label", "Snooze until a later date"); summary.append(createChevron());
     const choices = make("div", null, "ask-snooze-choices");
     for (const preset of snoozePresets()) {
       const button = make("button", preset.label, "quiet");
@@ -313,6 +320,6 @@
     }
   });
   window.StatusControls = {make, time, moment, elapsed, shortDate, listTitle, fitTitles, discussLink, addressText,
-    createChoices, createLine, createPicker, createSnooze, pickers, base, request, measure, localizeTimes, destination,
+    createChoices, createLine, createPicker, createChevron, createSnooze, pickers, base, request, measure, localizeTimes, destination,
     sendItemMessage, WORK_TYPES, DOMAINS, TRIAGE_WORDS};
 })();

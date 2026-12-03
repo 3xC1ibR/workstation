@@ -75,8 +75,14 @@
 /* Refinement round 2: fixed register geometry and restrained feedback. */
 :root {
   --queue-title-leading: 19px; --queue-sticky-top: 16px;
-  --queue-height: calc(100vh - 172px); --queue-progress-height: 2px;
+  --queue-height: calc(100vh - 172px); --queue-progress-height: 3px;
   --review-arrival: 4px; --review-departure: -4px;
   --review-easing: ease-out; --brief-column-gap: 48px;
   --clear-check-size: 44px; --assistive-size: 1px;
+}
+
+/* Refinement round 3: compact progress and tactile controls. */
+:root {
+  --queue-meter-width: 48px; --keyboard-text: 12px;
+  --press-duration: 80ms; --press-scale: .98;
 }

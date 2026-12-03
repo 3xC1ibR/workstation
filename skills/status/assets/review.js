@@ -16,6 +16,7 @@
   let triageActiveKey = null;
   let triageScope = "decisions";
   let triageSplitOpen = false;
+  let queueObserver = null;
   let lastSheetSrc = "", renderedActiveKey = null, filterDisclosureOpen = false, departingCard = null;
   const draftNotes = new Map();
   const chosenChoices = new Map();
@@ -165,7 +166,7 @@
     const parts = [item.blocking ? flag("Blocking", "flag-blocking") : null,
       item.overdue ? flag("Overdue", "flag-attention") : deadlineFlag(item.deadline || item.due_at),
       item.thread_closed ? flag("Thread closed", "tone-quiet") : item.stale ? flag("Agent inactive", "tone-quiet") : null,
-      "Ask", item.effort_minutes ? `${item.effort_minutes} min` : null,
+      "Ask", item.effort_minutes ? `~${item.effort_minutes} min` : null,
       item.thread_title || item.project_label].filter(Boolean);
     parts.forEach((part, index) => { if (index) meta.append(" · "); meta.append(part); });
     return meta;
@@ -385,6 +386,7 @@
       if (item.surprisal_diff) flags.push(flag("Updated", "tone-quiet"));
     }
     if (domainWord) flags.push(domainWord);
+    if (item.total_minutes) flags.push(flag(`~${item.total_minutes} min`, "row-time"));
 
     const href = itemHref(item);
     const callText = item.spine?.call || item.recommended_default || item.primary_decision?.recommendation;
@@ -408,7 +410,9 @@
   function askChanged(message, id) {
     animateResolution(`ask-${id}`);
     review.asks.asks = review.asks.asks.filter(ask => ask.id !== id);
-    signature = ""; render(); notice(message); load(true);
+    signature = ""; render();
+    const remaining = element("triage-rail").querySelectorAll(".triage-rail-item").length;
+    notice(mode() === "triage" && id ? `${message.split(".")[0]} · ${remaining} left` : message); load(true);
   }
   const askRow = (ask, extra = {}) => window.StatusAsks.createAskRow(ask, {changed: askChanged, publicUrl: review.public_url, ...extra});
 
@@ -485,6 +489,7 @@
   }
 
   function renderTriageMode(allItems, asks, query) {
+    queueObserver?.disconnect();
     const {decisionQueue, fullOpenQueue} = computeTriageQueue(allItems, asks, query);
     const queue = triageScope === "all_open" ? fullOpenQueue : decisionQueue;
 
@@ -547,11 +552,19 @@
     const nextBtn = make("button", "Next →", "quiet");
     nextBtn.type = "button"; nextBtn.disabled = currentIdx >= queue.length - 1;
     nextBtn.onclick = () => stepTriage(queue, 1);
+    prevBtn.append(make("kbd", "k")); nextBtn.append(make("kbd", "j"));
     navInfo.append(prevBtn, posLabel, nextBtn);
-    const progress = make("progress", null, "queue-progress");
-    progress.max = queue.length; progress.value = currentIdx + 1;
-    progress.setAttribute("aria-label", "Queue position");
-    toolbar.replaceChildren(scopeGroup, navInfo, progress);
+    const previousProgress = toolbar.querySelector(".queue-progress-fill")?.style.getPropertyValue("--queue-completion");
+    const progress = make("span", null, "queue-progress"), progressFill = make("span", null, "queue-progress-fill");
+    progress.setAttribute("role", "progressbar"); progress.setAttribute("aria-label", "Queue position");
+    progress.setAttribute("aria-valuemin", "0"); progress.setAttribute("aria-valuemax", String(queue.length));
+    progress.setAttribute("aria-valuenow", String(currentIdx + 1));
+    const completion = `${(currentIdx + 1) / queue.length * 100}%`;
+    progressFill.style.setProperty("--queue-completion", previousProgress || completion);
+    progress.append(progressFill); posLabel.append(progress);
+    toolbar.replaceChildren(scopeGroup, navInfo);
+    progressFill.getBoundingClientRect();
+    requestAnimationFrame(() => progressFill.style.setProperty("--queue-completion", completion));
 
     // Queue Rail (Desktop)
     const rail = element("triage-rail");
@@ -571,8 +584,9 @@
         metaSpan.append(DOMAINS[entry.domain] || "Item");
         const due = deadlineFlag(entry.deadline);
         if (due) metaSpan.append(" · ", due);
-        else if (entry.total_minutes) metaSpan.append(` · ${entry.total_minutes} min`);
+        if (entry.total_minutes) metaSpan.append(` · ~${entry.total_minutes} min`);
       }
+      if (entry.received_at || entry.created_at) metaSpan.append(" · ", stamp(entry.received_at || entry.created_at));
       metaSpan.title = metaSpan.textContent;
       metaSpan.setAttribute("aria-label", metaSpan.textContent);
       btn.append(titleSpan, metaSpan);
@@ -584,7 +598,32 @@
     railList.scrollTop = previousScroll;
     const selected = railList.querySelector('[aria-current="true"]');
     requestAnimationFrame(() => {
-      if (selected?.isConnected && rail.getClientRects().length) selected.scrollIntoView({block: "nearest"});
+      if (!selected?.isConnected || !rail.getClientRects().length) return;
+      const padding = parseFloat(getComputedStyle(railList).scrollPaddingTop);
+      const fitQueue = (offset = railList.scrollTop) => {
+        if (typeof offset !== "number") offset = railList.scrollTop;
+        if (!railList.getClientRects().length) return;
+        const rows = [...railList.children];
+        const available = Math.min(parseFloat(getComputedStyle(railList).maxHeight), innerHeight - railList.getBoundingClientRect().top - parseFloat(getComputedStyle(rail).top));
+        if (available <= 0) return;
+        let start = Math.max(0, rows.findIndex(row => row.offsetTop + row.offsetHeight > offset + padding));
+        let height = padding * 2, end = start;
+        for (const row of rows.slice(start)) {
+          if (height > padding * 2 && height + row.offsetHeight > available) break;
+          height += row.offsetHeight; end += 1;
+        }
+        while (end === rows.length && start > 0 && height + rows[start - 1].offsetHeight <= available) {
+          start -= 1; height += rows[start].offsetHeight;
+        }
+        railList.style.height = `${Math.min(available, height)}px`;
+        railList.scrollTop = rows[start].offsetTop - padding;
+      };
+      const selectedOffset = selected.parentElement.offsetTop - padding;
+      fitQueue(selectedOffset);
+      railList.addEventListener("scrollend", fitQueue);
+      queueObserver = new ResizeObserver(fitQueue);
+      queueObserver.observe(rail);
+
     });
     const activeChanged = activeKey !== renderedActiveKey;
     renderedActiveKey = activeKey;
@@ -615,6 +654,7 @@
     const header = make("header", null, "triage-card-header");
     const metaLine = make("p", null, "triage-card-meta");
     if (DOMAINS[active.domain]) metaLine.append(make("span", DOMAINS[active.domain], "row-domain"));
+    if (active.total_minutes) metaLine.append(` · ~${active.total_minutes} min`);
     if (active.received_at) {
       if (metaLine.childNodes.length) metaLine.append(" · ");
       metaLine.append(stamp(active.received_at));
@@ -763,11 +803,10 @@
     addUtil("Dismiss", () => act("dismiss"));
     const rfHref = itemThreadLink(active);
     if (rfHref) utilRow.append(discussLink(rfHref));
-    actionPanel.append(utilRow);
 
     const summary = packetText("p", active.spine?.what || active.summary || "", "triage-summary");
     header.append(summary);
-    card.append(actionPanel);
+    card.append(actionPanel, utilRow);
     if (!typingInCard) {
       replaceActiveCard(card);
     }
@@ -808,10 +847,9 @@
     const decisions = decisionQueue.filter(item => item.kind !== "ask");
     const explore = fullOpenQueue.filter(item => !decisionQueue.includes(item));
     const standing = allItems.filter(item => item.work_type === "standing" && itemBucket(item) === "open" && itemMatchesFilters(item, query));
-    const waiting = allItems.filter(item => itemBucket(item) === "waiting" && itemMatchesFilters(item, query)).length;
     const hero = make("header", null, "overview-header");
     hero.append(make("p", new Date().toLocaleDateString(undefined, {weekday: "long", month: "short", day: "numeric"}), "brief-kicker"));
-    const counts = make("p", `${asks.length} asks · ${decisions.length} decisions · ${explore.length} explore · ${waiting} waiting`, "overview-counts");
+    const counts = make("p", [[asks.length, "need you"], [decisions.length, "decisions"], [explore.length, "prototypes & exploratory"]].filter(([count]) => count).map(([count, label]) => `${count} ${label}`).join(" · "), "overview-counts");
     const start = make("button", decisionQueue.length ? `Triage ${decisionQueue.length} items →` : "All clear", "primary");
     start.type = "button"; start.disabled = !decisionQueue.length;
     start.onclick = () => { triageActiveKey = null; triageScope = "decisions"; setMode("triage"); window.scrollTo({top: 0}); };
@@ -832,10 +870,18 @@
         else {
           if (DOMAINS[item.domain]) meta.append(DOMAINS[item.domain]);
           const due = deadlineFlag(item.deadline); if (due) meta.append(" · ", due);
-          if (item.total_minutes) meta.append(` · ${item.total_minutes} min`);
+          if (item.total_minutes) meta.append(` · ~${item.total_minutes} min`);
         }
+        if (item.received_at || item.created_at) meta.append(" · ", stamp(item.received_at || item.created_at));
         meta.title = meta.textContent; meta.setAttribute("aria-label", meta.textContent);
         button.append(title, meta, make("span", "→", "overview-arrow"));
+        if (kind === "decisions") {
+          const call = item.spine?.call || item.recommended_default || item.primary_decision?.recommendation;
+          if (call) {
+            const preview = make("span", call, "overview-recommendation");
+            preview.title = call; preview.setAttribute("aria-label", call); button.append(preview);
+          }
+        }
         entry.append(button); list.append(entry);
       }
       section.append(list);
@@ -847,30 +893,26 @@
       parent.append(section);
     };
     addSection(left, "Needs you", decisionQueue.filter(item => item.kind === "ask"), "asks", Math.max(5, asks.filter(item => item.blocking).length));
-    const alerts = standing.filter(item => ["blocked", "off_track", "at_risk"].includes(item.state) || item.probe?.alert);
-    if (alerts.length) {
-      const section = make("section", null, "overview-section overview-standing");
-      section.setAttribute("aria-label", "Standing alerts");
-      section.append(make("h2", "Standing", "brief-heading"));
-      for (const item of alerts) {
-        const link = make("a", null, "overview-alert"); link.href = itemHref(item);
-        link.append(flag(STATE_WORDS[item.state] || "At risk", "flag-attention"), make("span", item.title));
-        const due = deadlineFlag(item.deadline);
-        if (due) link.append(due);
-        link.title = [STATE_WORDS[item.state], item.title, due?.textContent].filter(Boolean).join(" · ");
-        link.setAttribute("aria-label", link.title);
-        section.append(link);
-      }
-      left.append(section);
+    const alerts = standing.filter(item => item.state === "at_risk");
+    for (const item of alerts) {
+      const link = make("a", null, "overview-alert"); link.href = itemHref(item);
+      link.append(flag("At risk", "flag-attention"), make("span", item.title));
+      const due = deadlineFlag(item.deadline); if (due) link.append(due);
+      link.title = ["At risk", item.title, due?.textContent].filter(Boolean).join(" · ");
+      link.setAttribute("aria-label", link.title); start.before(link);
     }
     addSection(left, "Prototypes & exploratory", explore, "explore", 3);
     addSection(right, "Staff work ready for decision", decisions, "decisions", 6);
+    const register = make("section", null, "overview-section overview-standing");
+    const heading = make("h2", "Standing", "brief-heading"); heading.append(make("span", "", "count"));
+    register.append(heading, make("div", null, "operation-groups"));
+    renderStanding(standing, query, "open", register); right.append(register);
     container.replaceChildren(hero, left, right);
   }
 
   // --- ALL STREAMS RENDERER ---
-  function renderStanding(items, query, show) {
-    const node = element("standing"), container = node.querySelector(".operation-groups");
+  function renderStanding(items, query, show, node = element("standing")) {
+    const container = node.querySelector(".operation-groups");
     const focused = document.activeElement?.closest?.(".row"), focusKey = container.contains(focused) && focused.dataset.key;
     const focusIndex = focusKey ? [...focused.querySelectorAll("a, button, summary")].indexOf(document.activeElement) : -1;
     const summaryFocused = document.activeElement === container.querySelector(".operation-disclosure > summary");
@@ -888,7 +930,13 @@
       const group = make("div", null, "operation-group"), heading = make("h3", STATE_WORDS[state] || "State not reported", "operation-subhead");
       heading.dataset.state = state;
       heading.append(make("span", String(entries.length), "count"));
-      const list = make("ol", null, "rows"); fill(list, entries, item => unifiedRow(item)); group.append(heading, list);
+      const list = make("ol", null, "rows");
+      fill(list, entries, item => {
+        const record = unifiedRow(item);
+        if (node !== element("standing")) record.querySelector(".row-actions")?.remove();
+        return record;
+      });
+      group.append(heading, list);
       if (collapseQuiet && ["on_track", "paused", "done"].includes(state)) quiet.append(group); else groups.push(group);
     }
     if (collapseQuiet && quietCount) groups.push(quiet);
@@ -934,23 +982,25 @@
 
   function renderFilters() {
     const bar = element("review-filters");
-    const makeGroup = (label, entries, active, onSelect) => {
+    const makeGroup = (label, emptyLabel, entries, active, onSelect) => {
       const group = make("label", null, "filter-group");
-      const caption = make("span", label);
+      const caption = make("span", label, "filter-caption");
       caption.id = "filter-" + label.toLowerCase().replace(/ /g, "-");
       const select = make("select"); select.setAttribute("aria-labelledby", caption.id);
-      const any = make("option", "All"); any.value = ""; select.append(any);
+      group.dataset.active = String(active !== null);
+      const any = make("option", emptyLabel); any.value = ""; select.append(any);
       for (const [value, text] of entries) {
         const option = make("option", text); option.value = value;
         option.selected = active === value; select.append(option);
       }
-      select.onchange = () => { onSelect(select.value ? entries.find(([value]) => String(value) === select.value)[0] : null); syncUrl(); render(); };
-      group.append(caption, select);
+      select.onchange = () => { filterDisclosureOpen = Boolean(bar.querySelector(".filter-disclosure")?.open); onSelect(select.value ? entries.find(([value]) => String(value) === select.value)[0] : null); syncUrl(); render(); };
+      const chevron = make("span", "▾", "filter-chevron"); chevron.setAttribute("aria-hidden", "true");
+      group.append(caption, select, chevron);
       return group;
     };
-    const domainGroup = makeGroup("Domain", Object.entries(DOMAINS), filters.domain, value => { filters.domain = value; });
-    const typeGroup = makeGroup("Work type", Object.entries(WORK_TYPES), filters.workType, value => { filters.workType = value; });
-    const timeGroup = makeGroup("Time available", [[5, "≤ 5m"], [15, "≤ 15m"]], filters.maxMinutes, value => { filters.maxMinutes = value; });
+    const domainGroup = makeGroup("Domain", "All domains", Object.entries(DOMAINS), filters.domain, value => { filters.domain = value; });
+    const typeGroup = makeGroup("Work type", "Any work", Object.entries(WORK_TYPES), filters.workType, value => { filters.workType = value; });
+    const timeGroup = makeGroup("Time available", "Any time", [[5, "≤ 5m"], [15, "≤ 15m"]], filters.maxMinutes, value => { filters.maxMinutes = value; });
     const active = [DOMAINS[filters.domain], WORK_TYPES[filters.workType], filters.maxMinutes ? `≤ ${filters.maxMinutes}m` : null].filter(Boolean);
     const disclosure = make("details", null, "filter-disclosure");
     const trigger = make("summary", `Filters${active.length ? ` · ${active.length}` : ""}`);
@@ -962,11 +1012,10 @@
     const children = [disclosure];
     if (active.length) {
       const summary = make("div", null, "filter-summary");
-      const text = make("span", active.join(" · ")); text.title = text.textContent;
       const clear = make("button", "Clear", "quiet filter-clear");
       clear.type = "button";
       clear.onclick = () => { filters.domain = filters.workType = filters.maxMinutes = null; syncUrl(); render(); };
-      summary.append(text, clear); children.push(summary);
+      summary.append(clear); children.push(summary);
     }
     bar.replaceChildren(...children);
   }
@@ -979,6 +1028,27 @@
     return matches(query, item.title, item.subject, item.summary, item.spine?.what, item.spine?.why, item.spine?.call,
       item.recommended_default, item.category, DOMAINS[item.domain], WORK_TYPES[item.work_type],
       item.origin?.agent, item.origin?.workspace);
+  }
+
+  // Independent desktop columns become the same reading and focus order on narrow screens.
+  function arrangeRegisters() {
+    const wide = matchMedia("(min-width: 1184px)").matches;
+    const focused = document.activeElement;
+    const place = (parent, nodes, before = null) => {
+      for (const node of nodes.filter(Boolean)) if (node.parentElement !== parent) parent.insertBefore(node, before);
+    };
+    const all = element("mode-all");
+    if (wide) {
+      place(all.querySelector(".all-main"), [element("asks"), element("explore"), element("snoozed")]);
+      place(all.querySelector(".all-secondary"), [element("staff-work"), element("standing")]);
+    } else place(all, [element("asks"), element("staff-work"), element("explore"), element("standing"), element("snoozed")], element("review-empty"));
+    const brief = element("mode-brief"), columns = brief.querySelectorAll(".brief-column");
+    if (columns.length) {
+      const sections = ["asks", "decisions", "explore", "standing"].map(kind => brief.querySelector(".overview-" + kind));
+      if (wide) { place(columns[0], [sections[0], sections[2]]); place(columns[1], [sections[1], sections[3]]); }
+      else place(brief, sections);
+    }
+    if (focused && document.activeElement !== focused && focused.isConnected) focused.focus({preventScroll: true});
   }
 
   function render() {
@@ -1013,6 +1083,8 @@
     if (currentMode === "brief") {
       renderBriefMode(allItems, matchingAsks, query);
     }
+
+    arrangeRegisters();
 
     // Also keep All Streams DOM updated when in All mode
     if (currentMode === "all") {
@@ -1143,6 +1215,11 @@
     } : null); }
     catch (error) { actionError = error.message; }
     finally { pending.delete(key); signature = ""; await load(); }
+    if (succeeded && message && mode() === "triage") {
+      const remaining = element("triage-rail").querySelectorAll(".triage-rail-item").length;
+      const outcome = message.replace(/\.$/, "");
+      element("review-notice").firstElementChild.textContent = `${outcome} · ${remaining} left`;
+    }
     if (actionError) failure(actionError);
     return succeeded;
   }
@@ -1263,6 +1340,7 @@
   addEventListener("scroll", updateSection, {passive: true});
   addEventListener("resize", updateSection);
   matchMedia("(max-width: 640px)").addEventListener("change", renderFilters);
+  matchMedia("(min-width: 1184px)").addEventListener("change", () => { arrangeRegisters(); updateSection(); });
   load().then(() => {
     if (mode() === "all" && location.hash) {
       const section = element(location.hash.slice(1));

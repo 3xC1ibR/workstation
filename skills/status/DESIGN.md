@@ -78,11 +78,13 @@ explicit return. No agent content is injected into the review document.
 
 Brief leads with a compact count register and open asks, then ranked
 work titles and metadata with a route to every full packet. It does not
-repeat complete packets as equal cards. All stacks Needs you, Staff work ready
-for decision, and Prototypes & exploratory
-in the main column, with the Standing register visible beside them in the inset
-rail. Phone All has a sticky counted section index and one Filters disclosure
-for the labelled native controls, with a one-line active summary and Clear.
+repeat complete packets as equal cards. Brief and All share a 592 + 48 + 480
+grid at 1184 px and above: Needs you then Prototypes & exploratory on the left;
+Staff work ready for decision then Standing on the right. Standing uses the
+quiet inset surface. Phones read Needs you, Decisions, Explore, Standing in both
+visual and document order. Phone All has a sticky counted section index and one
+Filters disclosure for the themed native controls, with Clear when a filter is
+active.
 Ask titles always remain whole.
 
 ## Palette and typography
@@ -125,29 +127,43 @@ and their 1184 px breakpoint. Review workspace columns begin at 960 px.
   the response, with key figures directly above the question; Why/Call and changes
   follow in full. One fixed,
   full-width neutral action strip holds Do it and Send & Hold. Ask controls
-  use the same strip for Send, Snooze and Dismiss. Document bottom padding
+  use the same strip for direct resolutions or Send, Snooze and Dismiss.
+  Document bottom padding
   leaves the final content reachable above the strip. The full report fills
   the phone viewport with Close report and a standalone-page link.
 - **Asks:** one full title, one source/effort line and a conversation link.
-  Review resolution radios are chosen before Send; choice alone never sends. The
-  note and Reply without resolving remain distinct from resolution. On phones
-  controls precede supporting context, all of which stays in the document.
+  Resolution-only asks commit with direct buttons: the first filled, the rest
+  outlined, all 40 px desktop and 44 px phone. Answer options use native radios
+  in ruled 44 px rows, followed by Send; choice alone never sends. Disabled Send
+  retains its primary colours at 40% whole-button opacity. The note and Reply
+  without resolving remain distinct from resolution. On phones
+  question and context precede choices and notes, all in the document; the
+  commitment buttons remain in the fixed action strip.
   All starts with all asks collapsed and opens them in place.
 - **Brief:** a date and inline count register, with one Triage action in a
-  summary no taller than 132 px. The first five asks (plus every blocking ask)
-  lead the left column; ranked
-  decisions lead the right. Each row has a title and one metadata line. Standing
-  alerts (including due dates) and exploration follow the asks in the left column. The first six
+  desktop summary no taller than 132 px. The first five asks (plus every blocking
+  ask) lead the left column; ranked decisions lead the right. Each row has a title
+  and one metadata line; decisions also show the agent call in 14/20 px secondary
+  ink, at most two lines with a full tooltip and accessible name. Exploration
+  follows asks on the left; the full Standing register follows
+  decisions on the right. A linked 44 px exception row directly under the count
+  summary names at-risk standing work, with its due date. The first six
   decisions and first asks have explicit All links to the full lists.
 - **All:** state navigation is Open / Waiting / Later / Done / Everything.
-  Labelled Domain, Work type and Time controls live in a Filters disclosure on
-  phones (visible controls on desktop). The phone index reads Needs you,
+  Domain, Work type and Time controls use themed native selects with the current
+  value as label, quiet active fill and a token chevron: 32 px desktop, 44 px
+  phone, one row beside the desktop view switch and inside the phone Filters
+  disclosure. Clear appears only with active filters. The phone index reads
+  Needs you,
   Decisions, Explore, Standing, with neutral counts and a 2 px ink underline
   tracking the current section. Repeated section headings are assistive-only.
-  Desktop uses the main column for Needs you, Staff work ready for decision,
-  then Prototypes & exploratory with a closed Older group. Standing occupies
-  the inset rail, with severity groups and a closed On track and done group.
-  Rows use minmax(0, 1fr) plus a 56 px age column. Titles remain complete; meta
+  Desktop aligns Needs you with Staff work ready for decision, with exploration
+  and its closed Older group below the asks and Standing below decisions. Standing
+  has 24 px padding, radius 12, severity groups and a closed On track and done
+  group. Rows use minmax(0, 1fr) plus a 56 px age column; asks below 480 px
+  put age in the metadata line with an 8 px gap and give the title full width.
+  Phone sections have 32 px separation and a full-width strong hairline. Titles
+  remain complete; meta
   lines use width ellipsis with full accessible names and tooltips. Quick
   actions are available on hover/focus; touch users open the item page.
 - **Counts:** Decisions means open, non-standing staff work or decision-bearing
@@ -158,8 +174,10 @@ and their 1184 px breakpoint. Review workspace columns begin at 960 px.
 - **Completion:** a cleared queue says so and offers the remaining reads or
   Brief. Waiting holds Send & Hold items until a newer version arrives.
   Later, Snooze, Absorb and Dismiss retain their established meanings; item
-  actions offer Undo and restore the selected item. A thin ink rule tracks queue
-  position. Arrival uses opacity and 4 px translation for 180 ms ease-out when
+  actions offer Undo and restore the selected item. A 48 × 3 px rounded meter
+  beside the tabular position tracks queue progress; the queue snaps to whole row
+  starts and only exposes whole rows. Arrival uses opacity and 4 px translation
+  for 180 ms ease-out when
   the active item changes; resolution fades an inert departing snapshot while
   the next item is already usable. Reduced motion disables animations and
   transitions. An outlined check and “Nothing needs you.” mark a cleared queue.
@@ -187,13 +205,25 @@ and their 1184 px breakpoint. Review workspace columns begin at 960 px.
 
 ## Refinement rules
 
+- Effort is `~N min`; elapsed age is `1h ago` or a date in every review view.
+- Ask choices are ruled rows, never outlined delivery cards; the note alone is
+  boxed with a ruled footer containing Reply without resolving. Context precedes
+  choices, note and primary-first buttons, then trailing Snooze and Dismiss.
+- Footer utilities share one baseline, 24 px gaps and a 12 px inline Snooze
+  chevron. Discuss has a 1 × 16 px rule divider. Keyboard hints use 12 px keys
+  with a strong hairline and 4 px radius.
+- Triage action notices report the outcome and remaining count, preserving Undo
+  for reversible item actions. Buttons press at 0.98 scale over 80 ms; queue and
+  index rows use quiet hover surfaces. Reduced motion disables all movement.
+
 - One ask comparator in every view: Blocking, then overdue/deadline, then newest.
   Closed threads and inactive agents retain their position with tertiary text.
   Blocking is the first metadata token, 13 px / 600, and the only red on an ask.
 - Triage queue is 296 px, sticky with its own viewport-bounded scroll. Complete
   titles use 15/19 px at 500; one 13 px tertiary line shows kind/effort/source or
   domain/deadline. A two-line title row has a pitch no greater than 84 px.
-  Selection scrolls into view with block nearest on every navigation route.
+  Selection scrolls fully into view on every navigation route, with scroll
+  padding and snapping to row starts.
 - Phone decisions place plain label/value stats directly above the question in
   three columns and at most two rows, reading left to right. Do it and Send & Hold are equal buttons in the fixed strip;
   the latter has surface fill and a strong rule outline. The strip has a top
@@ -205,7 +235,7 @@ and their 1184 px breakpoint. Review workspace columns begin at 960 px.
 ## Components and signature
 
 1. Ivory and graphite, system sans, fine rules and a neutral current-item edge.
-2. Underlined place navigation, a native queue selector and labelled filters.
+2. Underlined place navigation, a native queue selector and themed native filters.
 3. One working sheet with context beside response; no nested summary box.
 4. Native radio semantics, complete choices and one primary button per panel.
 5. Plain measures, full titles, persistent phone actions and reversible item
@@ -236,7 +266,7 @@ active packet preserves every passage. Background metadata may be disclosed.
 | Interactive document | kind (retained document or address of an application), the item version it belongs to | use inside the item's page; follow its links in the same tab | Report page, delivery page |
 | Document state | the value the document saved, save time, revision, saving version | saved and loaded by the document through the page; read by agents | Not shown; `read_responses.py` |
 | Embedded application | address on the tailnet host, the item it was opened from | read inside the page's frame, go back, open on its own | Embedded view |
-| Ask (owned by Ribbon Field) | kind, title, full question, choices, blocking, what it unblocks, thread | answer in place (choose and send, or write), resolve by kind with a note, snooze, dismiss, discuss in the thread | Review list, report page of its operation |
+| Ask (owned by Ribbon Field) | kind, title, full question, choices, blocking, what it unblocks, thread | answer in place (choose and send, or write), resolve by kind with one tap and an optional note, snooze, dismiss, discuss in the thread | Review list, report page of its operation |
 
 ### Lexicon
 
@@ -264,6 +294,13 @@ Undo or Reopen. Reduced motion removes transitions; no information depends on
 animation.
 
 ## Decision record
+
+- 2026-12-02: **Refinement round 3.** Restore direct ask resolutions; align Brief
+  and All on the shared decision-first desktop grid and phone section order;
+  theme single-row filters; distinguish ~N min effort from elapsed ages; replace
+  the queue underline with a position meter and whole rows. Add the Brief
+  exception and call previews, aligned footer utilities with a Discuss divider,
+  small keyboard keys, momentum notices and reduced-motion-safe press feedback.
 
 - 2026-12-02: **Refinement round 2.** Restore owner vocabulary and one blocking-
   first ask order; compact sticky queue and phone section navigation; put
