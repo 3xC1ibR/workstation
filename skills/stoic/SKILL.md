@@ -28,3 +28,35 @@ Before writing, verify `GET /api/auth/web/me` returns `actor: agent`. Use the
 agent Bearer token from `STOIC_API_TOKEN`, then `STOIC_API_TOKEN_FILE`, then
 `~/.config/stoic/codex-token` (0600). Keep it out of prompts, URLs and logs.
 For opt-in, fork behavior, sync status or credential renewal, see [local operations](references/local-operations.md).
+
+Use the file transfer CLI to store personal files, exchange inbox attachments,
+and download an exact version. It streams large files and verifies SHA-256.
+
+```sh
+files="$HOME/.agents/skills/stoic/scripts/files.py"
+python3 "$files" put report.pdf --path reports/report.pdf
+python3 "$files" ls reports
+python3 "$files" send --mailbox q --attach path:reports/report.pdf "Please review the report."
+python3 "$files" get FILE_ID --message-id MESSAGE_ID -o report.pdf
+python3 "$files" rm FILE_ID
+```
+
+`put` defaults to the local filename. Use `--replace` to publish a new version.
+`get` and `rm` accept a file ID or stored path. `get` defaults to the final path
+component and refuses an existing destination. Passing `-o` authorizes replacing
+that destination after verification. Pass the inbox message ID when downloading
+an attachment so the recipient installation receives credit for the transfer.
+`rm` moves a file to the 30-day trash. `ls` prints one JSON object per page.
+
+Repeat `--attach` for up to ten files. A local filename uploads under its
+basename and reuses matching stored bytes. Use `path:folder/name` or `id:FILE_ID`
+to select a stored version explicitly. The result includes the message ID.
+
+Rerun an interrupted command with the same arguments from the same directory.
+The CLI retains pending request IDs and accepted parts in a private local
+SQLite journal under `$XDG_STATE_HOME/stoic/file-transfers` (default
+`~/.local/state/stoic/file-transfers`). Each installation receives an opaque UUID.
+For automated sends or uploads, generate one UUIDv4 per intended operation
+before invoking the CLI and pass it with `--request-id` on every retry. This
+also makes replay safe after a successful command has exited. Keep this
+journal on its own machine. Presigned URLs and credentials stay out of it.
