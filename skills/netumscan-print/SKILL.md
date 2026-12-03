@@ -1,11 +1,22 @@
 ---
 name: netumscan-print
-description: Print experimental status strips, text, and monochrome graphics on Ronnie's NetumScan NS8360L 80 mm thermal roll printer over USB on macOS, with hardware status checks and saved job records. Use phomemo-print for the full-width Phomemo printer.
+description: Print experimental status strips, text, and monochrome graphics on Ronnie's NetumScan NS8360L 80 mm thermal roll printer, which sits at his bedside behind a Raspberry Pi print server reachable over Tailscale, with hardware status checks and saved job records. Use phomemo-print for the full-width Phomemo printer.
 ---
 
 # NetumScan experimental roll printing
 
-The NS8360L is physically verified over USB on this Mac. Use the native USB helper, not a CUPS queue. Its serial is `83600000000`, USB vendor/product `0416:5011`, interface 0, bulk OUT `01` and IN `81`. The printer reports `POS80 Printer USB`.
+**Where the printer is (since 2026-12-03):**
+- It sits at Ronnie's **bedside**, attached by USB to the Raspberry Pi `bedside-printer`, which runs the print server described below.
+- On this Mac, `~/.config/netumscan-print/client.json` makes the Pi the default. Every command below prints there, with no extra flags.
+- Elsewhere on the tailnet, add `--printer bedside-printer`.
+- Use `--printer usb` only if the printer is moved back to a Mac's USB port.
+
+**Printer identity:** serial `83600000000`, USB vendor/product `0416:5011`, interface 0, bulk OUT `01` and IN `81`. The printer reports `POS80 Printer USB`. Use this helper, not a CUPS queue.
+
+**Before printing at the bedside:**
+- Print only when the user asks, or for a material update under the standing print-status rule. Printing makes noise next to the bed.
+- Between 22:00 and 06:30 the server refuses jobs. Report the refusal in chat; do not queue or retry.
+- A refusal for job length or the daily paper budget also means stop and report.
 
 ```sh
 ~/.local/bin/netumscan-print --status

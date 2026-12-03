@@ -64,7 +64,10 @@ The CLI returns the [Netum helper's](../netumscan-print/SKILL.md) JSON receipt a
 exit status. Job records and exact previews stay under
 `~/.local/state/netumscan-printer/jobs/`, outside the skill repository.
 
-Briefly report the submission outcome and principal finding. A complete USB
+Briefly report the submission outcome and principal finding. The printer is at
+Ronnie's bedside behind the `bedside-printer` print server. Between 22:00 and
+06:30, and when the daily paper budget is spent, the server refuses the job.
+The CLI then fails with that reason: report the update in chat instead and do not retry. A complete USB
 transfer is not physical confirmation of readable paper. On a printer fault or
 uncertain transfer, return the update in chat with the failure and record path;
 do not retry automatically. Inspect the saved record and physical output before
