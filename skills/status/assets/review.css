@@ -1117,7 +1117,8 @@ html[data-sheet="true"] .sheet section:first-of-type { margin-top: 0; padding-to
   .review .triage-primary-buttons > button { height: var(--touch-height); min-height: var(--touch-height); }
 }
 @media (max-width: 479px) {
-  .review .row.ask .row-title, .review .overview-asks .overview-title { line-height: var(--phone-ask-title-leading); }
+  .review .row.ask:not(.triage-ask-mount .row) .row-title, .review .overview-asks .overview-title { line-height: var(--phone-ask-title-leading); }
+  .review .triage-ask-mount .row-title { line-height: var(--line-snug); }  /* the active ask heading keeps heading leading */
   .review #mode-all .row.ask .row-meta, .review .overview-asks .overview-meta {
     display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; white-space: normal; overflow: hidden;
   }
