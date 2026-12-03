@@ -211,9 +211,10 @@
   }
 
   function previewText(item) {
-    return ["prototype", "exploratory"].includes(item.work_type)
-      ? item.spine?.what || item.summary || ""
-      : item.spine?.call || item.recommended_default || item.primary_decision?.recommendation || "";
+    // Rows in the decision sections preview the agent's call; exploratory reads preview their finding.
+    return isActionable(item)
+      ? item.spine?.call || item.recommended_default || item.primary_decision?.recommendation || ""
+      : item.spine?.what || item.summary || "";
   }
 
   function makeSpineElement(item) {
