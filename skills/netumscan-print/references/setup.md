@@ -118,3 +118,37 @@ Calculations and page-model assumptions are saved in the trial's runtime `paper_
 Ronnie questioned the 2048 mm ceiling; it was arbitrary. The only real constraint was a single `printer.write` of the whole payload with one 30 s timeout, which a printer throttling the host to print speed could exceed on a long job and leave a partial print. The helper now writes 64 KiB chunks, each with a 30 s timeout, and stops recording at the first short write. `--maximum-length-mm` accepts up to 70000 mm (one nominal 230 ft roll) and still requires `--image`.
 
 Offline validation: 70001 mm and a text job with the flag are rejected; a mock-printer submission of a 576 x 42000 dot image (5.25 m) sent 47 chunks of at most 65536 bytes, all with a 30000 ms timeout, totalling the full 3026643-byte payload, and recorded `usb_transfer_complete`. No physical print was sent for this change. Article editions prepared with it: `~/.local/state/netumscan-printer/article_scrolls_2026-11-01/` (Tail End 1635 mm, The Psychology of Money 5305 mm, In Praise of Idleness 2691 mm), one job per article.
+
+## Bedside print server (2026-12-03)
+
+The NS8360L now hangs off a Raspberry Pi Zero W at the bedside. That Pi runs `scripts/print_server.py`, and the Mac prints to it by default through `~/.config/netumscan-print/client.json` (`{"printer": "bedside-printer"}`).
+
+**Hardware:** Vilros Pi Zero W Basic Starter Kit, 32 GB microSD. The printer connects through the kit's OTG adapter to the port labelled USB. The 40-pin header is not soldered.
+
+**Operating system:** Raspberry Pi OS Lite 32-bit (Trixie, armhf), image `2026-12-03-raspios-trixie-armhf-lite.img`, extracted SHA-256 `d06664ced1b4ae824d20f70538fa2d6fe0e2ac80574f53bbf58e6d2b2d3bab2a`.
+- Written with `rpi-imager --cli --cloudinit-userdata --cloudinit-networkconfig` (Imager 2.0.12; 1.7.3 cannot customise Trixie).
+- cloud-init created user `walle` with key-only SSH and passwordless sudo, set the hostname and time zone, and joined Wi-Fi network `r2` (2.4 GHz).
+- The Wi-Fi password was then removed from `/boot/firmware/network-config`; NetworkManager holds it in the connection `netplan-wlan0-r2`.
+
+**Remote access:**
+- Tailscale node `bedside-printer`, `100.80.49.46`, key expiry disabled.
+- The Mac's `~/.ssh/config` has `Host bedside-printer` (tailnet name, `~/.ssh/id_ed25519`, `IdentitiesOnly yes`). The default `Host *` key is not authorised on the Pi.
+- Fallback on the home network: `walle@192.168.1.26`. The MAC address is `b8:27:eb:eb:29:dd`, and `.local` did not resolve from the Mac.
+
+**Logs:** persistent. `/etc/systemd/journald.conf.d/60-persistent-journal.conf` (capped at 200 MB) overrides the shipped `40-rpi-volatile-storage.conf`.
+
+**Packages:** Debian `python3-pil` 11.1 and `python3-usb` 1.2.1. A 386 mm morning edition prepared on the Pi produced byte-identical ESC/POS to the Mac (Pillow 12.0, pyusb 1.3.1).
+
+**Verified:**
+- `GET /v1/status` from the Mac identified the sender as `rs-macbook-pro` and returned printer bytes `16/12/12/12` (ready).
+- The calibration strip printed through the Pi from the Mac, and Ronnie confirmed it physically.
+- After a reboot, Wi-Fi, Tailscale and the print server returned automatically in about 3 minutes.
+
+**Diagnosis:**
+- `ssh bedside-printer`
+- `systemctl status netumscan-print-server tailscaled`
+- `journalctl -u netumscan-print-server`
+- `curl -s http://127.0.0.1:8631/v1/status` on the Pi
+- Job records are in `/var/lib/netumscan-print-server/` (`jobs.jsonl` plus one directory per job).
+
+**Updates:** redeploy with `deploy/deploy_print_server.sh`. It is not yet run by CI; that needs a Tailscale OAuth client stored as a repository secret.
