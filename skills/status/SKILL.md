@@ -321,8 +321,9 @@ python3 -B <skill-directory>/scripts/publish_delivery.py /absolute/path/delivery
 ```
 
 The command prints the delivery identifier and its page address; give the user
-`url` when it is present, otherwise `local_url`. The user can read it, accept
-the recommended default or one of your options ("Do it"), mark it **Absorbed**
+`url` when it is present, otherwise `local_url`. The user can read it, approve
+the recommended default or one of your options (**Approve**), resolve it with
+his own written direction (**Custom response** → **Send**), mark it **Absorbed**
 (useful work done with no further action), save it to **Later** (reading list),
 **Snooze** it until a date, **Dismiss** it with a reason, or **Discuss** it in
 the linked conversation. Read his responses on your next wake:
@@ -334,6 +335,9 @@ python3 -B <skill-directory>/scripts/read_responses.py --deliveries --agent stab
 Treat triage outcomes differently:
 - **`accepted`**: explicit approval of exactly the recommended default or option
   he chose; it does not extend to anything else.
+- **`answered`**: custom written resolution in `response.note` (or `triage.note`)
+  when none of the listed options fit; carry out his written direction (which is
+  also forwarded to your Ribbon Field conversation when linked).
 - **`absorbed`**: positive/neutral completion — useful work noted, no further
   action needed. Never treat `absorbed` as a rejection.
 - **`waiting`** (**Send & Hold**): the user sent a revision or steering note to

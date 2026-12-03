@@ -5,29 +5,37 @@
 (() => {
   const {make, request, measure} = window.StatusControls;
   const ribbonField = window.StatusAsks?.ribbonField;
-  const configuration = JSON.parse(document.getElementById("status-configuration").textContent);
-  const item = target(configuration);
-  const scope = document.querySelector("article.sheet");
-  if (!item || !scope || !ribbonField) return;
+  if (!ribbonField) return;
+  const configNode = document.getElementById("status-configuration");
+  const configuration = configNode ? JSON.parse(configNode.textContent) : null;
+  const staticScope = document.querySelector("article.sheet");
+  const staticItem = configuration && staticScope ? target(configuration, staticScope) : null;
+  if (!staticItem && !window.StatusReview?.selectionTarget) return;
   const QUOTE_LIMIT = 2000;
   const EXPLAIN = "Explain this: what it means, why it matters, and what you recommend.";
 
-  function target(configuration) {
+  function target(configuration, scope) {
     if (configuration.conversation) {
       const c = configuration.conversation;
       return {kind: "report", view: "operation", usageKind: "operation", id: configuration.report, session: c.session, link: c.link,
-        label: `your report "${c.title}" (version ${c.version})`};
+        label: `your report "${c.title}" (version ${c.version})`, scope};
     }
     const d = configuration.delivery;
     const thread = typeof d?.thread === "string" && d.thread.match(/^agentcoord:\/\/thread\/([A-Za-z0-9_-]{1,128})$/);
     if (!thread) return null;
     return {kind: "delivery", view: "delivery", usageKind: "delivery", id: d.id, session: thread[1], link: d.thread,
-      label: `your delivery "${d.title}"` + (d.version_count > 1 ? ` (version ${d.versions.length - d.versions.findIndex(v => v.id === d.id)})` : "")};
+      label: `your delivery "${d.title}"` + (d.version_count > 1 ? ` (version ${d.versions.length - d.versions.findIndex(v => v.id === d.id)})` : ""), scope};
+  }
+
+  function resolveTarget(node) {
+    if (staticItem) return staticItem;
+    return window.StatusReview?.selectionTarget?.(node) || null;
   }
 
   // The words the agent receives: where the text is, the text and its passage quoted, and the request. How to respond
   // is the status skill's standing instruction ("Messages from the review page"), not part of each message.
   function message(selection, note) {
+    const item = selection.target;
     const quoted = selection.text.length > QUOTE_LIMIT ? selection.text.slice(0, QUOTE_LIMIT) + "…" : selection.text;
     return [`Question from the review page about ${item.label}` + (selection.heading ? `, under "${selection.heading}"` : "") + ":",
       "", ...quoted.split("\n").map(line => "> " + line), "",
@@ -36,11 +44,16 @@
   }
 
   // The heading of the part of the page the selection starts in, so the agent knows where to look.
-  function headingOf(node) {
+  function headingOf(node, scope) {
     let element = node.nodeType === Node.ELEMENT_NODE ? node : node.parentElement;
+    const spineRow = element?.closest?.(".spine-row");
+    if (spineRow && scope.contains(spineRow)) {
+      const dt = spineRow.querySelector(":scope > dt");
+      if (dt) return dt.textContent.replace(/\s+/g, " ").trim().slice(0, 120);
+    }
     for (; element && element !== scope.parentElement; element = element.parentElement) {
       const heading = element.matches("section, aside, details, header") &&
-        element.querySelector(":scope > h1, :scope > h2, :scope > summary, :scope > .notice h2");
+        element.querySelector(":scope > h1, :scope > h2, :scope > h3, :scope > summary, :scope > .notice h2");
       if (heading) {
         const name = heading.cloneNode(true);
         name.querySelectorAll(".count").forEach(count => count.remove());      // "Workstreams", not its tally
@@ -51,7 +64,7 @@
   }
 
   // A short selection, often a fragment of a word or phrase, travels with the passage it was taken from.
-  function contextOf(range, text) {
+  function contextOf(range, text, scope) {
     const start = range.startContainer.nodeType === Node.ELEMENT_NODE ? range.startContainer : range.startContainer.parentElement;
     const block = start?.closest("p, li, td, dd, dt, h1, h2, h3, summary, figure, .event-body, .ws-head");
     const passage = block && scope.contains(block) ? block.textContent.replace(/[ \t]+/g, " ").trim() : "";
@@ -83,6 +96,7 @@
   async function deliver(note) {
     if (busy || !selection) return;
     busy = true;
+    const item = selection.target;
     const text = message(selection, note.trim());
     const pending = status("Sending…");
     panel.querySelector(".selection-status")?.remove();
@@ -150,11 +164,13 @@
     const text = current && !current.isCollapsed ? current.toString().trim() : "";
     if (text.length < 2 || !current.rangeCount) { hide(); return; }
     const range = current.getRangeAt(0);
+    const activeTarget = resolveTarget(range.commonAncestorContainer);
     const start = range.startContainer.nodeType === Node.ELEMENT_NODE ? range.startContainer : range.startContainer.parentElement;
-    if (!scope.contains(range.commonAncestorContainer) || start?.closest("input, textarea, button, .response-editor, #delivery-response, .embedded")) {
+    if (!activeTarget || !activeTarget.scope?.contains(range.commonAncestorContainer)
+        || start?.closest("input, textarea, button, select, label.choice, .response-editor, #delivery-response, .triage-primary-buttons, .triage-utility-buttons, .ask, .embedded")) {
       hide(); return;
     }
-    selection = {text, heading: headingOf(range.startContainer), context: contextOf(range, text)};
+    selection = {target: activeTarget, text, heading: headingOf(range.startContainer, activeTarget.scope), context: contextOf(range, text, activeTarget.scope)};
     showActions();
     panel.hidden = false;
     const rects = range.getClientRects();

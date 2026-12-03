@@ -53,9 +53,9 @@ python3 -B <skill-directory>/scripts/publish_delivery.py /absolute/path/delivery
 | `effort_minutes` | no | Whole minutes (`0`–`1440`) of user action time beyond reading. Reading time is auto-computed from the delivery and `--document` to form `total_minutes`. |
 | `effort` | no | Optional human string (e.g., `"10 min"`) parsed if `effort_minutes` is omitted. |
 | `deadline` | no | ISO 8601 timestamp with timezone when the decision or window expires. |
-| `recommended_default` | no | What happens if he chooses **Do it**. One concrete action you are ready to carry out or have prepared for him. Must match `--document` with zero hidden targets. |
+| `recommended_default` | no | What happens if he chooses **Approve** on the recommended default. One concrete action you are ready to carry out or have prepared for him. Must match `--document` with zero hidden targets. |
 | `decision` | no | `question`: the single decision. `options`: up to 6 **distinct** alternatives to `recommended_default` (never duplicate `recommended_default`). |
-| `reversibility` | no | `reversible`, `costly`, or `irreversible`. Irreversible deliveries flag `Irreversible` on the review list and withhold one-click hover **Do it** so the reader opens the packet first. |
+| `reversibility` | no | `reversible`, `costly`, or `irreversible`. Irreversible deliveries flag `Irreversible` on the review list and withhold one-click hover **Approve** so the reader opens the packet first. |
 | `reversibility_note` | no | Short clause (max 300 characters) stating rollback path or cost; requires `reversibility`. |
 | `confidence` | no | `high`, `moderate`, or `low`: quality of evidence and analysis, separate from outcome probability. |
 | `confidence_basis` | no | Short clause (max 300 characters) naming what was verified vs. inferred; requires `confidence`. |
@@ -165,7 +165,8 @@ accepted.
 | Response | How | Recorded as |
 | --- | --- | --- |
 | Read | Opening the delivery | `read_at` (first opening only) |
-| Do it | **Do it** accepts `recommended_default`; an option button accepts that option; an optional note | `response.type` `accepted`, `response.choice` `recommended_default` or the option text |
+| Approve | **Approve** accepts `recommended_default` or a chosen listed option, with an optional note | `response.type` `accepted`, `response.choice` `recommended_default` or the option text |
+| Send | Choosing **Custom response** (or unchecking options) and clicking **Send** resolves with written direction | `response.type` `answered`, direction in `response.note` (forwarded to `thread` when linked) |
 | Absorb | **Absorb** marks useful work done with no further action (clears queue without a negative signal) | `response.type` `absorbed`, optional `response.note` |
 | Later | **Later** moves an interesting prototype or deep read to the Later reading list | `response.type` `later`, optional `response.note` |
 | Snooze | **Snooze** hides the item in a collapsed Snoozed group until `snooze_until`, then wakes it automatically | `response.type` `snoozed`, `response.snooze_until` |

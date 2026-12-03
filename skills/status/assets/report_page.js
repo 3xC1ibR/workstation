@@ -10,12 +10,15 @@
   let triage = configuration.triage || (configuration.dismissed ? {type: "dismissed"} : null);
   let busy = false, triageError = "", decisionNote = "";
 
+  const CUSTOM_CHOICE = "__custom__";
+
   function triageLabel(record) {
     if (!record) return "";
     if (record.type === "accepted") {
       const detail = record.choice && record.choice !== "recommended_default" ? `: ${record.choice}` : "";
       return "Accepted" + detail;
     }
+    if (record.type === "answered") return "Answered";
     if (record.type === "absorbed") return "Absorbed";
     if (record.type === "waiting") return "Waiting on agent";
     if (record.type === "later") return "Saved for later";
@@ -78,6 +81,36 @@
     }
   }
 
+  async function answerOperationWithText() {
+    if (busy) return;
+    const trimmed = decisionNote.trim();
+    if (!trimmed) {
+      document.querySelector(".operation-decision-controls .response-note")?.focus();
+      return;
+    }
+    busy = true; triageError = ""; renderTriage(); renderDecisionPanel();
+    try {
+      const updated = await request("/api/operation-triage", {id: configuration.report, action: "answer", note: trimmed});
+      const conv = configuration.conversation;
+      if (conv?.session) {
+        await sendItemMessage({
+          kind: "report",
+          id: configuration.report,
+          session: conv.session,
+          label: `your report "${conv.title}" (version ${conv.version})`,
+          text: trimmed,
+          mode: "answer",
+        }).catch(() => {});
+      }
+      triage = updated.triage || null;
+      decisionNote = "";
+    } catch (error) {
+      triageError = error.message + " Your note is still here.";
+    } finally {
+      busy = false; renderTriage(); renderDecisionPanel();
+    }
+  }
+
   const primaryDecision = configuration.primary_decision;
   const decisionOptions = (() => {
     if (!primaryDecision) return [];
@@ -97,6 +130,7 @@
     }
     return built;
   })();
+  const displayDecisionOptions = decisionOptions.length ? [...decisionOptions, {value: CUSTOM_CHOICE, label: "Custom response"}] : [];
   let chosenDecision = decisionOptions.find(o => o.value === "recommended_default")?.value || decisionOptions[0]?.value || null;
 
   function renderDecisionPanel() {
@@ -110,11 +144,11 @@
     const content = [];
     if (triage) {
       const outcome = make("div", null, "response-outcome");
-      const cls = (triage.type === "accepted" || triage.type === "absorbed") ? "outcome-accepted" : "outcome-quiet";
+      const cls = ["accepted", "answered", "absorbed"].includes(triage.type) ? "outcome-accepted" : "outcome-quiet";
       const line = make("p");
       line.append(make("span", triageLabel(triage), cls));
       outcome.append(line);
-      if (triage.note) outcome.append(make("p", "Your note: " + triage.note, "note text"));
+      if (triage.note) outcome.append(make("p", (triage.type === "answered" ? "Your response: " : "Your note: ") + triage.note, "note text"));
       const quiet = make("div", null, "response-quiet");
       if (["later", "snoozed", "waiting"].includes(triage.type)) {
         const abs = make("button", "Absorb", "quiet"); abs.type = "button"; abs.disabled = busy; abs.onclick = () => applyTriage("absorb");
@@ -125,29 +159,55 @@
       outcome.append(quiet);
       content.push(outcome);
     } else {
-      if (decisionOptions.length > 1) {
-        content.push(createChoices("operation-decision-choice", "Decision choices", decisionOptions, chosenDecision, busy, val => { chosenDecision = val; }));
+      const isCustom = val => !decisionOptions.length || !val || val === CUSTOM_CHOICE;
+      const placeholderFor = val => isCustom(val)
+        ? "Write your response to resolve this"
+        : (configuration.conversation?.session ? "Note or changes for the agent" : "Note for the agent");
+      let field = null, primaryBtn = null;
+      const syncControls = () => {
+        const custom = isCustom(chosenDecision);
+        const hasText = Boolean(decisionNote.trim());
+        if (field) field.placeholder = placeholderFor(chosenDecision);
+        if (primaryBtn) {
+          primaryBtn.textContent = custom ? "Send" : "Approve";
+          primaryBtn.disabled = busy || (custom && !hasText);
+        }
+      };
+      if (displayDecisionOptions.length) {
+        content.push(createChoices("operation-decision-choice", "Decision choices", displayDecisionOptions, chosenDecision, busy, val => {
+          chosenDecision = val;
+          syncControls();
+          if (isCustom(val)) field?.focus();
+        }));
       }
-      const placeholder = configuration.conversation?.session
-        ? "Note for the agent (or ask for changes and click Send & Hold)"
-        : "Note for the agent";
-      const field = createLine("response-note", decisionNote, placeholder, "Note for the agent", 4000, text => { decisionNote = text; });
+      field = createLine("response-note", decisionNote, placeholderFor(chosenDecision), "Note for the agent", 4000, text => {
+        decisionNote = text;
+        syncControls();
+      });
       field.disabled = busy;
+      field.addEventListener("keydown", event => {
+        if (event.key === "Enter" && (event.metaKey || event.ctrlKey) && primaryBtn && !primaryBtn.disabled) {
+          event.preventDefault();
+          primaryBtn.click();
+        }
+      });
       content.push(field);
       const buttons = make("div", null, "response-buttons"), quiet = make("div", null, "response-quiet");
-      if (decisionOptions.length) {
-        const doBtn = make("button", "Do it", "primary");
-        doBtn.type = "button"; doBtn.disabled = busy;
-        doBtn.onclick = () => {
-          if (!chosenDecision) { mount.querySelector(".choice input")?.focus(); return; }
-          const selected = decisionOptions.find(o => o.value === chosenDecision);
-          const apiChoice = chosenDecision === "recommended_default" ? "recommended_default" : (selected?.rawLabel || chosenDecision);
-          applyTriage("accept", {choice: apiChoice});
-        };
-        buttons.append(doBtn);
-      }
+      primaryBtn = make("button", isCustom(chosenDecision) ? "Send" : "Approve", "primary");
+      primaryBtn.type = "button";
+      primaryBtn.onclick = () => {
+        if (isCustom(chosenDecision)) {
+          answerOperationWithText();
+          return;
+        }
+        const selected = decisionOptions.find(o => o.value === chosenDecision);
+        const apiChoice = chosenDecision === "recommended_default" ? "recommended_default" : (selected?.rawLabel || chosenDecision);
+        applyTriage("accept", {choice: apiChoice});
+      };
+      syncControls();
+      buttons.append(primaryBtn);
       if (configuration.conversation?.session) {
-        const holdBtn = make("button", "Send & Hold", decisionOptions.length ? "secondary" : "primary");
+        const holdBtn = make("button", "Send & Hold", "secondary");
         holdBtn.type = "button"; holdBtn.disabled = busy;
         holdBtn.title = "Send your note to the agent in Ribbon Field and hold this report out of Open until updated";
         holdBtn.onclick = sendAndHoldOperation;
@@ -183,7 +243,7 @@
       nodes.push(button);
     };
     if (triage) {
-      const cls = (triage.type === "accepted" || triage.type === "absorbed") ? "outcome-accepted" : "triage-status";
+      const cls = ["accepted", "answered", "absorbed"].includes(triage.type) ? "outcome-accepted" : "triage-status";
       const status = make("span", triageLabel(triage), cls);
       nodes.push(status);
       if (triage.type === "later" || triage.type === "snoozed" || triage.type === "waiting") {

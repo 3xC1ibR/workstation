@@ -850,7 +850,7 @@ html[data-sheet="true"] .sheet section:first-of-type { margin-top: 0; padding-to
 .review #mode-all .row .row-aside { grid-column: 2; display: block; align-self: start; }
 .review #mode-all .row .row-meta { min-width: 0; grid-column: 1 / -1; display: block; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; -webkit-line-clamp: unset; }
 .review #mode-all .row .row-age { display: none; }
-.review #mode-all .row .row-actions { position: absolute; bottom: 0; right: 0; max-width: 100%; flex-wrap: wrap; background: var(--canvas); }
+.review #mode-all .row .row-actions { grid-area: auto; position: absolute; bottom: 0; right: 0; max-width: 100%; flex-wrap: wrap; background: var(--canvas); }
 .review #mode-all .row.ask .row-meta { white-space: nowrap; }
 .review #mode-all .row.ask[data-open="true"] .row-meta { white-space: normal; overflow: visible; }
 .review #mode-all .row.ask .row-aside { display: block; }

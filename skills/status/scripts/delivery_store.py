@@ -419,10 +419,12 @@ class Deliveries:
         """
         manifest = self.manifest(identifier)
         if action not in ACTIONS:
-            raise StatusError("Choose read, accept, absorb, later, snooze, dismiss, discuss, hold, or reopen.")
+            raise StatusError("Choose read, accept, answer, absorb, later, snooze, dismiss, discuss, hold, or reopen.")
         if note is not None and (not isinstance(note, str) or len(note) > 4000):
             raise StatusError("A note is text of at most 4000 characters.")
         note = note.strip() or None if note else None
+        if action == "answer" and not note:
+            raise StatusError("Write a response before sending.")
         if action == "accept":
             options = (manifest.get("decision") or {}).get("options", [])
             if choice == RECOMMENDED and not manifest.get("recommended_default"):
@@ -459,6 +461,9 @@ class Deliveries:
             elif action == "accept":
                 state["response"] = {"type": "accepted", "choice": choice, "note": note, "at": now, "version": identifier}
                 event.update(choice=choice, note=note)
+            elif action == "answer":
+                state["response"] = {"type": "answered", "choice": None, "note": note, "at": now, "version": identifier}
+                event.update(note=note)
             elif action == "absorb":
                 state["response"] = {"type": "absorbed", "choice": None, "note": note, "at": now, "version": identifier}
                 event.update(note=note)

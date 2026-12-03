@@ -154,7 +154,7 @@ class StatusReports:
         try:
             record = json.loads(self._read(path, 16384))
             if (not isinstance(record, dict)
-                    or record.get("type") not in {"accepted", "absorbed", "later", "snoozed", "dismissed", "waiting"}
+                    or record.get("type") not in {"accepted", "answered", "absorbed", "later", "snoozed", "dismissed", "waiting"}
                     or not isinstance(record.get("version"), str) or not IDENTIFIER.fullmatch(record["version"])):
                 raise ValueError("Invalid operation triage")
             moment(record["at"])
@@ -380,12 +380,14 @@ class StatusReports:
         return self._manifest(identifier)
 
     def triage(self, identifier, action, *, choice=None, snooze_until=None, note=None):
-        """Record unified triage state (accept, absorb, later, snooze, dismiss, hold, reopen) on an operation's latest version."""
+        """Record unified triage state (accept, answer, absorb, later, snooze, dismiss, hold, reopen) on an operation's latest version."""
         if action not in OPERATION_TRIAGE_ACTIONS:
-            raise StatusError("Choose accept, absorb, later, snooze, dismiss, hold, or reopen.")
+            raise StatusError("Choose accept, answer, absorb, later, snooze, dismiss, hold, or reopen.")
         if note is not None and (not isinstance(note, str) or len(note) > 4000):
             raise StatusError("A note is text of at most 4000 characters.")
         note = note.strip() or None if note else None
+        if action == "answer" and not note:
+            raise StatusError("Write a response before sending.")
         if action != "accept" and choice is not None:
             raise StatusError("A choice applies only when accepting.")
         if action == "snooze":
@@ -434,7 +436,7 @@ class StatusReports:
             write_json(triage_path, {"type": "dismissed", "at": now, "version": latest_id, "choice": None, "snooze_until": None, "note": note})
         else:
             dismiss_path.unlink(missing_ok=True)
-            triage_type = {"accept": "accepted", "absorb": "absorbed", "later": "later", "snooze": "snoozed", "hold": "waiting"}[action]
+            triage_type = {"accept": "accepted", "answer": "answered", "absorb": "absorbed", "later": "later", "snooze": "snoozed", "hold": "waiting"}[action]
             write_json(triage_path, {"type": triage_type, "at": now, "version": latest_id,
                                      "choice": choice if action == "accept" else None,
                                      "snooze_until": snooze_until if action == "snooze" else None, "note": note})

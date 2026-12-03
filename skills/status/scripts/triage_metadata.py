@@ -28,9 +28,9 @@ IMPACT_LEVELS = {
     "medium": ("Medium impact", "quiet"),
     "low": ("Low impact", "quiet"),
 }
-TRIAGE_TYPES = {"accepted", "absorbed", "later", "snoozed", "dismissed", "waiting"}
-OPERATION_TRIAGE_ACTIONS = {"accept", "absorb", "later", "snooze", "dismiss", "hold", "reopen"}
-DELIVERY_ACTIONS = {"read", "accept", "absorb", "later", "snooze", "dismiss", "discuss", "hold", "reopen"}
+TRIAGE_TYPES = {"accepted", "answered", "absorbed", "later", "snoozed", "dismissed", "waiting"}
+OPERATION_TRIAGE_ACTIONS = {"accept", "answer", "absorb", "later", "snooze", "dismiss", "hold", "reopen"}
+DELIVERY_ACTIONS = {"read", "accept", "answer", "absorb", "later", "snooze", "dismiss", "discuss", "hold", "reopen"}
 METADATA_FIELDS = {"work_type", "domain", "impact", "impact_note", "effort_minutes", "deadline"}
 STRUCTURED_BRIEF_FIELDS = {"spine", "stats"}
 

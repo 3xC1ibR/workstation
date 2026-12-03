@@ -20,6 +20,7 @@
   let lastSheetSrc = "", renderedActiveKey = null, filterDisclosureOpen = false, departingCard = null;
   const draftNotes = new Map();
   const chosenChoices = new Map();
+  const CUSTOM_CHOICE = "__custom__";
 
   const mode = () => document.querySelector('input[name="mode"]:checked')?.value || "triage";
   const setMode = (next, {sync = true} = {}) => {
@@ -169,6 +170,7 @@
     const given = item.kind === "delivery" && t.version !== item.id
       ? ` version ${item.response_version_number || "earlier"}` : "";
     if (t.type === "accepted") return flag("Accepted" + given, "outcome-accepted");
+    if (t.type === "answered") return flag("Answered" + given, "outcome-accepted");
     if (t.type === "absorbed") return flag("Absorbed" + given, "outcome-accepted");
     if (t.type === "waiting") return flag("Waiting on agent", "tone-quiet");
     if (t.type === "later") return flag("Later", "flag-state");
@@ -344,7 +346,7 @@
         ? (!item.response && item.recommended_default && item.reversibility !== "irreversible" && item.work_type === "staff_work")
         : (!item.triage && item.primary_decision && item.primary_decision.reversibility !== "irreversible");
       if (canQuickAccept) {
-        nodes.push(makeActionButton("Do it", () => act("accept", {choice: "recommended_default"}), "", disabled));
+        nodes.push(makeActionButton("Approve", () => act("accept", {choice: "recommended_default"}), "", disabled));
       }
       nodes.push(makeActionButton("Absorb", () => act("absorb"), "quiet", disabled));
       nodes.push(makeActionButton("Later", () => act("later"), "quiet", disabled));
@@ -687,22 +689,44 @@
     if (!chosenChoices.has(activeKey) && choices.length) {
       chosenChoices.set(activeKey, choices[0].value);
     }
-    const currentChoice = chosenChoices.get(activeKey) ?? null;
-    if (choices.length > 1) {
-      actionPanel.append(createChoices(`triage-choice-${activeKey}`, "Decision options", choices, currentChoice, disabled, val => {
+    const displayChoices = choices.length ? [...choices, {value: CUSTOM_CHOICE, label: "Custom response"}] : [];
+    const currentChoice = chosenChoices.has(activeKey) ? chosenChoices.get(activeKey) : null;
+    const session = itemSession(active);
+    const isCustomChoice = val => !choices.length || !val || val === CUSTOM_CHOICE;
+    const placeholderFor = val => isCustomChoice(val)
+      ? "Write your response to resolve this"
+      : (session ? "Note or changes for the agent" : "Note for the agent");
+    let noteField = null, primaryBtn = null;
+    const syncPrimaryControls = () => {
+      const current = chosenChoices.get(activeKey);
+      const custom = isCustomChoice(current);
+      const hasText = Boolean((draftNotes.get(activeKey) || "").trim());
+      if (noteField) noteField.placeholder = placeholderFor(current);
+      if (primaryBtn) {
+        primaryBtn.textContent = custom ? "Send" : "Approve";
+        primaryBtn.disabled = disabled || (custom && !hasText);
+      }
+    };
+    if (displayChoices.length) {
+      actionPanel.append(createChoices(`triage-choice-${activeKey}`, "Decision options", displayChoices, currentChoice, disabled, val => {
         chosenChoices.set(activeKey, val);
+        syncPrimaryControls();
+        if (isCustomChoice(val)) noteField?.focus();
       }));
     }
 
-    const session = itemSession(active);
-    const notePlaceholder = session
-      ? "Note or changes for the agent"
-      : "Note for the agent";
     const noteVal = draftNotes.get(activeKey) || "";
-    const noteField = createLine("response-note", noteVal, notePlaceholder, "Note for the agent", 4000, text => {
+    noteField = createLine("response-note", noteVal, placeholderFor(currentChoice), "Note for the agent", 4000, text => {
       draftNotes.set(activeKey, text);
+      syncPrimaryControls();
     });
     noteField.disabled = disabled;
+    noteField.addEventListener("keydown", event => {
+      if (event.key === "Enter" && (event.metaKey || event.ctrlKey) && primaryBtn && !primaryBtn.disabled) {
+        event.preventDefault();
+        primaryBtn.click();
+      }
+    });
     actionPanel.append(noteField);
 
     const nextInQueue = queue[currentIdx + 1] || queue[currentIdx - 1] || null;
@@ -720,26 +744,51 @@
       const call = active.kind === "delivery" ? () => respond(active, action, payload) : () => triageOperation(active, action, payload);
       return advanceAfter(async () => {
         const succeeded = await call();
-        if (succeeded) draftNotes.delete(activeKey);
+        if (succeeded) { draftNotes.delete(activeKey); chosenChoices.delete(activeKey); }
         return succeeded;
       })();
     };
+    const sendFreeTextAnswer = () => advanceAfter(async () => {
+      const text = (draftNotes.get(activeKey) || "").trim();
+      if (!text) { noteField?.focus(); return false; }
+      return change(activeKey, async () => {
+        if (active.kind === "delivery") {
+          await request("/api/delivery-response", {id: active.id, action: "answer", note: text});
+        } else {
+          await request("/api/operation-triage", {id: active.latest, action: "answer", note: text});
+        }
+        if (session) {
+          await sendItemMessage({
+            kind: active.kind === "delivery" ? "delivery" : "report",
+            id: active.kind === "delivery" ? active.id : active.latest,
+            session,
+            label: `${active.kind === "delivery" ? "your delivery" : "your report"} "${active.title}"`,
+            text,
+            mode: "answer",
+          }).catch(() => {});
+        }
+        draftNotes.delete(activeKey);
+        chosenChoices.delete(activeKey);
+      }, "Answered.", () => (active.kind === "delivery" ? respond(active, "reopen") : triageOperation(active, "reopen")));
+    })();
 
     const btnRow = make("div", null, "triage-primary-buttons");
-    if (choices.length) {
-      const doBtn = make("button", "Do it", "primary");
-      doBtn.type = "button"; doBtn.disabled = disabled;
-      doBtn.onclick = () => {
-        const chosenVal = chosenChoices.get(activeKey);
-        if (!chosenVal) { actionPanel.querySelector(".choice input")?.focus(); return; }
-        const matched = choices.find(c => c.value === chosenVal);
-        const choiceArg = chosenVal === "recommended_default" ? "recommended_default" : (matched?.rawLabel || chosenVal);
-        act("accept", {choice: choiceArg});
-      };
-      btnRow.append(doBtn);
-    }
+    primaryBtn = make("button", isCustomChoice(currentChoice) ? "Send" : "Approve", "primary");
+    primaryBtn.type = "button";
+    primaryBtn.onclick = () => {
+      const chosenVal = chosenChoices.get(activeKey);
+      if (isCustomChoice(chosenVal)) {
+        sendFreeTextAnswer();
+        return;
+      }
+      const matched = choices.find(c => c.value === chosenVal);
+      const choiceArg = chosenVal === "recommended_default" ? "recommended_default" : (matched?.rawLabel || chosenVal);
+      act("accept", {choice: choiceArg});
+    };
+    syncPrimaryControls();
+    btnRow.append(primaryBtn);
     if (session) {
-      const holdBtn = make("button", "Send & Hold", choices.length ? "secondary" : "primary");
+      const holdBtn = make("button", "Send & Hold", "secondary");
       holdBtn.type = "button"; holdBtn.disabled = disabled;
       holdBtn.setAttribute("aria-describedby", "send-hold-outcome");
       holdBtn.title = "Send & Hold sends your note and moves this to Waiting until the agent revises it.";
@@ -1113,7 +1162,7 @@
         empty.lastElementChild.textContent = hasFilters ? "Clear active filters or search terms to see more items."
           : show === "waiting" ? "Items where you clicked Send & Hold stay here until the agent publishes an updated version."
           : show === "later" ? "Use Later on prototypes or deep reads to keep them out of your immediate queue."
-          : show === "done" ? "Items you accept, absorb, or dismiss are kept here."
+          : show === "done" ? "Items you approve, answer, absorb, or dismiss are kept here."
           : "";
       }
       const sections = [...element("mode-all").querySelectorAll(".review-section")].filter(section => !section.hidden);
@@ -1208,6 +1257,7 @@
   function respond(delivery, action, extra = {}) {
     const message = {
       accept: "Accepted.",
+      answer: "Answered.",
       absorb: "Marked absorbed.",
       hold: "Sent to agent & moved to Waiting.",
       later: "Moved to Later.",
@@ -1222,6 +1272,7 @@
   function triageOperation(operation, action, extra = {}) {
     const message = {
       accept: "Decision accepted.",
+      answer: "Answered.",
       absorb: "Marked absorbed.",
       hold: "Sent to agent & moved to Waiting.",
       later: "Moved to Later.",
@@ -1300,7 +1351,7 @@
   document.addEventListener("visibilitychange", () => { if (!document.hidden && !window.StatusAsks.editing()) load(); });
   const timer = setInterval(() => {
     const typingTriage = document.activeElement?.closest?.("#triage-card-host") && document.activeElement.matches("textarea, input");
-    if (!document.hidden && !pending.size && !typingTriage && !window.StatusAsks.editing() && !document.querySelector(".triage-snooze[open]")) load();
+    if (!document.hidden && !pending.size && !typingTriage && !window.StatusAsks.editing() && !document.querySelector(".triage-snooze[open], .selection-panel:not([hidden])")) load();
   }, 20000);
   addEventListener("pagehide", () => clearInterval(timer));
   addEventListener("pageshow", event => { if (event.persisted) load(); });
@@ -1330,5 +1381,42 @@
     }
     updateSection();
   });
+  window.StatusReview = {
+    selectionTarget(node) {
+      if (!review || mode() !== "triage") return null;
+      const el = node?.nodeType === Node.ELEMENT_NODE ? node : node?.parentElement;
+      const card = el?.closest?.("#triage-card-host .triage-card");
+      if (!card || card.classList.contains("triage-ask-card")) return null;
+      const allItems = [
+        ...review.deliveries.map(d => ({...d, kind: "delivery"})),
+        ...review.operations.map(o => ({...o, kind: "operation"})),
+      ];
+      const active = allItems.find(i => itemKey(i) === triageActiveKey);
+      const session = active ? itemSession(active) : null;
+      if (!active || !session) return null;
+      if (active.kind === "delivery") {
+        return {
+          kind: "delivery",
+          view: "review",
+          usageKind: "delivery",
+          id: active.id,
+          session,
+          link: "agentcoord://thread/" + session,
+          label: `your delivery "${active.title}"` + (active.version_count > 1 ? ` (version ${active.number || active.version_count})` : ""),
+          scope: card,
+        };
+      }
+      return {
+        kind: "report",
+        view: "review",
+        usageKind: "operation",
+        id: active.latest,
+        session,
+        link: "agentcoord://thread/" + session,
+        label: `your report "${active.title}"` + (active.version_count > 1 ? ` (version ${active.version_count})` : ""),
+        scope: card,
+      };
+    },
+  };
   measure({type: "page_open", view: "review"});
 })();

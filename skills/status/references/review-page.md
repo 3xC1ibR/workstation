@@ -16,8 +16,8 @@ reports and deliveries and states that asks are unavailable.
 - **Standing:** recurring health/ops monitors (`work_type: "standing"`) in the
   desktop inset rail (fourth section on phone), grouped by state with quiet
   `On track and done` collapsed.
-- **Unified triage across reports and deliveries:** Act/Respond (`Do it` /
-  answer / `Discuss`), **Absorb** (useful work done without negative signal),
+- **Unified triage across reports and deliveries:** Act/Respond (`Approve` /
+  `Send` custom response / `Send & Hold` / `Discuss`), **Absorb** (useful work done without negative signal),
   **Later** (moves to the `Later` reading list), **Snooze** (collapses under
   `Snoozed` inside `Open` until the wake date or a new version), and **Dismiss**
   (explicit negative signal).

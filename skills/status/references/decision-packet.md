@@ -94,7 +94,7 @@ actionable delivery with one of three levels:
 - `irreversible` — One-way door (e.g., deleting cloud resources or data,
   sending external outreach/money, legal filings, closing accounts). **Must**
   state `assumptions` and `if_wrong`. On the review list, irreversible
-  deliveries withhold one-click hover `Do it` so the principal opens the packet.
+  deliveries withhold one-click hover `Approve` so the principal opens the packet.
 - **Never hide a conditional or irreversible item inside a "safe" bundle.**
   Split unconditional reversible actions from conditional/destructive ones.
 
@@ -269,7 +269,7 @@ drops from ~5 minutes to under 60 seconds.
 - Verification-Cost Error: `recommended_default` bundled stopping
   `com.rquinonez.ribbon-field-tunnel` and `decision.options[1]` offered
   archiving 6 retired LaunchAgents—**neither of which appeared anywhere in
-  `document.md`**! Accepting `Do it` would have stopped a tunnel service the
+  `document.md`**! Clicking `Approve` would have stopped a tunnel service the
   write-up never explained.
 
 **After (Decision-packet delivery):**

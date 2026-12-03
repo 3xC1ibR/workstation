@@ -278,18 +278,26 @@
   }
   const WORK_TYPES = {staff_work: "Staff work", prototype: "Prototype", exploratory: "Exploratory", standing: "Standing"};
   const DOMAINS = {income: "Income", infra: "Infra", research: "Research", learning: "Learning", life: "Life", meta: "Meta"};
-  const TRIAGE_WORDS = {accepted: "Accepted", absorbed: "Absorbed", later: "Later", snoozed: "Snoozed", dismissed: "Dismissed", waiting: "Waiting on agent"};
+  const TRIAGE_WORDS = {accepted: "Accepted", answered: "Answered", absorbed: "Absorbed", later: "Later", snoozed: "Snoozed", dismissed: "Dismissed", waiting: "Waiting on agent"};
 
-  async function sendItemMessage({kind, id, session, label, text}) {
+  async function sendItemMessage({kind, id, session, label, text, mode = "hold"}) {
     const trimmed = String(text || "").trim();
-    if (!trimmed) throw Error("Write a note or change request for the agent first.");
-    const formatted = [
-      `Revision / steering request from the Status review page on ${label}:`,
-      "",
-      trimmed,
-      "",
-      "Act on this and publish an updated version on Status (or mark your thread finished if no further review is needed).",
-    ].join("\n");
+    if (!trimmed) throw Error("Write a note or response for the agent first.");
+    const formatted = mode === "answer"
+      ? [
+          `Response from the Status review page resolving ${label}:`,
+          "",
+          trimmed,
+          "",
+          "This item has been marked Answered on Status. Carry out this direction (or publish an updated version if follow-up review is required).",
+        ].join("\n")
+      : [
+          `Revision / steering request from the Status review page on ${label}:`,
+          "",
+          trimmed,
+          "",
+          "Act on this and publish an updated version on Status (or mark your thread finished if no further review is needed).",
+        ].join("\n");
     const rf = window.StatusAsks?.ribbonField;
     if (!rf || rf.local) {
       return request("/api/item-message", {kind, id, message: formatted});
@@ -300,7 +308,7 @@
     if (state !== "ready") throw Error("Ribbon Field is not reachable from this address. Send from the Mac.");
     return rf.send(`/api/browser/sessions/${encodeURIComponent(session)}/queue`, {
       message: formatted,
-      requestId: "review-page-hold-" + crypto.randomUUID(),
+      requestId: `review-page-${mode === "answer" ? "answer" : "hold"}-` + crypto.randomUUID(),
     });
   }
   const shortDate = value => {

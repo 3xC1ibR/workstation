@@ -496,6 +496,26 @@ class DeliveryTriageAndApiTests(UnifiedTriageWorkspace):
         op = self.reports.operations()["operations"][0]
         self.assertEqual(op["probe"]["metrics"][0]["value"], "$75.35")
 
+    def test_free_text_answer_resolves_deliveries_and_operations(self):
+        self.serve()
+        dlv_id = self.publish(make_delivery(title="Langfuse sizing", recommended_default="Keep t3.xlarge"),
+                              key="langfuse-sizing", thread_id="thread-lf")
+        # Empty answer is rejected
+        status, _, _ = self.request("/api/delivery-response", {"id": dlv_id, "action": "answer", "note": "   "})
+        self.assertEqual(status, 400)
+        # Nonempty free-text answer resolves as type="answered"
+        status, _, body = self.request("/api/delivery-response", {"id": dlv_id, "action": "answer", "note": "Cap at t3.medium after Friday"})
+        self.assertEqual(status, 200)
+        resp = json.loads(body)["response"]
+        self.assertEqual((resp["type"], resp["choice"], resp["note"]), ("answered", None, "Cap at t3.medium after Friday"))
+
+        # Works on operations both with and without structured decisions
+        rep_plain = self.register(make_report(title="Weekly infra sweep"), agent="steward", operation="infra-sweep")
+        status, _, op_body = self.request("/api/operation-triage", {"id": rep_plain, "action": "answer", "note": "Skip S3 lifecycle changes this week"})
+        self.assertEqual(status, 200)
+        triage = json.loads(op_body)["triage"]
+        self.assertEqual((triage["type"], triage["choice"], triage["note"]), ("answered", None, "Skip S3 lifecycle changes this week"))
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -125,7 +125,7 @@ and their 1184 px breakpoint. Review workspace columns begin at 960 px.
   queue toolbar keeps Prev/Next reachable while reading. The summary precedes
   the response, with key figures directly above the question; Why/Call and changes
   follow in full. One fixed,
-  full-width neutral action strip holds Do it and Send & Hold. Ask controls
+  full-width neutral action strip holds Approve (or Send) and Send & Hold. Ask controls
   use the same strip for direct resolutions or Send, Snooze and Dismiss.
   Document bottom padding
   leaves the final content reachable above the strip. The full report fills
@@ -196,7 +196,7 @@ and their 1184 px breakpoint. Review workspace columns begin at 960 px.
 - Deliveries: full summary left and decision right on desktop, with quiet
   `Domain · Work type · ~Xm` metadata under the title. On phones the complete
   summary precedes the choices, with a Decision anchor beside the timestamp. The
-  response panel offers `Do it` (when choices exist) plus quiet unified triage
+  response panel offers `Approve` (or `Send` for a custom written response) plus quiet unified triage
   actions (`Absorb`, `Later`, `Snooze`, `Dismiss`, `Discuss`). Response actions
   stay within reach in a fixed bottom strip while awaiting a response; the
   document has space below for the strip. Choices align to the first text line.
@@ -207,7 +207,7 @@ and their 1184 px breakpoint. Review workspace columns begin at 960 px.
 - Ask choices are ruled rows, never outlined delivery cards; the note alone is
   boxed with a ruled footer containing Reply without resolving. Context precedes
   choices, note and primary-first buttons, then trailing Snooze and Dismiss.
-- Decision primary buttons share ask metrics: Do it is at least 96 px wide and 40 px high
+- Decision primary buttons share ask metrics: Approve / Send is at least 96 px wide and 40 px high
   (44 px phone); outlined Send & Hold matches the height, 12 px away. Its outcome explanation
   remains in a tooltip and visually hidden accessible description. Utilities sit beneath a rule
   in the response column: 13/18 px secondary text, left aligned, 20 px gaps and 44 px hit areas.
@@ -228,7 +228,7 @@ and their 1184 px breakpoint. Review workspace columns begin at 960 px.
   Selection scrolls fully into view on every navigation route, with scroll
   padding and snapping to row starts.
 - Phone decisions place plain label/value stats directly above the question in
-  three columns and at most two rows, reading left to right. Do it and Send & Hold are equal buttons in the fixed strip;
+  three columns and at most two rows, reading left to right. Approve / Send and Send & Hold are equal buttons in the fixed strip;
   the latter has surface fill and a strong rule outline. The strip has a top
   hairline and safe-area padding; document padding keeps notes reachable.
 - Routine kind words use tertiary ink; Updated is assistive-only. Attention names due,
@@ -313,18 +313,21 @@ active packet preserves every passage. Background metadata may be disclosed.
 | Later | Move an interesting prototype or deep read to the Later reading list | bookmark, star |
 | Snooze | Hide from Open until a chosen wake time (or next version) | mute, delay |
 | Dismiss | Reject / remove from Open as not useful (negative signal to agents) | archive, delete |
-| Do it | Accept the recommended default or a listed option | approve, submit |
+| Approve | Accept the recommended default or a listed option | do it, submit |
+| Send | Resolve an item with custom written instructions (`answered`) | do it, submit |
 | Selection message | Selected text sent to the agent behind an item, with Explain or the owner's own words | comment, ask, feedback |
 
 ## States
 
 Empty, loading, failure, source-unavailable, earlier-version, snoozed, later,
-absorbed, dismissed and accepted states remain explicit. Counts announce to
+absorbed, dismissed, answered and accepted states remain explicit. Counts announce to
 assistive technology. Errors preserve unsaved text. Reversible actions offer
 Undo or Reopen. Reduced motion removes transitions; no information depends on
 animation.
 
 ## Decision record
+
+- 2026-12-03: Replace "Do it" with `Approve` (listed option) and `Send` (free-text `answered` resolution via `Custom response` or items without options, forwarding to Ribbon Field when linked), and enable text-selection annotations (`Explain` / `Question…`) directly on active Triage cards.
 
 - 2026-12-02: Round 5 consolidates ask sources into metadata, restores 2 px text gaps, keeps desktop ages, renders inline code, quiets decision utilities, and expands severity rows in Brief with linked counts; full agent text and palette remain locked.
 

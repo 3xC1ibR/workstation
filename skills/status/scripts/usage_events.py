@@ -90,7 +90,7 @@ def summarize(reports, deliveries, events, *, since, until, zone):
         received = moment(delivery["first_received_at"])
         if delivery["read_at"]:
             first_open.append((moment(delivery["read_at"]) - received).total_seconds() / 60)
-        responded = [moment(event["at"]) for event in delivery["history"] if event["action"] in {"accept", "absorb", "later", "snooze", "dismiss", "discuss", "hold"}]
+        responded = [moment(event["at"]) for event in delivery["history"] if event["action"] in {"accept", "answer", "absorb", "later", "snooze", "dismiss", "discuss", "hold"}]
         if responded:
             to_response.append((min(responded) - received).total_seconds() / 60)
         if delivery["response"]:
@@ -118,7 +118,7 @@ def summarize(reports, deliveries, events, *, since, until, zone):
         "proactive_deliveries": {
             "delivered": total, "opened": len(first_open),
             "median_minutes_to_first_open": median(first_open), "median_minutes_to_response": median(to_response),
-            "counts": outcome, "share_acted_on": share(outcome["accepted"] + outcome["discussed_only"]),
+            "counts": outcome, "share_acted_on": share(outcome["accepted"] + outcome.get("answered", 0) + outcome["discussed_only"]),
             "share_accepted": share(outcome["accepted"]), "share_dismissed": share(outcome["dismissed"]),
             "share_ignored": share(outcome["ignored"]), "share_pending": share(outcome["pending"])},
         "asks_resolved_on_page": {
