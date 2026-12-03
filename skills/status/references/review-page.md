@@ -17,7 +17,7 @@ reports and deliveries and states that asks are unavailable.
   desktop inset rail (fourth section on phone), grouped by state with quiet
   `On track and done` collapsed.
 - **Unified triage across reports and deliveries:** Act/Respond (`Approve` /
-  `Send` custom response / `Send & Hold` / `Discuss`), **Absorb** (useful work done without negative signal),
+  `Send` custom response / `Send & Hold` / `Discuss`), **Mark done** (useful or resolved, no further action),
   **Later** (moves to the `Later` reading list), **Snooze** (collapses under
   `Snoozed` inside `Open` until the wake date or a new version), and **Dismiss**
   (explicit negative signal).
@@ -167,14 +167,20 @@ operation unless it passes the same explicit key.
 
 Ribbon Field owns asks. This page never stores an ask or an answer.
 
-**Reading.** The service runs `agent-coord ask --list --all-sessions --status open`
+**Reading.** The service runs `agent-coord ask --list --all-sessions --status all`
 and keeps the listing in memory. A page refresh never waits for that command:
 it receives the last listing at once, and a listing older than about 20 seconds
 is renewed by one background read. Only the service's first read and the read
 after an answer given on the page wait for Ribbon Field. It finds
 the command at `AGENT_COORD_CLI`, then `~/.local/bin/agent-coord`, then `PATH`.
-An operation shows the asks filed from its conversations or from its workspace
-directory. A row leads with one line (the question's first line, or its first
+The queue includes open, unsnoozed asks. Report and delivery pages show related
+asks with their current status. **Open ask** opens the question and its response
+controls. Resolved, withdrawn, and snoozed asks link to their conversation.
+
+File a related Ask with the Status URL in `--link`, or in `--context` if the
+link points to the place the user acts. On an Ask, explicit references come
+first, followed by matching conversations. Each link opens the latest version.
+An otherwise unmatched Ask can use the existing single-operation workspace match. A row leads with one line (the question's first line, or its first
 sentence when that line is long); opening the row shows the whole question,
 what it unblocks, and the agent's context, with web addresses as links. When
 the command is missing, too old, slow, or failing, the page states that asks

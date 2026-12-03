@@ -15,6 +15,7 @@ import urllib.error
 import urllib.request
 from urllib.parse import parse_qs, urlsplit
 
+from ask_relations import asks_by_item, link_asks
 from delivery_store import Deliveries
 from document_state import DocumentStates
 import interactive_documents
@@ -22,7 +23,7 @@ import lifecycle_sync
 from register_status import inbox_directory
 from response_access import response_key
 import review_pages
-from ribbon_field_asks import AskReader, for_operation, queue_message, reply_to_ask, resolve_ask, shared_workspaces
+from ribbon_field_asks import AskReader, queue_message, reply_to_ask, resolve_ask
 from status_store import REPORT_CSP, ResponseConflict, StatusError, StatusReports
 from usage_events import INTERACTIVE_OPEN, UsageEvents
 
@@ -189,20 +190,41 @@ def make_server(root, port=DEFAULT_PORT, *, public_url=None, ask_reader=None, as
                     replied[str(event.get("item"))] = event["at"]
             return {**listing, "asks": [{**ask, "replied_at": replied.get(str(ask["id"]))} for ask in listing["asks"]]}
 
+        def related_listing(self, operations, delivered, *, history=False):
+            listing = dict(self.with_replies(asks.current()))
+            other = listing.pop("history", [])
+            listing["asks"] = link_asks(listing["asks"] + (other if history else []),
+                                        operations, delivered, self.addresses())
+            return listing, asks_by_item(listing["asks"])
+
+        def operation_asks(self, identifier):
+            operations = reports.operations()["operations"]
+            operation = next((item for item in operations if item["id"] == identifier), None)
+            if operation is None:
+                raise StatusError("This operation has no retained reports.")
+            listing, related = self.related_listing(operations, deliveries.list()["deliveries"], history=True)
+            matches = related["/operations/" + identifier]
+            listing["asks"] = [ask for ask in matches if ask.get("status", "open") == "open"]
+            listing["history"] = [ask for ask in matches if ask.get("status", "open") != "open"]
+            return operation, listing
+
         def review(self):
             if live_coord_db is not None:
                 try:
                     lifecycle_sync.reconcile_inbox(root, db_path=live_coord_db, apply=True)
                 except Exception:
                     pass
-            operations, delivered, listing = reports.operations(), deliveries.list(), self.with_replies(asks.current())
+            operations, delivered = reports.operations(), deliveries.list()
+            listing, related = self.related_listing(operations["operations"], delivered["deliveries"])
             if live_coord_db is not None:
                 lifecycle_sync.attach_thread_lifecycle(operations["operations"], delivered["deliveries"], db_path=live_coord_db)
+            for item in [*operations["operations"], *delivered["deliveries"]]:
+                path = "/deliveries/" + item["series"] if "series" in item else "/operations/" + item["id"]
+                item["open_asks"] = [{"id": ask["id"], "title": ask["title"]} for ask in related[path]]
+                item["ask_count"] = len(item["open_asks"]) if listing["available"] else None
             for delivery in delivered["deliveries"]:
                 delivery.pop("document_state")       # the list needs no document data; agents read it with read_responses.py
-            shared = shared_workspaces(operations["operations"])
             for operation in operations["operations"]:
-                operation["ask_count"] = len(for_operation(listing["asks"], operation, shared)) if listing["available"] else None
                 if operation["ask_count"] and operation.get("impact") == "medium":
                     operation["impact"] = "high"
                 operation["version_count"] = len(operation.pop("versions"))
@@ -228,7 +250,9 @@ def make_server(root, port=DEFAULT_PORT, *, public_url=None, ask_reader=None, as
             manifest = reports._manifest(identifier)
             document = reports.document(identifier)
             if document is None:
-                return reports.content(identifier), REPORT_CSP          # retained HTML only: never run its scripts
+                _, listing = self.operation_asks(manifest["operation_id"])
+                links = review_pages.related_ask_links(self.base(), listing["asks"] + listing["history"], legacy=sheet)
+                return reports.content(identifier) + links, REPORT_CSP          # retained HTML only: never run its scripts
             from build_status import render
             base, operation = self.base(), reports.operation(manifest["operation_id"])
             fields, interactive = document.get("response_fields"), manifest["interactive"]
@@ -276,7 +300,10 @@ def make_server(root, port=DEFAULT_PORT, *, public_url=None, ask_reader=None, as
                     interactive, self.frame_source(interactive, "/reports/" + record["id"] if False else "/deliveries/" + record["id"]), record["title"],
                     self.public_url() + review_pages.delivery_route(record["series"], record["id"], record["latest"]) if public else None,
                     "delivery")
-            return review_pages.delivery_page(self.addresses(), record, deliveries.document(record["id"]), embedded, self.public_url(), sheet=sheet)
+            _, related = self.related_listing([], [record], history=True)
+            links = review_pages.related_ask_links(self.base(), related["/deliveries/" + record["series"]])
+            return review_pages.delivery_page(self.addresses(), record, deliveries.document(record["id"]), embedded,
+                                              self.public_url(), sheet=sheet, ask_links=links)
 
         def delivery_version(self, identifier):
             """The version a delivery address shows: the latest of the series it names, or the one ?version= names.
@@ -383,10 +410,8 @@ def make_server(root, port=DEFAULT_PORT, *, public_url=None, ask_reader=None, as
                 elif path.startswith("/api/operations/"):
                     if "fresh=asks" in urlsplit(self.path).query:
                         asks.invalidate()
-                    operation, listing = reports.operation(path.removeprefix("/api/operations/")), self.with_replies(asks.current())
-                    shared = shared_workspaces(reports.operations()["operations"])
-                    self.send(200, {"operation": operation, "asks": {**listing, "asks": for_operation(listing["asks"], operation, shared)},
-                                    "public_url": self.public_url()})
+                    operation, listing = self.operation_asks(path.removeprefix("/api/operations/"))
+                    self.send(200, {"operation": operation, "asks": listing, "public_url": self.public_url()})
                 elif path.startswith("/api/document-state/"):
                     kind, _, identifier = path.removeprefix("/api/document-state/").partition("/")
                     self.send(200, states.read(self.document_state_item(kind, identifier)[0]))

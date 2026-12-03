@@ -209,7 +209,7 @@ def reconcile_inbox(root: Path, *, db_path: Path | None = None, now: datetime | 
         # Case 2: Open delivery explicitly marked superseded/graduated/window-passed, or a past calendar event deadline (>24h overdue in life domain).
         if response is None:
             if SUPERSEDED_OR_PASSED_PREFIX.search(dlv.get("title") or ""):
-                note = "Automatically marked absorbed: superseded or event window passed."
+                note = "Automatically marked done: superseded or event window passed."
                 actions.append({"kind": "delivery", "id": dlv["id"], "title": dlv["title"], "reason": "superseded_or_window_passed", "note": note})
                 if apply:
                     deliveries.respond(dlv["id"], "absorb", note=note)
@@ -218,7 +218,7 @@ def reconcile_inbox(root: Path, *, db_path: Path | None = None, now: datetime | 
                 try:
                     due = parse_timestamp(dlv["deadline"])
                     if (current_time - due).total_seconds() > 24 * 3600:
-                        note = f"Automatically marked absorbed: calendar window passed ({dlv['deadline'][:10]})."
+                        note = f"Automatically marked done: calendar window passed ({dlv['deadline'][:10]})."
                         actions.append({"kind": "delivery", "id": dlv["id"], "title": dlv["title"], "reason": "calendar_window_passed", "note": note})
                         if apply:
                             deliveries.respond(dlv["id"], "absorb", note=note)
@@ -236,7 +236,7 @@ def reconcile_inbox(root: Path, *, db_path: Path | None = None, now: datetime | 
                     reports.triage(op["latest"], "absorb", note=note)
                 continue
         if triage is None and SUPERSEDED_OR_PASSED_PREFIX.search(op.get("title") or ""):
-            note = "Automatically marked absorbed: superseded or event window passed."
+            note = "Automatically marked done: superseded or event window passed."
             actions.append({"kind": "operation", "id": op["latest"], "title": op["title"], "reason": "superseded_or_window_passed", "note": note})
             if apply:
                 reports.triage(op["latest"], "absorb", note=note)

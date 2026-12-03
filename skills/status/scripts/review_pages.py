@@ -262,7 +262,20 @@ def render_surprisal_diff(surprisal):
     return "".join(parts)
 
 
-def delivery_page(addresses, delivery, body, embedded="", public_url=None, *, sheet=False):
+def related_ask_links(base, asks, *, legacy=False):
+    if not asks:
+        return ""
+    rows = []
+    for ask in asks:
+        status = ask.get("status", "open")
+        href = (f'{base}/?mode=all#ask-{ask["id"]}' if status == "open" else ask["thread_link"])
+        target = "_blank" if legacy else "_top"
+        rows.append(f'<li>{escape(status.capitalize())} · <a href="{escape(href)}" target="{target}" '
+                    f'rel="noopener">{escape(ask["title"])}</a></li>')
+    return '<section class="context-asks"><h2>Related asks</h2><ul class="link-list">' + "".join(rows) + '</ul></section>'
+
+
+def delivery_page(addresses, delivery, body, embedded="", public_url=None, *, sheet=False, ask_links=""):
     """One version of a delivery. `embedded` is the markup of its interactive document, placed under the response panel."""
     base = addresses.base
     body = without_repeated_title(body) if body else body
@@ -310,7 +323,7 @@ def delivery_page(addresses, delivery, body, embedded="", public_url=None, *, sh
         f'<article class="sheet delivery"><header class="sheet-header"><h1>{escape(delivery["title"])}</h1>'
         f'<p class="sheet-meta">{"".join(header_parts)}{jump}</p>'
         f'</header>'
-        f'{assessment_html}'
+        f'{assessment_html}{ask_links}'
         f'<section id="delivery-decision" class="response-panel" aria-label="Your response">{question}{decision_meta}{recommendation}'
         f'<div id="delivery-response"><noscript><p class="note">Enable JavaScript to respond to this delivery.</p></noscript></div></section>'
         + surprisal_html

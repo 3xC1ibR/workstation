@@ -27,6 +27,11 @@ Publish only what the review page is for. Most work publishes nothing.
 | A revision of a delivery you already published | A new version of that delivery, not a second delivery | `publish_delivery.py --key <key>` or `--replaces <id>` |
 | Something only the user can decide, do, approve, or provide | An ask in Ribbon Field, not a report; he can answer it from the review page | `agent-coord ask` |
 
+When an Ask depends on a report or delivery, include its Status receipt URL in
+`agent-coord ask --link "$report_url" "Your question"`. If the user acts at a
+different URL, keep that in `--link` and include the Status URL in `--context`.
+The review page also finds related work published from the same conversation.
+
 Do not write a report to mark a task done, to summarize a conversation, or
 because this skill is installed. Do not publish a delivery for requested work:
 reply where it was requested. When unsure whether your work is an operation,
@@ -323,8 +328,8 @@ python3 -B <skill-directory>/scripts/publish_delivery.py /absolute/path/delivery
 The command prints the delivery identifier and its page address; give the user
 `url` when it is present, otherwise `local_url`. The user can read it, approve
 the recommended default or one of your options (**Approve**), resolve it with
-his own written direction (**Custom response** → **Send**), mark it **Absorbed**
-(useful work done with no further action), save it to **Later** (reading list),
+his own written direction (**Custom response** → **Send**), choose **Mark done**
+(useful or resolved, no further action needed), save it to **Later** (reading list),
 **Snooze** it until a date, **Dismiss** it with a reason, or **Discuss** it in
 the linked conversation. Read his responses on your next wake:
 
