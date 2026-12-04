@@ -125,7 +125,17 @@ In any thread where Stoic has been enabled (`/stoic`, `$stoic`, or "use Stoic"),
 
 # Personal applications
 
-When building a personal web tool, viewer, or utility for Ronnie's own use (not a commercial product), publish it with `personal-applications` (read the `personal-applications` skill) instead of manually creating a custom `LaunchAgent` and adding a port-443 `tailscale serve` route:
-- Static HTML or static build: `personal-applications publish <identifier> <file-or-dir> --title "..." --summary "..."` (served on `https://rs-macbook-pro.tailffa31c.ts.net:8447` with built-in same-origin JSON state at `/api/applications/<identifier>/state`). Add `--expires YYYY-MM-DD` for a short-lived page; after that day the launcher archives it.
-- Local backend server: `personal-applications register <identifier> --port <port> --proxy --title "..."`.
-This automatically registers the application in Ronnie's phone PWA launcher while keeping agent-built apps isolated from Ribbon Field's origin on port 443.
+A personal application is a tool for the user only, in `/opt/projects/apps/<name>/`.
+Read the `personal-applications` skill before building one. It is done when
+`personal-applications check <name>` passes:
+
+- The repository is pushed to a private GitHub remote.
+- A static app is published with `personal-applications publish` (add
+  `--expires YYYY-MM-DD` for a page useful only until a date). An app with a
+  server runs under a LaunchAgent defined in the repository, answers HTTP, and is
+  listed in the launcher with `personal-applications register`. Never leave a server running
+  from a shell or `nohup`, and never add a port-443 `tailscale serve` route.
+- Dependencies are locked (`uv.lock`, `package-lock.json`); nothing runs on macOS's
+  built-in Python.
+- Runtime data lives in `~/.local/state/<name>/`, which the nightly backup
+  includes. The repository holds only source, dependencies and build output.

@@ -55,6 +55,13 @@ def build_parser() -> argparse.ArgumentParser:
     reg.add_argument("--category", default="service", help="Category label.")
     reg.add_argument("--pin", action="store_true", help="Pin to the top of the directory.")
     reg.add_argument("--thread-id", default=None, help="Originating session thread identifier.")
+    reg.add_argument("--repository", default=None,
+                     help="Application repository; defaults to the git repository containing the current directory under /opt/projects/apps.")
+
+    chk = subparsers.add_parser("check", help="Check applications against their definition of done.")
+    chk.add_argument("applications", nargs="*", help="Application names or paths under /opt/projects/apps (default: the current directory).")
+    chk.add_argument("--all", action="store_true", help="Check every application under /opt/projects/apps.")
+    chk.add_argument("--json", action="store_true", help="Print machine-readable results.")
 
     lst = subparsers.add_parser("list", help="List discovered and registered applications.")
     lst.add_argument("--json", action="store_true", help="Emit full catalog JSON.")
@@ -70,6 +77,17 @@ def build_parser() -> argparse.ArgumentParser:
         sub.add_argument("--public-url", default=None)
 
     return parser
+
+
+def current_application_repository() -> str | None:
+    """Return the application repository containing the current directory, if any."""
+    from application_check import application_directories, inside
+
+    current = Path.cwd().resolve()
+    for directory in application_directories():
+        if inside(current, directory):
+            return str(directory)
+    return None
 
 
 def format_urls(store: DirectoryStore, entry: dict) -> dict:
@@ -129,9 +147,20 @@ def main(argv: list[str] | None = None) -> int:
                 category=args.category,
                 pin=args.pin,
                 thread_id=args.thread_id,
+                repository=args.repository or current_application_repository(),
             )
             print(json.dumps({"application": entry, **format_urls(store, entry)}, indent=2, ensure_ascii=False))
             return 0
+
+        if args.command == "check":
+            from application_check import check_applications, format_report, report_dictionary
+
+            reports = check_applications(args.applications, every=args.all)
+            if args.json:
+                print(json.dumps([report_dictionary(report) for report in reports], indent=2))
+            else:
+                print("\n\n".join(format_report(report) for report in reports))
+            return 1 if any(report.status == "FAIL" for report in reports) else 0
 
         if args.command == "list":
             data = store.catalog(base_origin=store.saved_public_url() or f"http://127.0.0.1:{DEFAULT_PORT}", fresh=True)

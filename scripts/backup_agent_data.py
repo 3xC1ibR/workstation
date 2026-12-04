@@ -126,6 +126,15 @@ def default_roots():
     return list(dict.fromkeys(roots))
 
 
+def application_state_roots(applications=Path("/opt/projects/apps")):
+    """Runtime data of each personal application: ~/.local/state/<name> for every directory in apps/."""
+    state = Path.home() / ".local/state"
+    if not applications.is_dir():
+        return []
+    return [state / app.name for app in sorted(applications.iterdir())
+            if app.is_dir() and not app.name.startswith(".") and (state / app.name).is_dir()]
+
+
 def regular_files(roots):
     for root in roots:
         if root.is_file() and not root.is_symlink():
@@ -223,8 +232,15 @@ def restic_environment(config, state=STATE):
 
 def run(config, state, prepare_only=False):
     roots = [Path(p).expanduser().absolute() for p in config.get("sources", [])] or default_roots()
+    # Application data directories are discovered at run time so new applications need no configuration.
+    roots += [path for path in application_state_roots() if path not in roots]
     environment = None if prepare_only else restic_environment(config, state)
     roots, manifest = prepare(roots, state)
+    # Dependency trees inside application data (for example release copies) are reinstallable.
+    with (state / "exclusions.txt").open("a") as exclusions:
+        for root in application_state_roots():
+            prefix = "".join("\\" + char if char in "\\*?[]" else char for char in str(root))
+            exclusions.write(f"{prefix}/**/node_modules\n{prefix}/**/.venv\n")
     if prepare_only:
         return manifest
     binary = config.get("restic", "/opt/homebrew/bin/restic")

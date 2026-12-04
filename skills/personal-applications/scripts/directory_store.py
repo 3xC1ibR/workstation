@@ -476,6 +476,7 @@ class DirectoryStore:
                 "file_count": file_count,
                 "total_bytes": total_bytes,
                 "thread_id": thread_id or existing.get("thread_id"),
+                "source_path": str(source),
             }
             resolved_expiry = existing.get("expires_on") if expires_on is None else expires_on
             if resolved_expiry:
@@ -503,6 +504,7 @@ class DirectoryStore:
         category: str = "utility",
         pin: bool = False,
         thread_id: str | None = None,
+        repository: str | None = None,
     ) -> dict:
         identifier = validate_identifier(identifier)
         if not url and port is None:
@@ -538,6 +540,7 @@ class DirectoryStore:
                 "created_at": existing.get("created_at") or now,
                 "updated_at": now,
                 "thread_id": thread_id or existing.get("thread_id"),
+                "repository": repository or existing.get("repository"),
             }
             registry["applications"][identifier] = entry
             if pin:

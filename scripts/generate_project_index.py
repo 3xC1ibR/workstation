@@ -17,6 +17,7 @@ import os
 import plistlib
 import re
 import subprocess
+import sys
 from dataclasses import dataclass, field
 from datetime import datetime
 from pathlib import Path
@@ -80,6 +81,8 @@ class Entry:
     skills: list[str] = field(default_factory=list)
     services: list[str] = field(default_factory=list)
     addresses: list[str] = field(default_factory=list)
+    done: str = ""
+    last_opened: str = ""
 
 
 def github_repositories() -> dict[str, dict]:
@@ -257,6 +260,8 @@ def collect(root: Path) -> tuple[list[Entry], dict]:
         "Services pointing at missing paths": [],
         "Served addresses with nothing listening": [],
         "Services running from out/": [],
+        "Apps failing their definition of done": [],
+        "Apps unopened for 30 days": [],
     }
     container_titles = {name: title for name, title, _ in CONTAINERS}
     for child in sorted(root.iterdir(), key=lambda p: p.name.lower()):
@@ -332,7 +337,51 @@ def collect(root: Path) -> tuple[list[Entry], dict]:
         if manifest.is_file():
             listed = set(re.findall(r"^path:\s*(\S+)", manifest.read_text(errors="replace"), re.M))
         out_summary = {"runs": len(runs), "registered": sum(r in listed for r in runs)}
-    return entries, {"attention": attention, "skills": skills, "routes": routes, "out": out_summary}
+    usage_since = assess_applications(entries, attention)
+    return entries, {"attention": attention, "skills": skills, "routes": routes, "out": out_summary,
+                     "usage_since": usage_since}
+
+
+def assess_applications(entries: list[Entry], attention: dict[str, list[str]]) -> str:
+    """Run `personal-applications check` on every app and record launcher usage.
+
+    Returns the date launcher usage tracking began, the earliest recorded open.
+    """
+    scripts = Path("/opt/projects/workstation/skills/personal-applications/scripts")
+    if str(scripts) not in sys.path:
+        sys.path.insert(0, str(scripts))
+    try:
+        from application_check import check_applications
+
+        reports = check_applications(every=True)
+    except Exception as error:  # The index must still be written when a check cannot run.
+        attention["Apps failing their definition of done"].append(f"check could not run: {error}")
+        return ""
+    try:
+        registry = json.loads((HOME / ".local/state/personal-applications/registry.json").read_text())
+        opens = [p.get("last_opened_at") for p in registry.get("preferences", {}).values() if p.get("last_opened_at")]
+    except (OSError, ValueError):
+        opens = []
+    usage_since = min(opens)[:10] if opens else ""
+    now = datetime.now().astimezone()
+    tracked_long_enough = bool(usage_since) and (now - datetime.fromisoformat(min(opens))).days >= 30
+    by_path = {str(e.path): e for e in entries}
+    for report in reports:
+        entry = by_path.get(report.path)
+        failures = [c for c in report.checks if c.status == "FAIL"]
+        if entry:
+            entry.done = "pass" if report.status == "PASS" else (
+                "fails: " + ", ".join(c.name for c in failures) if failures else "warnings")
+            entry.last_opened = ((report.last_opened_at or "")[:10] or "never") if report.launcher_ids else "n/a"
+        for check in failures:
+            attention["Apps failing their definition of done"].append(
+                shorten(f"{report.name}: {check.name}: {check.detail}", 200))
+        if tracked_long_enough and report.launcher_ids:
+            last = report.last_opened_at
+            if not last or (now - datetime.fromisoformat(last)).days >= 30:
+                attention["Apps unopened for 30 days"].append(
+                    f"{report.name} (last opened {last[:10] if last else 'never'}; candidate for .dormant/)")
+    return usage_since
 
 
 
@@ -357,7 +406,17 @@ def render(root: Path, entries: list[Entry], extra: dict) -> str:
         lines += [f"## {category}", ""]
         if category in notes:
             lines += [notes[category], ""]
-        lines += ["| Path | Description | Repository | Last change | Runs as |", "|---|---|---|---|---|"]
+        applications = category == "Apps"
+        if applications:
+            lines += [
+                "Done is the result of `personal-applications check`. Last opened comes from the launcher"
+                + (f", which has recorded opens since {extra['usage_since']}." if extra.get("usage_since") else "."),
+                "",
+                "| Path | Description | Repository | Last change | Runs as | Done | Last opened |",
+                "|---|---|---|---|---|---|---|",
+            ]
+        else:
+            lines += ["| Path | Description | Repository | Last change | Runs as |", "|---|---|---|---|---|"]
         for e in group:
             runs_as = [
                 *(f"skill `{s}`" for s in sorted(e.skills)),
@@ -365,9 +424,10 @@ def render(root: Path, entries: list[Entry], extra: dict) -> str:
                 *(f"launchd {s}" for s in e.services),
             ]
             path = str(e.path.relative_to(root)) + ("/ (worktree)" if e.worktree else "/")
-            lines.append(
-                f"| `{path}` | {e.description} | {e.repository} | {e.last_change} | {'<br>'.join(runs_as)} |"
-            )
+            row = f"| `{path}` | {e.description} | {e.repository} | {e.last_change} | {'<br>'.join(runs_as)} |"
+            if applications:
+                row += f" {e.done} | {e.last_opened} |"
+            lines.append(row)
         lines.append("")
 
     lines += ["## Served addresses", "", "| Address | Source | Process |", "|---|---|---|"]

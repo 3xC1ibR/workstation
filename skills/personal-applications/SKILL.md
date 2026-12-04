@@ -1,6 +1,6 @@
 ---
 name: personal-applications
-description: Publish, register, host, and manage personal web applications on Ronnie's private tailnet directory (:8447) so they appear automatically in his phone PWA launcher on an isolated origin. Use whenever building or updating a personal tool, dashboard, viewer, or utility web application for Ronnie's own use, or when operating the personal application directory service.
+description: Publish, register, host, and manage personal web applications on Ronnie's private tailnet directory (:8447) so they appear automatically in his phone PWA launcher on an isolated origin. Use whenever building or updating a personal tool, dashboard, viewer, or utility web application for Ronnie's own use, when checking whether a personal application meets its definition of done (`personal-applications check`), or when operating the personal application directory service.
 ---
 
 # Personal Applications
@@ -9,9 +9,25 @@ Publish personal web applications through one atomic command so hosting and
 registration happen together on `https://rs-macbook-pro.tailffa31c.ts.net:8447`
 (an isolated origin dedicated to personal applications).
 
-Do **not** manually invent a custom `LaunchAgent` plist and a new `tailscale serve`
-path on port `443` for a personal single-user tool when this host can serve or
-proxy it.
+Do **not** add a new `tailscale serve` path on port `443` for a personal
+single-user tool; this host serves or proxies it. A tool with its own server
+still needs a LaunchAgent defined in its repository: registration lists the
+server in the launcher but does not start or supervise it.
+
+The definition of done is in the global agent instructions. Check it with:
+
+```sh
+personal-applications check <name>     # or a path; defaults to the current repository
+personal-applications check --all --json
+```
+
+The check reads live state and fails when the repository is not pushed to a
+private GitHub remote, a listening port is not run by a LaunchAgent (a port
+started by an agent session is a warning), a continuous LaunchAgent is not
+running, a dependency manifest has no lockfile, a process runs on macOS's
+built-in Python, a port does not answer HTTP, a port or registration is not in
+the launcher or points at another process, or runtime data sits inside the
+repository. `/opt/projects/INDEX.md` runs it daily for every application.
 
 ## Publish a static web application (default for single-file HTML or static builds)
 
@@ -98,6 +114,7 @@ Python or Node API), register it once:
 personal-applications register <identifier> --port 8820 --proxy \
   --title "Application Title" --summary "What it does"
 
+# --repository defaults to the application repository containing the current directory.
 # Or link an existing tailnet address directly
 personal-applications register <identifier> --url https://rs-macbook-pro.tailffa31c.ts.net/mandarin \
   --title "Mandarin Acquisition" --summary "Daily Mandarin practice" --pin

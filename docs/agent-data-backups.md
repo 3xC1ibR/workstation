@@ -24,6 +24,11 @@ included. Configured provider-home overrides are recognized when present in the
 job environment. A standalone Ribbon Field browser data root is included if it
 exists. Source symlinks are preserved, not followed.
 
+Each personal application's runtime data directory, `~/.local/state/<name>` for
+every repository in `/opt/projects/apps`, is added at run time, so a new
+application is backed up without configuration. `personal-applications check`
+reports an application whose data is not yet in a completed backup.
+
 Every detected SQLite database is copied through SQLite's online backup API.
 Its resulting schema is read to confirm that it opens. Restic checksums and
 encrypts the stored data; restore verification compares whole-file SHA-256
