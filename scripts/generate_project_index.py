@@ -53,7 +53,7 @@ CONTAINERS = [
 ]
 SPECIAL = {"out", "tmp", "secrets"}
 INACTIVE_CATEGORIES = {"Dormant", "Archived", "Third-party"}
-ALLOWED_TOP_LEVEL_FILES = {"AGENTS.md", "CLAUDE.md", "INDEX.md", ".DS_Store", ".ignore"}
+ALLOWED_TOP_LEVEL_FILES = {"INDEX.md", ".DS_Store", ".ignore"}
 SKIP_NAMES = {".DS_Store", ".git", "node_modules", "__pycache__", ".venv"}
 
 
@@ -341,7 +341,7 @@ def render(root: Path, entries: list[Entry], extra: dict) -> str:
         "# /opt/projects index",
         "",
         f"Generated {now} by `workstation/scripts/generate_project_index.py`. Do not edit",
-        "by hand; rerun the script. Placement rules are in `AGENTS.md`.",
+        "by hand; rerun the script. Placement rules are in `/opt/projects/workstation/instructions/AGENTS.md`.",
         "",
     ]
     order = [

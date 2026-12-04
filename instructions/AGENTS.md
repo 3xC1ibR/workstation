@@ -42,34 +42,29 @@ receipts outside Git.
 
 # Workspace layout
 
-On Walle, `/opt/projects` is sorted by who the work is for. Every agent follows
-this placement, whatever its working directory:
+On Walle, `/opt/projects` is sorted by who the work is for:
 
 - Top level: products for other people (agent-coord, stoic, canvas-browser, rig,
   forge, agent-coord-web, career, stoic-ios) and machine infrastructure (infra,
-  workstation, agent-daemon). Create nothing else at the top level.
-- `apps/<name>/`: tools for the user only, each with its own git repository and a
-  private GitHub remote (`gh repo create 3xC1ibR/<name> --private`).
+  workstation, agent-daemon). Create nothing else there.
+- `apps/<name>/`: tools for the user only, each its own repository with a private
+  GitHub remote.
 - `holdco/`: the business; its research goes in `holdco/research/`.
-- `skills/<name>/`: public skills, one public repository each (see Personal skills).
-- `experiments/`: ML experiments and evaluations only (a hypothesis, a protocol
-  and a result), not app prototypes.
-- `out/<subject>-<YYYY-MM-DD>/`: research outputs and run records, each with an
-  entry in `out/manifest.yaml`. Never create `output/`.
-- `.dormant/` (inactive over 30 days, nothing running), `.archive/` (S3 pointers),
-  `3rd-party/` (external clones), `tmp/` (scratch), `secrets/` (credentials; read
-  one only when a task needs it and never copy values into outputs).
+- `skills/<name>/`: public skills, one public repository each.
+- `experiments/`: ML experiments and evaluations only, not app prototypes.
+- `out/<subject>-<YYYY-MM-DD>/`: research outputs and run records, each listed in
+  `out/manifest.yaml`. Never create `output/`.
+- `.dormant/` inactive projects, `.archive/` S3 pointers, `3rd-party/` external
+  clones, `tmp/` scratch, `secrets/` credentials (read one only when a task needs
+  it; never copy values into outputs).
 
-Nothing runs from `out/`. A long-running service lives in its app's repository
-with a LaunchAgent. A page made for one event, trip or week is published from
-its `out/` run directory with `personal-applications publish --expires <last day>`
-(see Personal applications); never start a server or add a `tailscale serve`
-route for it.
+Nothing runs from `out/`: a service lives in its app's repository with a
+LaunchAgent, and a page for one event or week is published with
+`personal-applications publish --expires <last day>`.
 
-`/opt/projects/INDEX.md` is a generated catalog of every project with its path,
-repository, served address, launchd jobs and installed skills. Look up a project
-there before searching the disk. Before moving or removing a project, follow the
-procedure in `/opt/projects/AGENTS.md`.
+`/opt/projects/INDEX.md`, regenerated daily, lists every project's path,
+repository, served address, jobs and skills; look projects up there first. To
+move or remove a project, follow `/opt/projects/workstation/docs/project-moves.md`.
 
 # Relevant projects
 Keep this list up to date, it should serve as a quick look up so that when a user mentions a project, you know the path without having to look it up everytime. 
@@ -119,7 +114,7 @@ In any thread where Stoic has been enabled (`/stoic`, `$stoic`, or "use Stoic"),
 # Deployments and Git
 
 - for direct requests from the user: unless specified otherwise, you should always commit your changes to main and deploy your changes. 
-- clean up worktree directories when done. 
+- clean up worktree directories when done; create them under the repository's own `.worktrees/`, never at the top level of `/opt/projects`. 
 - deploy your changes through CI/CD, generally github. If a ci/cd deployment path does not exist or otherwise does not work, fix it yourself or delegate to an app agent. 
 
 # Personal applications
