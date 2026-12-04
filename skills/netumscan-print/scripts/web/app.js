@@ -55,6 +55,10 @@ const removePictureButton = element("remove-picture");
 const darkerButton = element("darker");
 const lighterButton = element("lighter");
 const checklistButton = element("checklist");
+const composer = element("composer");
+const formatButton = element("format");
+const textSettings = element("text-settings");
+const printLabel = element("print-label");
 const measurer = document.createElement("canvas").getContext("2d");
 
 let printer = { phase: "checking" };
@@ -535,7 +539,13 @@ async function loadPicture(blob, saved) {
 function showPicture() {
   if (thumbnail.src) URL.revokeObjectURL(thumbnail.src);
   pictureSettings.hidden = !picture;
+  thumbnail.hidden = !picture;
+  removePictureButton.hidden = !picture;
+  pictureInput.setAttribute("aria-label", picture ? "Replace picture" : "Add a picture");
+  element("attachment-label").textContent = picture ? "Replace" : "Picture";
+  note.placeholder = picture ? "Add a caption…" : "Write a note…";
   if (!picture) { thumbnail.removeAttribute("src"); return; }
+  element("brightness-value").textContent = picture.brightness > 0 ? `+${picture.brightness}` : String(picture.brightness).replace("-", "−");
   thumbnail.src = URL.createObjectURL(picture.blob);
   const style = controls.querySelector(`input[name="picture-style"][value="${picture.style}"]`);
   if (style) style.checked = true;
@@ -588,7 +598,7 @@ function describeLength(mm) {
 
 function fitNote() { // grow with the text between the CSS minimum and maximum heights
   note.style.height = "auto";
-  note.style.height = `${note.scrollHeight + 2}px`;
+  note.style.height = `${note.scrollHeight}px`;
 }
 
 function hasContent() {
@@ -666,10 +676,11 @@ function update() {
   const summary = printerSummary();
   const tooLong = rendered && rendered.mm + FEED_ALLOWANCE_MM > JOB_LIMIT_MM;
   printButton.disabled = sending || !rendered || summary.blocks || tooLong;
-  printButton.textContent = sending ? "Printing…" : DRY_RUN ? "Check (dry run)" : "Print";
+  printLabel.textContent = sending ? "Printing…" : DRY_RUN ? "Check (dry run)" : "Print";
   let message = { text: summary.text, tone: summary.tone };
-  if (notice) message = { text: notice.message, tone: notice.tone };
+  if (notice) message = { text: notice.message, tone: notice.state === "printed" ? "printed" : notice.tone };
   else if (tooLong) message = { text: `Too long for one print (${describeLength(rendered.mm)})`, tone: "error" };
+  else if (!rendered && summary.text === "Ready") message.text = "Ready when you add a note or picture";
   else if (rendered && !summary.tone) message.text += ` · ${describeLength(rendered.mm)}`;
   line.textContent = message.text;
   line.dataset.tone = message.tone || "";
@@ -817,7 +828,7 @@ async function reuse(entry) {
   showPicture();
   noteChanged();
   if (entry.picture && !picture) notice = { message: "The picture from that note is no longer saved.", tone: "error" };
-  window.scrollTo({ top: 0, behavior: "smooth" });
+  window.scrollTo({ top: 0, behavior: matchMedia("(prefers-reduced-motion: reduce)").matches ? "auto" : "smooth" });
 }
 
 function renderRecent() {
@@ -827,7 +838,11 @@ function renderRecent() {
     const item = document.createElement("li");
     const button = document.createElement("button");
     button.type = "button";
-    if (entry.picture) {
+    const snippet = document.createElement("span");
+    snippet.className = "snippet";
+    snippet.textContent = snippetOf(entry);
+    button.append(snippet);
+    if (entry.picture && entry.text.trim()) {
       const icon = document.createElementNS("http://www.w3.org/2000/svg", "svg");
       icon.setAttribute("viewBox", "0 0 20 20");
       icon.setAttribute("class", "recent-picture");
@@ -835,14 +850,11 @@ function renderRecent() {
       icon.innerHTML = '<rect x="2.5" y="4" width="15" height="12" rx="2"/><path d="M2.5 13.5l4-4 3.5 3.5 2.5-2.5 5 4.5"/>';
       button.append(icon);
     }
-    const snippet = document.createElement("span");
-    snippet.className = "snippet";
-    snippet.textContent = snippetOf(entry);
     const when = document.createElement("span");
     when.className = "when";
     when.textContent = describeWhen(entry);
     if (entry.state === "not_printed" || entry.state === "uncertain") when.dataset.tone = "error";
-    button.append(snippet, when);
+    button.append(when);
     button.addEventListener("click", () => reuse(entry));
     item.append(button);
     return item;
@@ -897,10 +909,39 @@ async function start() {
   prunePictures();
 }
 
+function setFormatting(open) {
+  textSettings.hidden = !open;
+  formatButton.setAttribute("aria-expanded", String(open));
+}
+
+window.addEventListener("resize", fitNote);
 note.addEventListener("input", noteChanged);
+note.addEventListener("focus", () => setFormatting(true));
+formatButton.addEventListener("click", () => setFormatting(textSettings.hidden));
+composer.addEventListener("keydown", (event) => {
+  if (event.key === "Escape" && !textSettings.hidden) {
+    setFormatting(false);
+    formatButton.focus();
+  }
+});
+// Keep the target under the finger until activation. Safari may blur the field
+// without focusing the button, and closing the settings would move that button.
+let pointerActivation = false;
+document.addEventListener("pointerdown", () => { pointerActivation = true; }, true);
+document.addEventListener("pointercancel", () => { pointerActivation = false; });
+document.addEventListener("pointerup", () => {
+  setTimeout(() => { pointerActivation = false; }, 0);
+});
+composer.addEventListener("focusout", (event) => {
+  if (!pointerActivation && !composer.contains(event.relatedTarget)) setFormatting(false);
+});
+document.addEventListener("click", (event) => {
+  pointerActivation = false;
+  if (!composer.contains(event.target)) setFormatting(false);
+});
 controls.addEventListener("change", (event) => {
   if (event.target.name === "picture-style") changePicture({ style: event.target.value });
-  else noteChanged();
+  else if (["face", "size", "align"].includes(event.target.name)) noteChanged();
 });
 controls.addEventListener("submit", (event) => event.preventDefault());
 pictureInput.addEventListener("change", () => {

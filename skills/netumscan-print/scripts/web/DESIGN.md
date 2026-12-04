@@ -22,7 +22,7 @@ This is a transient, single-purpose phone tool. You open it from the iPhone home
 - **Printer status:** ready, quiet hours, busy, a fault, unreachable, or this device not allowed.
 - **The line:** one line of text above the Print button, which carries every state, in this order:
   1. The last print's outcome. It stays until the note changes.
-  2. A reason the note can't print.
+  2. A reason the note can't print. An empty editor with a ready printer asks for a note or picture.
   3. The printer status followed by the note's length, as in "Ready · 31 mm".
   The page has no header, status dot or separate caption.
 - **Recent:** the last 15 notes sent from this device, stored in its `localStorage` (their pictures in IndexedDB). Tapping one loads it, picture included, into the editor. It never prints directly.
@@ -31,12 +31,18 @@ This is a transient, single-purpose phone tool. You open it from the iPhone home
 
 Tokens are defined in `app.css` `:root`, in a light set and a dark set. Neutrals are hue-free greys; Ronnie rejected tinted palettes. The only hue is `--danger`, used for errors only. The UI uses the system sans-serif. The typeface labels on the segmented control are set in their own faces.
 
+- `--page` is the work surface (#f2f2f2 light, #141414 dark). The composer and phone dock use `--surface` (#ffffff / #202020). Recent sits directly on the page. Paper uses `--paper` (#ffffff) with a `--paper-edge` hairline and a maximum display width of 304 px.
+- `--button`, `--button-edge` and `--button-ink` define the armed action. At night these are #545454, #808080 and #fafafa. `--disabled` is #262626 at night. Print has a 54 px minimum height.
+- `--related`, `--inset` and `--section` define 8, 16 and 24 px spacing. The phone gutter is 20 px. The composer has a 16 px radius, the segmented controls 8 px and the paper square corners.
+- Text sizes follow the device's root size. The editor uses 1.125 rem, Print and the Recent heading 1.0625 rem, controls and history .9375 rem, and metadata .8125 rem.
+- At 720 px the workspace and history occupy separate columns in a 3:2 ratio. The dock stays aligned with the workspace. Long history titles can wrap in the side column.
+
 ## Signature details
 
-- The preview is the printed strip itself: a 1-bit canvas on white with straight edges, because the printer's auto-cutter makes a straight cut. It has a hairline edge and a 1 px shadow, and stays white in dark mode because it is paper.
+- The preview is the printed strip itself: a 1-bit canvas on white with straight edges, because the printer's auto-cutter makes a straight cut. It has a hairline edge, and stays white in dark mode because it is paper.
 - Labels for the typeface choices are set in that typeface.
 - In dark mode the Print button is a dark grey fill with a light label, so the paper stays the only bright area at the bedside.
-- The note field grows with its text, between 104 px and 30% of the screen height.
+- The note field grows from one line to 30% of the viewport. A compact tool row holds text formatting, Checklist and the picture attachment. Formatting is available while editing and can be opened independently with Aa.
 
 ## Never
 
@@ -56,3 +62,5 @@ Tokens are defined in `app.css` `:root`, in a light set and a dark set. Neutrals
   - The caption contrast was raised (`--ink-3` #6b6b6b light, #9a9a9a dark).
   - The note field now grows with its text.
 - 2026-12-04: Pictures and lists. Ronnie wants to print "anything", and a phone screenshot is the universal way to capture anything; at 576 dots an iPhone screenshot's body text stays readable. The note field became a composer with two tools (Checklist and Picture); picture settings appear only while a picture is attached.
+
+- 2026-12-04: The phone follows the physical sequence of writing, proofing on paper and printing. A sheet contains the field and tools. Paper appears immediately below and collapses completely when empty. Its picture controls show the style and signed brightness offset. Recent uses unboxed rows aligned to one leading edge. At tablet width history sits beside the working column. A persistent dock carries the outcome and Print. Dark mode distinguishes armed and disabled fills, with a lighter boundary for the armed state.
