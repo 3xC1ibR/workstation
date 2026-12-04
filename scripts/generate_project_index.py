@@ -373,9 +373,9 @@ def assess_applications(entries: list[Entry], attention: dict[str, list[str]]) -
             entry.done = "pass" if report.status == "PASS" else (
                 "fails: " + ", ".join(c.name for c in failures) if failures else "warnings")
             entry.last_opened = ((report.last_opened_at or "")[:10] or "never") if report.launcher_ids else "n/a"
-        for check in failures:
-            attention["Apps failing their definition of done"].append(
-                shorten(f"{report.name}: {check.name}: {check.detail}", 200))
+        if failures:
+            attention["Apps failing their definition of done"].append(shorten(
+                f"{report.name}: " + "; ".join(f"{c.name}: {c.detail}" for c in failures), 240))
         if tracked_long_enough and report.launcher_ids:
             last = report.last_opened_at
             if not last or (now - datetime.fromisoformat(last)).days >= 30:
