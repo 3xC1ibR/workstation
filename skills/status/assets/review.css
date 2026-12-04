@@ -1133,3 +1133,15 @@ html[data-sheet="true"] .sheet section:first-of-type { margin-top: 0; padding-to
   .review .overview-standing .row .row-arrow { grid-column: 2; }
   .review .overview-standing .row .row-age { display: inline; }
 }
+
+.related-links {
+  position: relative;
+  grid-column: 1 / -1;
+  font-size: var(--meta);
+  overflow-wrap: anywhere;
+}
+.related-links a, .row.ask .row-meta a { position: relative; color: var(--accent); }
+
+@media (max-width: 640px) {
+  .related-links a, .row.ask .row-meta a { display: inline-flex; align-items: center; min-height: var(--touch-height); }
+}

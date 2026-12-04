@@ -1,4 +1,4 @@
-"""Read open asks from Ribbon Field without copying them into the Status store.
+"""Read asks from Ribbon Field without copying them into the Status store.
 
 Ribbon Field owns asks. This reader runs its command-line listing and keeps the
 result in memory; page refreshes read that copy while one background thread
@@ -18,7 +18,7 @@ import threading
 import time
 
 FIELDS = ("id", "kind", "blocking", "context", "unblocks", "effort_minutes", "link", "due_at", "session_id",
-          "created_at", "thread_title", "project_label", "cwd", "stale", "overdue", "thread_closed", "options", "resolutions")
+          "thread_id", "created_at", "thread_title", "project_label", "cwd", "stale", "overdue", "thread_closed", "options", "resolutions")
 TITLE_LIMIT = 140
 SENTENCE_END = re.compile(r"(?<=[.?!])\s+")
 
@@ -43,7 +43,7 @@ def command_path():
 
 
 def read_asks(command=None, timeout=8):
-    """Return {available, reason, asks}; asks are display records for open, unsnoozed asks."""
+    """Keep open, unsnoozed asks in the queue and other statuses in a separate history for detail pages."""
     command = command or command_path()
     if not command:
         return {"available": False, "reason": "Ribbon Field's command-line interface is not installed on this machine.", "asks": []}
@@ -51,7 +51,7 @@ def read_asks(command=None, timeout=8):
     for name in ("AGENT_COORD_SESSION_ID", "CODEX_THREAD_ID"):
         environment.pop(name, None)             # a read for the user, not on behalf of any agent session
     try:
-        completed = subprocess.run([command, "ask", "--list", "--all-sessions", "--status", "open"], capture_output=True,
+        completed = subprocess.run([command, "ask", "--list", "--all-sessions", "--status", "all"], capture_output=True,
                                    text=True, timeout=timeout, stdin=subprocess.DEVNULL, env=environment)
     except FileNotFoundError:
         return {"available": False, "reason": "Ribbon Field's command-line interface is not installed on this machine.", "asks": []}
@@ -69,17 +69,20 @@ def read_asks(command=None, timeout=8):
         listing = listing.get("asks", listing.get("result")) if isinstance(listing, dict) else listing
         if not isinstance(listing, list):
             raise ValueError("Unexpected listing")
-        asks = []
+        asks, history = [], []
         for record in listing:
-            if record.get("status", "open") != "open" or record.get("snoozed"):
-                continue
+            status = record.get("status", "open")
+            if status == "open" and record.get("snoozed"):
+                status = "snoozed"
             title, detail = title_and_detail(record["question"])
-            session = str(record["session_id"])
-            asks.append({**{field: record.get(field) for field in FIELDS}, "title": title, "detail": detail,
-                         "thread_link": "agentcoord://thread/" + session})
+            session = str(record.get("session_id") or record["thread_id"])
+            destination = asks if status == "open" else history
+            destination.append({"status": status, **{field: record.get(field) for field in FIELDS},
+                                "title": title, "detail": detail, "session_id": session,
+                                "thread_link": "agentcoord://thread/" + session})
     except (ValueError, KeyError, TypeError, AttributeError):
         return {"available": False, "reason": "Ribbon Field returned an asks listing this page cannot read.", "asks": []}
-    return {"available": True, "reason": None, "asks": asks}
+    return {"available": True, "reason": None, "asks": asks, "history": history}
 
 
 class AskReader:

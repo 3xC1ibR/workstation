@@ -367,6 +367,10 @@ class Deliveries:
                   "version_count": len(versions), "number": numbers[manifest["id"]], "latest": manifest["id"] == latest["id"],
                   "response_version_number": numbers.get(response["version"]) if response else None,
                   "first_received_at": versions[-1]["received_at"],
+                  "threads": sorted({thread for version in versions
+                                     for thread in (version["origin"].get("thread_id"),
+                                                    (version.get("thread") or "").removeprefix("agentcoord://thread/"))
+                                     if isinstance(thread, str) and thread}),
                   "surprisal_diff": surprisal_diff,
                   "versions": [{"id": version["id"], "received_at": version["received_at"]} for version in versions],
                   "document_state": self.states.summary(series) if any(version["interactive"] for version in versions) else None}

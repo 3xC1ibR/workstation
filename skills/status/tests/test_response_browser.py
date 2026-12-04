@@ -54,12 +54,14 @@ class ReviewPageBrowserTests(unittest.TestCase):
         temporary = tempfile.TemporaryDirectory()
         self.addCleanup(temporary.cleanup)
         self.root = Path(temporary.name)
-        self.server = make_server(self.root, 0, ask_reader=AskReader(lambda: {"available": True, "reason": None, "asks": [
+        self.asks = [
             {"id": 7, "session_id": "thread-a", "kind": "approval", "title": "Approve the payout", "blocking": True,
              "detail": "First paragraph.\n\nSecond paragraph with https://example.com/console and more.", "options": [],
              "resolutions": ["approved", "declined", "dismissed"],
              "unblocks": "Live payouts.", "created_at": "2026-11-22T09:00:00+00:00", "cwd": "/project", "thread_title": "Operator",
-             "thread_link": "agentcoord://thread/thread-a"}]}), ask_resolver=self.resolve, ask_replier=self.reply,
+             "thread_link": "agentcoord://thread/thread-a"}]
+        self.server = make_server(self.root, 0, ask_reader=AskReader(lambda: {"available": True, "reason": None, "asks": self.asks}),
+            ask_resolver=self.resolve, ask_replier=self.reply,
             message_sender=self.message)
         worker = threading.Thread(target=self.server.serve_forever, kwargs={"poll_interval": .01}, daemon=True)
         worker.start()
@@ -77,6 +79,92 @@ class ReviewPageBrowserTests(unittest.TestCase):
 
     def fits(self):
         self.assertTrue(self.page.evaluate("document.documentElement.scrollWidth <= innerWidth"))
+
+    def test_done_and_dismiss_keep_distinct_wire_outcomes(self):
+        item = publish_delivery({"title": "Payout audit", "summary": "Payouts reconciled."}, workspace="/project", root=self.root)
+        doc = document()
+        report = register(doc, render(doc), workspace="/project", root=self.root)
+        reports = StatusReports(self.root)
+        reports.triage(report, "absorb")
+        page = self.page
+        page.goto(self.origin + "/reports/" + report)
+        expect(page.locator("#operation-triage")).to_contain_text("Done")
+        page.goto(self.origin + "/deliveries/" + item)
+        done = page.get_by_role("button", name="Mark done", exact=True)
+        dismiss = page.get_by_role("button", name="Dismiss", exact=True)
+        expect(done).to_have_attribute("title", "Useful or resolved. No further action needed.")
+        expect(dismiss).to_have_attribute("title", "Reject this item or mark it as unhelpful.")
+        done.click()
+        expect(page.locator(".response-outcome")).to_contain_text("Done")
+        self.assertEqual(Deliveries(self.root).record(item)["response"]["type"], "absorbed")
+        page.goto(self.origin + "/?mode=all&view=done")
+        expect(page.locator("#mode-all .outcome-accepted")).to_have_text(["Done", "Done"])
+        command = [sys.executable, "-B", str(Path(__file__).resolve().parents[1] / "scripts" / "read_responses.py"),
+                   "--inbox", str(self.root), "--delivery", item]
+        saved = json.loads(subprocess.check_output(command))["deliveries"][0]
+        self.assertEqual((saved["status"], saved["response"]["type"]), ("absorbed", "absorbed"))
+        self.assertEqual(saved["history"][-1]["action"], "absorb")
+        page.goto(self.origin + "/deliveries/" + item)
+        page.get_by_role("button", name="Reopen").click()
+        dismiss.click()
+        expect(page.locator(".response-outcome")).to_contain_text("Dismissed")
+        self.assertEqual(Deliveries(self.root).record(item)["response"]["type"], "dismissed")
+
+    def test_read_context_and_return_to_the_exact_open_ask(self):
+        doc = document()
+        first = register(doc, render(doc), workspace="/ledger", operation="ledger", root=self.root)
+        latest_doc = {**doc, "title": "Latest payout audit"}
+        latest = register(latest_doc, render(latest_doc), workspace="/ledger", operation="ledger", root=self.root)
+        old = publish_delivery({"title": "Payout totals", "summary": "Original totals."},
+                               workspace="/ledger", thread_id="thread-a", root=self.root)
+        new = publish_delivery({"title": "Revised totals", "summary": "Corrected totals."},
+                               workspace="/ledger", replaces=old, thread_id="other-agent", root=self.root)
+        self.asks[0]["context"] = f"Read the audit ({self.origin}/reports/{first})."
+        self.asks.append({**self.asks[0], "id": 8, "title": "Unrelated question", "context": None, "session_id": "unrelated"})
+        page = self.page
+        for width in (390, 1280):
+            with self.subTest(width=width):
+                page.set_viewport_size({"width": width, "height": 844})
+                page.goto(self.origin + "/?mode=all")
+                row = page.locator('#asks [data-key="ask-7"]')
+                expect(page.locator('#asks [data-key="ask-8"] .related-links')).to_have_count(0)
+                expect(row.get_by_role("button").first).to_have_attribute("aria-expanded", "false")
+                row.get_by_role("link", name="Read report: Latest payout audit").click()
+                expect(page).to_have_url(self.origin + "/reports/" + latest)
+                page.locator("#operation-asks").get_by_role("link", name="Open ask").click()
+                expect(row.locator(".ask-toggle")).to_have_attribute("aria-expanded", "true")
+                expect(row.get_by_role("button", name="Approve", exact=True)).to_be_visible()
+                row.get_by_role("link", name="Read delivery: Revised totals").click()
+                expect(page.locator("h1")).to_have_text("Revised totals")
+                expect(page.locator(".version-history summary")).to_have_text("Version 2 of 2")
+                page.get_by_role("link", name="Approve the payout").click()
+                expect(row.locator(".ask-toggle")).to_have_attribute("aria-expanded", "true")
+                self.fits()
+                page.goto(self.origin + "/?mode=brief")
+                expect(page.locator(".overview-asks").get_by_role("link", name="Read delivery: Revised totals")).to_be_visible()
+        page.goto(self.origin + "/?mode=all")
+        page.locator(f'[data-key="delivery-{old}"]').get_by_role("link", name="Open ask: Approve the payout").click()
+        expect(page.locator('#asks [data-key="ask-7"] .ask-toggle')).to_have_attribute("aria-expanded", "true")
+        row = page.locator('#asks [data-key="ask-7"]')
+        row.locator(".ask-toggle").click()
+        page.locator(f'[data-key="delivery-{old}"]').get_by_role("link", name="Open ask: Approve the payout").click()
+        expect(row.locator(".ask-toggle")).to_have_attribute("aria-expanded", "true")
+        self.assertIsNone(Deliveries(self.root).record(new)["response"])
+        self.assertEqual(self.failures, [])
+
+    def test_missing_report_keeps_the_ask_actionable_and_external_link_available(self):
+        self.asks[0]["link"] = "https://example.com/payout"
+        self.asks[0]["context"] = "Old report " + self.origin + "/reports/" + "0" * 64
+        self.page.goto(self.origin + "/?mode=all#ask-7")
+        row = self.page.locator('#asks [data-key="ask-7"]')
+        expect(row.locator(".ask-toggle")).to_have_attribute("aria-expanded", "true")
+        expect(row.locator(".related-links, .ask-context a")).to_have_count(0)
+        expect(row.get_by_role("link", name=self.asks[0]["link"])).to_be_visible()
+        expect(row.get_by_role("button", name="Approve", exact=True)).to_be_visible()
+        row.locator(".ask-toggle").click()
+        self.page.goto(self.origin + "/?mode=all#ask-999")
+        expect(self.page.locator("#review-notice")).to_contain_text("This ask is no longer open.")
+        expect(row.locator(".ask-toggle")).to_have_attribute("aria-expanded", "false")
 
     def test_review_titles_keep_their_click_target_when_actions_appear(self):
         title = "Review the deployment readiness report and confirm the rollback plan"

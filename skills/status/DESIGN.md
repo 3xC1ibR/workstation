@@ -85,7 +85,10 @@ quiet inset surface. Phones read Needs you, Decisions, Explore, Standing in both
 visual and document order. Phone All has a sticky counted section index and one
 Filters disclosure for the themed native controls, with Clear when a filter is
 active.
-Ask titles always remain whole.
+Ask titles always remain whole. An Ask links to related reports and deliveries.
+Their pages show the related asks and their status, and open asks link directly
+to the response controls. Mark done closes useful or resolved work. Dismiss
+records that the work was rejected or unhelpful.
 
 ## Palette and typography
 
@@ -171,7 +174,7 @@ and their 1184 px breakpoint. Review workspace columns begin at 960 px.
   item in Everything, with quiet standing states disclosed and searchable.
 - **Completion:** a cleared queue says so and offers the remaining reads or
   Brief. Waiting holds Send & Hold items until a newer version arrives.
-  Later, Snooze, Absorb and Dismiss retain their established meanings; item
+  Later, Snooze, Mark done and Dismiss retain their established meanings; item
   actions offer Undo and restore the selected item. A 48 × 3 px rounded meter
   beside the tabular position tracks queue progress; the queue snaps to whole row
   starts and only exposes whole rows. Arrival uses opacity and 4 px translation
@@ -197,7 +200,7 @@ and their 1184 px breakpoint. Review workspace columns begin at 960 px.
   `Domain · Work type · ~Xm` metadata under the title. On phones the complete
   summary precedes the choices, with a Decision anchor beside the timestamp. The
   response panel offers `Approve` (or `Send` for a custom written response) plus quiet unified triage
-  actions (`Absorb`, `Later`, `Snooze`, `Dismiss`, `Discuss`). Response actions
+  actions (`Mark done`, `Later`, `Snooze`, `Dismiss`, `Discuss`). Response actions
   stay within reach in a fixed bottom strip while awaiting a response; the
   document has space below for the strip. Choices align to the first text line.
 
@@ -290,9 +293,9 @@ active packet preserves every passage. Background metadata may be disclosed.
 
 | Object | Key attributes | Actions | Appears in |
 |---|---|---|---|
-| Operation | title, latest summary, state, work_type, domain, impact, impact_note, deadline, read_minutes, effort_minutes, total_minutes, triage, decision count, needs-you count, origin, version count, unread, open asks | open, absorb, later, snooze, dismiss until next version, reopen | Review list, report page |
+| Operation | title, latest summary, state, work_type, domain, impact, impact_note, deadline, read_minutes, effort_minutes, total_minutes, triage, decision count, needs-you count, origin, version count, unread, open asks | open, mark done, later, snooze, dismiss until next version, reopen | Review list, report page |
 | Report version | state (with optional confidence), work_type, domain, impact, deadline, effort_minutes, decisions, needs-you, changes, notices, metrics, actions, sections, response fields | read, answer response fields, open another version | Report page |
-| Delivery | title, summary, work_type, domain, impact, impact_note, deadline, read_minutes, effort_minutes, total_minutes, recommended default, decision, reversibility, confidence, links, document, attachments, category, agent, key or series, latest version, version count, unread, triage/response | read, do it (default or an option), absorb, later, snooze, dismiss with a reason, discuss in Ribbon Field, reopen | Review list, delivery page |
+| Delivery | title, summary, work_type, domain, impact, impact_note, deadline, read_minutes, effort_minutes, total_minutes, recommended default, decision, reversibility, confidence, links, document, attachments, category, agent, key or series, latest version, version count, unread, triage/response | read, do it (default or an option), mark done, later, snooze, dismiss with a reason, discuss in Ribbon Field, reopen | Review list, delivery page |
 | Delivery version | one immutable publication of a delivery; number, received time | read, open another version; responses are given on the latest | Delivery page |
 | Interactive document | kind (retained document or address of an application), the item version it belongs to | use inside the item's page; follow its links in the same tab | Report page, delivery page |
 | Document state | the value the document saved, save time, revision, saving version | saved and loaded by the document through the page; read by agents | Not shown; `read_responses.py` |
@@ -309,7 +312,7 @@ active packet preserves every passage. Background metadata may be disclosed.
 | Propose | An interactive document suggesting a response that the owner confirms or ignores | submit, respond, record |
 | Delivery | Finished unrequested work handed to the owner | suggestion, notification |
 | Ask | Something an agent needs from the owner, kept in Ribbon Field | decision, question, task |
-| Absorb | Mark useful work as done/read without recording a negative signal | dismiss, archive |
+| Mark done | Close useful or resolved work that needs no further action | dismiss, archive |
 | Later | Move an interesting prototype or deep read to the Later reading list | bookmark, star |
 | Snooze | Hide from Open until a chosen wake time (or next version) | mute, delay |
 | Dismiss | Reject / remove from Open as not useful (negative signal to agents) | archive, delete |
@@ -320,7 +323,7 @@ active packet preserves every passage. Background metadata may be disclosed.
 ## States
 
 Empty, loading, failure, source-unavailable, earlier-version, snoozed, later,
-absorbed, dismissed, answered and accepted states remain explicit. Counts announce to
+Done, Dismissed, Answered and Accepted states remain explicit. Counts announce to
 assistive technology. Errors preserve unsaved text. Reversible actions offer
 Undo or Reopen. Reduced motion removes transitions; no information depends on
 animation.
