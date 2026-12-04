@@ -125,17 +125,24 @@ In any thread where Stoic has been enabled (`/stoic`, `$stoic`, or "use Stoic"),
 
 # Personal applications
 
-A personal application is a tool for the user only, in `/opt/projects/apps/<name>/`.
+A personal application is a tool the user keeps using, in `/opt/projects/apps/<name>/`.
 Read the `personal-applications` skill before building one. It is done when
 `personal-applications check <name>` passes:
 
 - The repository is pushed to a private GitHub remote.
-- A static app is published with `personal-applications publish` (add
-  `--expires YYYY-MM-DD` for a page useful only until a date). An app with a
-  server runs under a LaunchAgent defined in the repository, answers HTTP, and is
-  listed in the launcher with `personal-applications register`. Never leave a server running
-  from a shell or `nohup`, and never add a port-443 `tailscale serve` route.
+- A web app is in the launcher (the user's app hub): a static app is published
+  with `personal-applications publish`; an app with a server runs under a
+  LaunchAgent defined in the repository, answers HTTP, and is registered with
+  `personal-applications register`. Never leave a server running from a shell or
+  `nohup`, and never add a port-443 `tailscale serve` route.
 - Dependencies are locked (`uv.lock`, `package-lock.json`); nothing runs on macOS's
   built-in Python.
 - Runtime data lives in `~/.local/state/<name>/`, which the nightly backup
   includes. The repository holds only source, dependencies and build output.
+
+These rules exist so an app survives a restart, a lost laptop and a move, and so
+the user can find it. Judge how they fit each case: a native Mac app stays out of
+the launcher; a page for one event or week is an artifact in `out/`, not an app;
+an app the user has stopped using moves to `.dormant/`. When you decide a flagged
+rule does not apply, write the reason in the repository's `application.toml` and
+the check reports an exception instead of a failure.

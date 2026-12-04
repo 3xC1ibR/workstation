@@ -5,6 +5,14 @@ The definition lives in the global agent instructions
 (/opt/projects/workstation/instructions/AGENTS.md, "Personal applications").
 Every check reads live state: git, GitHub, launchd, listening sockets, HTTP,
 the application directory registry and the nightly backup record.
+
+An agent that decides a rule does not apply to an application records the
+reason in the repository's application.toml:
+
+    [exceptions]
+    launcher = "Native macOS application opened from the Dock."
+
+A WARN or FAIL from that check is then reported as EXEMPT with the reason.
 """
 from __future__ import annotations
 
@@ -51,13 +59,15 @@ DATA_SUFFIXES = (
     ".json", ".jsonl", ".ndjson", ".sqlite", ".sqlite3", ".db", ".csv", ".tsv", ".parquet",
     ".wav", ".mp3", ".m4a", ".flac", ".ogg", ".opus", ".npz", ".npy", ".pkl", ".pickle",
 )
+EXCEPTIONS_FILE = "application.toml"
+CHECK_NAMES = ("repository", "service", "runtime", "health", "launcher", "data")
 AGENT_PROCESS_PATTERN = re.compile(r"\b(codex|claude|kimi|gemini|muse|agent-coord|antigravity)\b", re.IGNORECASE)
 
 
 @dataclass
 class Finding:
     name: str
-    status: str  # PASS, WARN, FAIL or SKIP
+    status: str  # PASS, SKIP, EXEMPT (a recorded exception), WARN or FAIL
     detail: str
 
 
@@ -74,9 +84,19 @@ class ApplicationReport:
 
     def add(self, name: str, status: str, detail: str) -> None:
         self.checks.append(Finding(name, status, detail))
-        rank = {"PASS": 0, "SKIP": 0, "WARN": 1, "FAIL": 2}
+        rank = {"PASS": 0, "SKIP": 0, "EXEMPT": 0, "WARN": 1, "FAIL": 2}
         if rank[status] > rank[self.status]:
             self.status = status
+
+    def apply_exceptions(self, exceptions: dict[str, str]) -> None:
+        """Report WARN and FAIL findings of excepted checks as EXEMPT with the recorded reason."""
+        findings, self.checks, self.status = self.checks, [], "PASS"
+        for finding in findings:
+            reason = exceptions.get(finding.name)
+            if reason and finding.status in ("WARN", "FAIL"):
+                self.add(finding.name, "EXEMPT", f"{reason.strip()} (check found: {finding.detail})")
+            else:
+                self.add(finding.name, finding.status, finding.detail)
 
 
 def run(*arguments: str, timeout: int = 20, cwd: Path | None = None) -> tuple[int, str]:
@@ -332,6 +352,10 @@ def check_service(report: ApplicationReport, state: MachineState, directory: Pat
 
 
 def definition_in_repository(directory: Path, label: str) -> bool:
+    """True when a tracked file other than documentation names the job (a plist, template or generator)."""
+    code, output = run("git", "-C", str(directory), "grep", "-l", "-F", "-e", label, "--", ":(exclude)*.md")
+    if code == 0 and output:
+        return True
     for path in walk(directory, depth=3):
         if path.suffix in (".plist", ".template") or "launchd" in path.parts:
             try:
@@ -518,7 +542,34 @@ def check_application(directory: Path, state: MachineState) -> ApplicationReport
     check_health(report, listeners)
     check_launcher(report, state, directory, listeners)
     check_data(report, state, directory)
+    exceptions, problem = recorded_exceptions(directory)
+    report.apply_exceptions(exceptions)
+    if problem:
+        report.add("exceptions", "WARN", problem)
     return report
+
+
+def recorded_exceptions(directory: Path) -> tuple[dict[str, str], str | None]:
+    """Read [exceptions] from application.toml: check name -> the reason the rule does not apply."""
+    path = directory / EXCEPTIONS_FILE
+    if not path.is_file():
+        return {}, None
+    try:
+        import tomllib
+    except ImportError:
+        return {}, f"{EXCEPTIONS_FILE} needs Python 3.11 or later to read"
+    try:
+        exceptions = tomllib.loads(path.read_text()).get("exceptions", {})
+    except (OSError, ValueError) as error:
+        return {}, f"{EXCEPTIONS_FILE} cannot be read: {error}"
+    if not isinstance(exceptions, dict):
+        return {}, f"{EXCEPTIONS_FILE} [exceptions] must be a table of check names"
+    valid = {name: reason for name, reason in exceptions.items()
+             if name in CHECK_NAMES and isinstance(reason, str) and reason.strip()}
+    invalid = sorted(set(exceptions) - set(valid))
+    problem = (f"{EXCEPTIONS_FILE} ignores {', '.join(invalid)}: each key must be one of "
+               f"{', '.join(CHECK_NAMES)} with a written reason") if invalid else None
+    return valid, problem
 
 
 def check_applications(arguments: list[str] | None = None, *, every: bool = False) -> list[ApplicationReport]:
@@ -533,7 +584,7 @@ def check_applications(arguments: list[str] | None = None, *, every: bool = Fals
 def format_report(report: ApplicationReport) -> str:
     lines = [f"{report.name}  {report.status}"]
     for finding in report.checks:
-        lines.append(f"  {finding.status:4}  {finding.name:10}  {finding.detail}")
+        lines.append(f"  {finding.status:6}  {finding.name:10}  {finding.detail}")
     if report.last_opened_at:
         lines.append(f"        usage       opened {report.open_count} times, last {report.last_opened_at[:10]}")
     return "\n".join(lines)

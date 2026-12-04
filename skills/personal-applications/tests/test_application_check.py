@@ -111,6 +111,27 @@ class ApplicationCheckTests(unittest.TestCase):
         application_check.check_repository(report, self.app)
         self.assertEqual((report.status, report.checks[0].detail), ("FAIL", "not a git repository"))
 
+    def test_recorded_exception_reports_exempt_with_reason(self):
+        self.write("application.toml", '[exceptions]\nlauncher = "Native macOS application."\nsecurity = "x"\n')
+        exceptions, problem = application_check.recorded_exceptions(self.app)
+        self.assertEqual(exceptions, {"launcher": "Native macOS application."})
+        self.assertIn("ignores security", problem)
+        report = ApplicationReport("example", str(self.app))
+        report.add("launcher", "FAIL", "port 8801 is not listed in the launcher")
+        report.add("data", "WARN", "no state directory")
+        report.apply_exceptions(exceptions)
+        self.assertEqual(report.status, "WARN")
+        self.assertEqual(report.checks[0].status, "EXEMPT")
+        self.assertIn("Native macOS application. (check found: port 8801", report.checks[0].detail)
+
+    def test_job_definition_generated_by_tracked_source_counts_as_in_repository(self):
+        self.git("init", "-q")
+        self.write("README.md", "Runs as com.example.documented.")
+        self.write("scripts/install.sh", "LABEL=com.example.generated\n")
+        self.git("add", ".")
+        self.assertTrue(application_check.definition_in_repository(self.app, "com.example.generated"))
+        self.assertFalse(application_check.definition_in_repository(self.app, "com.example.documented"))
+
 
 if __name__ == "__main__":
     unittest.main()

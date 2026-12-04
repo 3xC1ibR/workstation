@@ -372,6 +372,9 @@ def assess_applications(entries: list[Entry], attention: dict[str, list[str]]) -
         if entry:
             entry.done = "pass" if report.status == "PASS" else (
                 "fails: " + ", ".join(c.name for c in failures) if failures else "warnings")
+            exempt = [c.name for c in report.checks if c.status == "EXEMPT"]
+            if exempt and not failures:
+                entry.done += f" (exception: {', '.join(exempt)})"
             entry.last_opened = ((report.last_opened_at or "")[:10] or "never") if report.launcher_ids else "n/a"
         if failures:
             attention["Apps failing their definition of done"].append(shorten(

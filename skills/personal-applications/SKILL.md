@@ -29,6 +29,23 @@ built-in Python, a port does not answer HTTP, a port or registration is not in
 the launcher or points at another process, or runtime data sits inside the
 repository. `/opt/projects/INDEX.md` runs it daily for every application.
 
+The check reports facts; deciding whether a rule fits an application is your
+judgment. A native Mac app or command-line tool has no launcher entry, and the
+check skips the launcher when nothing listens on a port. When a check flags
+something you have decided is right, record the decision in `application.toml`
+at the repository root. The check then reports `EXEMPT` with your reason, and
+INDEX shows it next to the result:
+
+```toml
+# Rules from the definition of done that do not apply here, and why.
+[exceptions]
+launcher = "Menu-bar app; its local port 8790 is an IPC socket for the Mac app, not a web page."
+```
+
+Keys are check names: `repository`, `service`, `runtime`, `health`, `launcher`,
+`data`. Fix the problem instead when the rule's purpose (restart survival,
+backup, findability) still applies.
+
 ## Publish a static web application (default for single-file HTML or static builds)
 
 ```sh
