@@ -220,6 +220,13 @@ class DirectoryStore:
         self._icon_cache: dict[str, tuple[float, bytes | None, str | None]] = {}
         # Hosted identifier -> (index.html mtime, icon source or None).
         self._hosted_icon_cache: dict[str, tuple[int, str | None]] = {}
+        # Last successfully discovered page title and icon source per application, persisted so a
+        # slow probe or a service restart never degrades labels and icons to path-derived fallbacks.
+        self._discovery_memory: dict[str, dict] = self._load_discovery_memory()
+        self._discovery_dirty = False
+        for application_id, remembered in self._discovery_memory.items():
+            if remembered.get("icon_source"):
+                self._icon_sources[application_id] = remembered["icon_source"]
 
     @property
     def registry_path(self) -> Path:
@@ -247,6 +254,47 @@ class DirectoryStore:
 
     def _save_registry(self, data: dict) -> None:
         atomic_write_json(self.registry_path, data)
+
+    @property
+    def discovery_memory_path(self) -> Path:
+        return self.root / "discovery.json"
+
+    def _load_discovery_memory(self) -> dict[str, dict]:
+        raw = read_json_or_default(self.discovery_memory_path, {})
+        if not isinstance(raw, dict):
+            return {}
+        return {
+            str(key): {field: str(value[field]) for field in ("title", "icon_source") if isinstance(value.get(field), str) and value[field]}
+            for key, value in raw.items()
+            if isinstance(value, dict)
+        }
+
+    def _remember_discovery(self, application_id: str, field: str, value: str) -> None:
+        with self._lock:
+            remembered = self._discovery_memory.setdefault(application_id, {})
+            if remembered.get(field) != value:
+                remembered[field] = value
+                self._discovery_dirty = True
+
+    def _discovered_title(self, application_id: str, probed_title: str | None) -> str | None:
+        """Return the probed page title, remembering it, or the last title that was successfully probed."""
+        if probed_title:
+            self._remember_discovery(application_id, "title", probed_title)
+            return probed_title
+        with self._lock:
+            return (self._discovery_memory.get(application_id) or {}).get("title")
+
+    def _persist_discovery_memory(self) -> None:
+        with self._lock:
+            if not self._discovery_dirty:
+                return
+            snapshot = {key: dict(value) for key, value in self._discovery_memory.items()}
+            self._discovery_dirty = False
+        try:
+            atomic_write_json(self.discovery_memory_path, snapshot)
+        except OSError:
+            with self._lock:
+                self._discovery_dirty = True
 
     def saved_public_url(self) -> str | None:
         config = read_json_or_default(self.service_dir / "configuration.json", {})
@@ -739,7 +787,7 @@ class DirectoryStore:
                     "id": identifier,
                     "source": "hosted",
                     "source_label": "Proxied service",
-                    "title": entry.get("title") or probe.get("title") or humanize_path_label(identifier),
+                    "title": entry.get("title") or self._discovered_title(identifier, probe.get("title")) or humanize_path_label(identifier),
                     "summary": entry.get("summary") or "",
                     "category": entry.get("category") or "service",
                     "url": launch_url,
@@ -764,7 +812,7 @@ class DirectoryStore:
                     "id": identifier,
                     "source": "tailnet_service",
                     "source_label": "Registered service",
-                    "title": entry.get("title") or probe.get("title") or humanize_path_label(identifier),
+                    "title": entry.get("title") or self._discovered_title(identifier, probe.get("title")) or humanize_path_label(identifier),
                     "summary": entry.get("summary") or "",
                     "category": entry.get("category") or "service",
                     "url": target_url,
@@ -785,7 +833,7 @@ class DirectoryStore:
             if norm_url in registered_urls or (norm_upstream and norm_upstream in registered_upstreams):
                 continue
             probe = probes.get(route["upstream"], {"reachable": False, "title": None})
-            discovered_title = probe.get("title") or route["title"]
+            discovered_title = self._discovered_title(route["id"], probe.get("title")) or route["title"]
             item = {
                 "id": route["id"],
                 "source": "tailnet_service",
@@ -829,6 +877,7 @@ class DirectoryStore:
 
         sort_by_activity_then_title(pinned)
         sort_by_activity_then_title(active)
+        self._persist_discovery_memory()
         inactive.sort(key=lambda entry: (0 if entry["archived"] else 1, entry.get("title", "").lower()))
 
         return {
@@ -918,6 +967,8 @@ class DirectoryStore:
                 source = self._icon_sources.get(item["id"])
             else:
                 self._icon_sources.pop(item["id"], None)
+        if source and sticky:
+            self._remember_discovery(item["id"], "icon_source", source)
         if source:
             item["icon_url"] = f"{base_origin}/api/icons/{quote(item['id'], safe='')}?v={self._icon_version(source)}"
         else:

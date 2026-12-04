@@ -238,6 +238,33 @@ class ApplicationIconTests(unittest.TestCase):
         refreshed = {item["id"]: item for item in store.catalog(fresh=True)["active"]}
         self.assertEqual(refreshed["tailnet:films"]["icon_url"], items["tailnet:films"]["icon_url"])
 
+    def test_discovered_titles_and_icons_survive_slow_probes_and_restarts(self):
+        fake_serve = {"Web": {"workstation.tailnet.ts.net:443": {"Handlers": {"/ramble": {"Proxy": "http://127.0.0.1:8791"}}}}}
+        healthy = {
+            "reachable": True,
+            "title": "Workspace · Ramble",
+            "icons": [{"rel": "apple-touch-icon", "href": "touch.png", "sizes": "", "type": ""}],
+        }
+        current = {"probe": healthy}
+
+        def probe(url: str) -> dict:
+            return current["probe"]
+
+        first = DirectoryStore(self.root, tailscale_reader=lambda: fake_serve, probe_fn=probe).catalog()["active"][0]
+        self.assertEqual(first["title"], "Workspace · Ramble")
+        self.assertIsNotNone(first["icon_url"])
+
+        # After a restart, a probe that times out before the page head arrives keeps the known title and icon.
+        current["probe"] = {"reachable": True, "title": None, "icons": []}
+        restarted = DirectoryStore(self.root, tailscale_reader=lambda: fake_serve, probe_fn=probe)
+        item = restarted.catalog()["active"][0]
+        self.assertEqual(item["title"], "Workspace · Ramble")
+        self.assertEqual(item["icon_url"], first["icon_url"])
+
+        # A later successful probe with a new title replaces the remembered one.
+        current["probe"] = {"reachable": True, "title": "Ramble", "icons": []}
+        self.assertEqual(restarted.catalog(fresh=True)["active"][0]["title"], "Ramble")
+
     def test_icon_endpoint_serves_sniffed_content_with_restrictive_policy(self):
         store = DirectoryStore(self.root, tailscale_reader=lambda: {})
         site = Path(self.tmp.name) / "site"
