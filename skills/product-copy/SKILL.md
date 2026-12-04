@@ -1,11 +1,11 @@
 ---
 name: product-copy
-description: Write or revise user-facing product copy, including landing pages, store listings, emails, app screens, error messages, lessons, and prompts that generate such text. Use for any product or organization when the text should sound natural and help readers decide or act. Not for agent status replies, READMEs or internal documents.
+description: Write or revise user-facing app and product copy, including app screens, controls, empty states, error messages, landing pages, store listings, emails, lessons, and prompts that generate such text. Use whenever building an app or writing or changing user-visible text in any application, product, or website so it sounds natural and helps readers decide or act. Not for agent status replies, READMEs, or internal documents.
 ---
 
 # Product copy
 
-Write user-facing product text in two passes: draft from the facts, then edit for the reader. Use the standard below for any product or organization. This skill is self-contained and requires no project files, external scripts, services or particular model.
+Write user-facing app and product text in two passes: draft from the facts, then edit for the reader. Use the standard below for any application, product, or organization. This skill is self-contained and requires no project files, external scripts, services or particular model.
 
 ## Procedure
 
