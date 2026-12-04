@@ -4,7 +4,7 @@ On 2026-10-30, Ronnie approved the physical sideways scroll test and asked: “t
 
 Article: **Characterizing Agentic Flooding of Government Services**, Chris Schmitz, Lewis Hammond, Alan Chan, arXiv 2608.16603v2, 19 August 2026, CC BY 4.0.
 
-Source: the complete previously verified HTML and restored source-PDF figures from `/opt/projects/playground/stoic-print-collection-2026-10-20/sources/22-flooding-clean.html`.
+Source: the complete previously verified HTML and restored source-PDF figures from `/opt/projects/.dormant/playground/stoic-print-collection-2026-10-20/sources/22-flooding-clean.html`.
 
 Runtime edition: `~/.local/state/phomemo-printer/article_editions/2026-10-30/government_services_scroll_9pt/`.
 

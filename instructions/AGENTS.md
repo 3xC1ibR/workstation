@@ -13,9 +13,12 @@ Be incredibly ambitious.
 
 # Personal skills
 
-Keep custom personal skills version-controlled in `/opt/projects/workstation/skills/<skill-name>/`, with a `SKILL.md` entrypoint and any supporting resources.
-Install each skill by symlinking `~/.agents/skills/<skill-name>` to that directory so the installed skill and version-controlled source stay in sync.
-When creating or updating a personal skill, edit the source in `workstation`, validate it, and commit only the relevant skill files. Preserve unrelated repository changes; push when requested or otherwise authorized.
+Keep each custom skill version-controlled with a `SKILL.md` entrypoint and any supporting resources, in one of three places:
+- A public skill gets its own public repository under `/opt/projects/skills/<repository>/`.
+- A skill that is the client of an app lives in that app's repository. The Status skill is an exception for now and stays in `workstation`.
+- Any other personal skill lives in `/opt/projects/workstation/skills/<skill-name>/`. The `workstation` repository is public.
+Install each skill by symlinking `~/.agents/skills/<skill-name>` to its source directory so the installed skill and version-controlled source stay in sync.
+When creating or updating a skill, edit the source, validate it, and commit only the relevant skill files. Preserve unrelated repository changes; push when requested or otherwise authorized.
 Keep generated runtime state, logs, and credentials outside the skill source and repository. Bundled and plugin-managed skills remain managed by their providers.
 
 
@@ -36,6 +39,13 @@ deletions to S3 or expire referenced archives. Manage the bucket through
 `/opt/projects/infra/walle-backups/terraform/`. Keep credentials and runtime
 receipts outside Git.
 
+
+# Workspace layout
+
+`/opt/projects/AGENTS.md` defines where projects, apps, skills and outputs belong.
+`/opt/projects/INDEX.md` is a generated catalog of every project with its path,
+repository, served address, launchd jobs and installed skills. Look up a project
+there before searching the disk.
 
 # Relevant projects
 Keep this list up to date, it should serve as a quick look up so that when a user mentions a project, you know the path without having to look it up everytime. 

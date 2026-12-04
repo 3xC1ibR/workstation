@@ -10,7 +10,7 @@ Selected: **Characterizing Agentic Flooding of Government Services**, Chris Schm
 - This is a standalone research article about public-service demand and government responses, rather than a setup guide or API reference.
 - It was already in the earlier FedEx packet. That was disclosed before submission; no bookmark read/archive state or prior `#printed` note was changed.
 - The original publisher PDF is Letter portrait, 17 pages, with 10 pt body text. Preserving its layout keeps all figures and tables intact and consumes about 4.75 metres of roll paper. The publisher's margins are retained.
-- The exact source snapshot was previously verified for the FedEx collection at `/opt/projects/playground/stoic-print-collection-2026-10-20/sources/22-flooding-original.pdf`.
+- The exact source snapshot was previously verified for the FedEx collection at `/opt/projects/.dormant/playground/stoic-print-collection-2026-10-20/sources/22-flooding-original.pdf`.
 - This print edition and its submission receipt are stored under `~/.local/state/phomemo-printer/article_editions/2026-10-30/government_services_article/`.
 - Submitted once as `M832D-Q769-2` at 13:34:45 CDT. The printer accepted the job and reported page progress. The runtime manifest and receipt retain its eventual completion state; physical print quality is recorded only after a user observation.
 - The user requested cancellation while printing. CUPS confirmed `canceled` at 13:40:34 CDT, with 8 of the planned 17 pages reported completed. Do not resume or reprint this canceled article without a new request.

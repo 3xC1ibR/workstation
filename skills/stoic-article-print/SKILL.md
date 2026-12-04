@@ -7,7 +7,7 @@ description: Select bookmarked articles from Stoic and prepare readable, complet
 
 Turn the user's selected Stoic bookmarks, or an authorized curated selection, into readable print editions for the Phomemo M832D. Use `phomemo-print` for live printer inspection and physical submission, and the PDF skill for PDF creation and visual verification. Preparing an edition does not itself authorize printing it.
 
-This skill is the article workflow. It does not submit FedEx orders. Its selection preferences were carried forward from `/opt/projects/playground/stoic-print-collection-2026-10-20/RUNBOOK.md`, sections “Choose bookmarks that work as printed reading,” “Mark completed collections in Stoic,” and “Printing requirements.” The earlier three-article FedEx collection was already ordered and marked `#printed`; leave it unchanged.
+This skill is the article workflow. It does not submit FedEx orders. Its selection preferences were carried forward from `/opt/projects/.dormant/playground/stoic-print-collection-2026-10-20/RUNBOOK.md`, sections “Choose bookmarks that work as printed reading,” “Mark completed collections in Stoic,” and “Printing requirements.” The earlier three-article FedEx collection was already ordered and marked `#printed`; leave it unchanged.
 
 ## Retrieve context and bookmarks
 
