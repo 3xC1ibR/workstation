@@ -152,3 +152,24 @@ The NS8360L now hangs off a Raspberry Pi Zero W at the bedside. That Pi runs `sc
 - Job records are in `/var/lib/netumscan-print-server/` (`jobs.jsonl` plus one directory per job).
 
 **Updates:** redeploy with `deploy/deploy_print_server.sh`. It is not yet run by CI; that needs a Tailscale OAuth client stored as a repository secret.
+
+## Phone page (2026-12-04)
+
+The print server also serves a phone page at `http://bedside-printer.tailffa31c.ts.net:8631/`. It is pinned in the personal applications launcher as **Bedside Printer** (`personal-applications` identifier `bedside-printer`).
+- **What it does:** you type a note and choose a typeface (Plain, Cute or Typewriter), a size (24, 32, 44 or 64 dots) and an alignment.
+- **Rendering:** the browser renders the note into the exact 576-dot, 1-bit PNG it then posts as `kind=image`, so the preview is what prints. Text is thresholded; emoji colours are Atkinson-dithered.
+- **Sender:** the request comes straight from the phone, so `tailscale whois` names `iphone-15-pro`. Quiet hours, length limits and the paper budget apply as for every other sender.
+- **Lost connection:** the page asks `GET /v1/jobs/{id}` and never resubmits.
+
+**Files:**
+- Source: `scripts/web/`, served from the fixed list `WEB_FILES` in `print_server.py`. The page needs no sender check; printing still checks.
+- Content Security Policy: `script-src 'self'`, with no inline script.
+- Drafts and the 15 most recent notes are kept in the phone's `localStorage` only.
+
+**HTTP, not HTTPS:** tailnet traffic is already WireGuard-encrypted. HTTPS would mean `tailscale serve`, which hides the phone's address behind loopback and so its identity, or `tailscale cert` with renewal.
+
+**Verified 2026-12-04:**
+- Chromium with iPhone 15 Pro emulation drove the page against a local server with a simulated printer: print, quiet-hours refusal, recent-note reuse, an 887 mm long note, and dark mode. A temporary Playwright environment was used.
+- Headless WebKit segfaults on this Mac (macOS 26).
+- Deployed as server version `2026-12-04.1`; the page loads over the tailnet.
+- The first physical print from the phone was still pending at the time of this record.

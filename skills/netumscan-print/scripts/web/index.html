@@ -1,0 +1,64 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="color-scheme" content="light dark">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-title" content="Printer">
+  <meta name="apple-mobile-web-app-status-bar-style" content="default">
+  <meta name="theme-color" content="#f2f2f2" media="(prefers-color-scheme: light)">
+  <meta name="theme-color" content="#141414" media="(prefers-color-scheme: dark)">
+  <link rel="apple-touch-icon" href="/apple-touch-icon.png">
+  <link rel="manifest" href="/manifest.webmanifest">
+  <link rel="stylesheet" href="/app.css">
+  <title>Bedside Printer</title>
+</head>
+<body>
+  <div class="app">
+    <h1 class="visually-hidden">Bedside printer</h1>
+    <label class="visually-hidden" for="note">Note to print</label>
+    <textarea id="note" rows="5" placeholder="Write something to print" autocapitalize="sentences" spellcheck="true"></textarea>
+
+    <form class="controls" id="controls">
+      <fieldset class="segmented" aria-label="Typeface">
+        <label><input type="radio" name="face" value="plain" checked><span class="face-plain">Plain</span></label>
+        <label><input type="radio" name="face" value="cute"><span class="face-cute">Cute</span></label>
+        <label><input type="radio" name="face" value="typewriter"><span class="face-typewriter">Typewriter</span></label>
+      </fieldset>
+      <div class="row">
+        <fieldset class="segmented" aria-label="Size">
+          <label><input type="radio" name="size" value="S"><span>S</span></label>
+          <label><input type="radio" name="size" value="M" checked><span>M</span></label>
+          <label><input type="radio" name="size" value="L"><span>L</span></label>
+          <label><input type="radio" name="size" value="XL"><span>XL</span></label>
+        </fieldset>
+        <fieldset class="segmented segmented-icons" aria-label="Alignment">
+          <label><input type="radio" name="align" value="left" aria-label="Align left">
+            <span><svg viewBox="0 0 20 20" aria-hidden="true"><path d="M3 5h14M3 10h9M3 15h12"/></svg></span></label>
+          <label><input type="radio" name="align" value="center" checked aria-label="Center">
+            <span><svg viewBox="0 0 20 20" aria-hidden="true"><path d="M3 5h14M5.5 10h9M4 15h12"/></svg></span></label>
+        </fieldset>
+      </div>
+    </form>
+
+    <section class="preview" aria-label="Print preview">
+      <canvas class="paper" id="preview" hidden></canvas>
+    </section>
+
+    <section class="recent" id="recent" hidden>
+      <h2>Recent</h2>
+      <ul id="recent-list"></ul>
+    </section>
+  </div>
+
+  <footer class="dock">
+    <div class="dock-inner">
+      <p class="line" id="line" role="status" aria-live="polite">Checking the printer…</p>
+      <button class="print" id="print" type="button" disabled>Print</button>
+    </div>
+  </footer>
+  <script src="/app.js"></script>
+</body>
+</html>

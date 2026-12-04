@@ -37,6 +37,8 @@ The client still prepares and saves the local preview and record. It sends only 
 
 A repeated `Job-Id` returns the original record and never prints again. If a response is lost, the client asks `GET /v1/jobs/{id}` and does not resubmit. Refusals and an unreachable server leave the local record `not_submitted`.
 
+**Phone page.** `http://bedside-printer.tailffa31c.ts.net:8631/` (in the personal applications launcher as **Bedside Printer**) prints typed notes from any allowlisted device. The page renders the note in the browser into the exact 1-bit PNG it sends, so its preview is the print. Source: `scripts/web/`.
+
 Deploy or update the server with `deploy/deploy_print_server.sh [host]` (SSH as a user with sudo on the Pi). Edit the live configuration on the device and restart `netumscan-print-server`. The plan, rollout and measurements are in `/opt/projects/out/proactive-2026-11-23-gemini/morning-edition/hardware_bom.md`.
 
 Text, file, and image commands prepare and preview only. For a user-authorized physical print, add `--submit`. Each submission prints one copy, feeds to the cutter, and requests one partial cut. `--test` prepares a short calibration strip; it also needs `--submit` to print. Ronnie intends this printer for experimental artifacts, not sales receipts.

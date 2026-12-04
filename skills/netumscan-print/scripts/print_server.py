@@ -26,7 +26,7 @@ from zoneinfo import ZoneInfo
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import print_receipt as helper  # noqa: E402
 
-VERSION = "2026-12-03.1"
+VERSION = "2026-12-04.1"
 JOB_ID_PATTERN = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{7,79}$")
 MAXIMUM_BODY_BYTES = 16 * 1024 * 1024
 TAILNET_NETWORKS = (ipaddress.ip_network("100.64.0.0/10"), ipaddress.ip_network("fd7a:115c:a1e0::/48"))
@@ -38,6 +38,18 @@ FEED_ALLOWANCE_MM = 12.0
 CALIBRATION_LENGTH_MM = 70.0
 WHOIS_CACHE_SECONDS = 60
 PRINT_LOCK_WAIT_SECONDS = 600
+WEB_DIRECTORY = Path(__file__).resolve().parent / "web"
+# The phone page and its assets. Only these fixed names are served; no path is read from the request.
+WEB_FILES = {
+    "/": ("index.html", "text/html; charset=utf-8"),
+    "/app.css": ("app.css", "text/css; charset=utf-8"),
+    "/app.js": ("app.js", "text/javascript; charset=utf-8"),
+    "/manifest.webmanifest": ("manifest.webmanifest", "application/manifest+json"),
+    "/apple-touch-icon.png": ("apple-touch-icon.png", "image/png"),
+}
+CONTENT_SECURITY_POLICY = ("default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' blob: data:; "
+                           "connect-src 'self'; manifest-src 'self'; base-uri 'none'; form-action 'none'; "
+                           "frame-ancestors 'none'")
 
 DEFAULT_CONFIGURATION = {
     "port": helper.SERVER_PORT,
@@ -313,6 +325,22 @@ def make_handler(service):
             self.send_response(status)
             self.send_header("Content-Type", "application/json")
             self.send_header("Content-Length", str(len(body)))
+            self.send_header("Cache-Control", "no-store")
+            self.end_headers()
+            self.wfile.write(body)
+
+        def send_page_file(self, name, content_type):
+            try:
+                body = (WEB_DIRECTORY / name).read_bytes()
+            except FileNotFoundError:
+                return self.send_json(HTTPStatus.NOT_FOUND, {"error": "The page is not installed.", "code": "not_found"})
+            self.send_response(HTTPStatus.OK)
+            self.send_header("Content-Type", content_type)
+            self.send_header("Content-Length", str(len(body)))
+            self.send_header("Cache-Control", "no-cache")
+            self.send_header("Content-Security-Policy", CONTENT_SECURITY_POLICY)
+            self.send_header("X-Content-Type-Options", "nosniff")
+            self.send_header("Referrer-Policy", "no-referrer")
             self.end_headers()
             self.wfile.write(body)
 
@@ -323,6 +351,8 @@ def make_handler(service):
             path = urlsplit(self.path).path
             if path == "/v1/health":
                 return self.send_json(HTTPStatus.OK, {"ok": True, "server_version": VERSION})
+            if path in WEB_FILES:  # the page itself is harmless; printing still checks the sender
+                return self.send_page_file(*WEB_FILES[path])
             try:
                 sender = service.identify(self.client_address[0])
             except JobError as error:

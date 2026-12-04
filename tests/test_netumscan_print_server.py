@@ -186,3 +186,29 @@ def test_unreachable_server_is_not_submitted(tmp_path, monkeypatch):
     with pytest.raises(RuntimeError, match="unreachable"):
         print_receipt.main()
     assert json.loads((job / "receipt.json").read_text())["state"] == "not_submitted"
+
+
+def test_phone_page_is_served_but_printing_still_checks_the_sender(tmp_path):
+    import urllib.error
+    import urllib.request
+    service = make_service(tmp_path, senders={})  # not even loopback may print
+    server = print_server.ThreadingHTTPServer(("127.0.0.1", 0), print_server.make_handler(service))
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    base = f"http://127.0.0.1:{server.server_address[1]}"
+    try:
+        with urllib.request.urlopen(base + "/") as response:
+            assert response.headers["Content-Type"].startswith("text/html")
+            assert "script-src 'self'" in response.headers["Content-Security-Policy"]
+            page = response.read().decode()
+        assert '<script src="/app.js">' in page
+        for path, kind in (("/app.js", "text/javascript"), ("/app.css", "text/css"),
+                           ("/manifest.webmanifest", "application/manifest+json"), ("/apple-touch-icon.png", "image/png")):
+            with urllib.request.urlopen(base + path) as response:
+                assert response.headers["Content-Type"].startswith(kind) and response.read()
+        for path, code in (("/v1/status", 403), ("/print_server.py", 403), ("/web/../print_server.py", 403)):
+            with pytest.raises(urllib.error.HTTPError) as error:
+                urllib.request.urlopen(base + path)
+            assert error.value.code == code
+            assert error.value.headers["Cache-Control"] == "no-store"
+    finally:
+        server.shutdown()

@@ -18,6 +18,9 @@ id netumscan-print >/dev/null 2>&1 \
 
 install -d -m 0755 /opt/netumscan-print-server
 install -m 0644 "$stage/print_receipt.py" "$stage/print_server.py" /opt/netumscan-print-server/
+install -d -m 0755 /opt/netumscan-print-server/web
+install -m 0644 "$stage"/web/index.html "$stage"/web/app.css "$stage"/web/app.js \
+  "$stage"/web/manifest.webmanifest "$stage"/web/apple-touch-icon.png /opt/netumscan-print-server/web/
 
 install -m 0644 "$stage/60-netumscan-printer.rules" /etc/udev/rules.d/60-netumscan-printer.rules
 install -m 0644 "$stage/netumscan-usblp-blacklist.conf" /etc/modprobe.d/netumscan-usblp-blacklist.conf

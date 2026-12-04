@@ -9,4 +9,5 @@ scp -q "$skill/scripts/print_receipt.py" "$skill/scripts/print_server.py" \
   "$skill/deploy/install_print_server.sh" "$skill/deploy/netumscan-print-server.service" \
   "$skill/deploy/60-netumscan-printer.rules" "$skill/deploy/netumscan-usblp-blacklist.conf" \
   "$skill/deploy/print-server-configuration.json" "$host:$stage/"
+scp -q -r "$skill/scripts/web" "$host:$stage/"
 ssh "$host" "sudo bash '$stage/install_print_server.sh' && rm -rf '$stage'"
