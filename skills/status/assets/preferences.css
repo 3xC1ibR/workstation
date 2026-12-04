@@ -1,0 +1,38 @@
+.preferences nav { margin-bottom: var(--space-5); }
+.preferences header { border-bottom: var(--stroke) solid var(--rule-strong); padding-bottom: var(--space-5); }
+.preferences header p { margin-top: var(--space-2); color: var(--ink-secondary); }
+#sections { display: grid; grid-template-columns: minmax(0, 5fr) minmax(0, 7fr); gap: var(--gutter); }
+.preferences [hidden], .preferences #sections[hidden], .preferences #jump[hidden] { display: none; }
+.preferences #message:not(:empty) { margin-block: var(--space-3); }
+.preferences section { min-width: 0; }
+.preferences .section-head { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; min-height: var(--touch-height); gap: var(--space-2); margin-top: var(--space-5); }
+.preferences h2 { font-size: var(--section-title); font-weight: var(--display-weight); }
+.preference-record { padding-block: var(--space-4); border-top: var(--stroke) solid var(--rule); display: grid; gap: var(--space-2); overflow-wrap: anywhere; }
+.preference-record h3 { font-size: var(--reading); font-weight: var(--weight-strong); }
+.preference-record .scope { color: var(--ink-tertiary); font-size: var(--meta); }
+.preference-record p, .preference-record h3 { white-space: pre-line; }
+.preference-record details, .profiles { border: 0; }
+.preferences summary { font-size: var(--utility-text); gap: var(--space-2); justify-content: start; font-weight: var(--weight-medium); padding: 0; min-height: var(--control-height); }
+.preference-record .references { border-left: var(--stroke) solid var(--rule-strong); padding-left: var(--space-3); display: grid; gap: var(--space-2); }
+.preference-record ul { padding-left: var(--space-4); margin: 0; }
+.preference-record .references, .preferences .profiles p, .preferences .empty, .proposal-hint, .preference-record .condition { color: var(--ink-secondary); font-size: var(--table); }
+.preferences .proposal-hint { margin-bottom: var(--space-3); }
+.preferences .empty { padding-block: var(--space-3); }
+.preferences .profiles { margin-top: var(--space-5); border-top: var(--stroke) solid var(--rule); padding-top: var(--space-2); }
+.preference-actions { display: flex; flex-wrap: wrap; gap: var(--space-2); }
+.preference-editor { padding-block: var(--space-4); display: grid; gap: var(--space-3); }
+.preference-editor label { display: block; font-weight: var(--weight-strong); font-size: var(--table); }
+.preference-editor label span { color: var(--ink-tertiary); font-weight: var(--weight-regular); }
+.preference-editor :is(select,input,textarea) { display: block; margin-top: var(--space-1); font-weight: var(--weight-regular); }
+@media (max-width: 760px) {
+  #sections { grid-template-columns: minmax(0,1fr); gap: var(--space-3); }
+  .preferences nav { margin-bottom: var(--space-3); }
+  .preferences .section-head { margin-top: var(--space-4); }
+  .preferences .profiles { margin-top: var(--space-2); }
+  .preferences h2 { font-size: var(--workspace-heading); }
+}
+
+.preferences #jump { display: none; }
+@media (max-width: 760px) {
+  .preferences #jump { display: inline-flex; min-height: var(--touch-height); align-items: center; font-size: var(--table); }
+}

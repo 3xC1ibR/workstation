@@ -118,7 +118,8 @@ margin column and the two-column Brief and All begin at 1184 px.
 ## Layout and hierarchy
 
 - **Desk:** 1280 px container (`--desk-width`). The header is one row: the
-  name, the three places as underlined text tabs, search, notifications. The
+  name, the three places as underlined text tabs, search, notifications,
+  preferences. The
   queue's size sits beside Triage on every screen, at the label's size on its
   baseline, so the tab never changes width between places.
 - **Queue toolbar:** one row. The native Queue selector (Decisions & asks,
@@ -369,7 +370,16 @@ assistive technology. Errors preserve unsaved text. Reversible actions offer
 Undo or Reopen. Reduced motion removes transitions; no information depends on
 animation.
 
+## Report preferences
+
+Preferences opens from the review header. Active instructions are editable in place. Proposed instructions show the applicable scope and condition, with supporting evidence and counterevidence in one disclosure. Accepting a proposal preserves its evidence. Wide screens place the active list beside proposals. Phones read active instructions first.
+
 ## Decision record
+
+- 2026-12-08: Preferences opens from a sliders glyph after Notifications in
+  the review header, with the same size, colour and hover as that button, so
+  the header gains no new surface. Inferred preferences stay proposals: they
+  take effect only after the owner selects Accept on the Preferences page.
 
 - 2026-12-08: Unpaired asks and selected-text messages offer pairing in place,
   because Home Screen PWAs and in-app browser sheets have no editable address

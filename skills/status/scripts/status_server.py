@@ -25,6 +25,7 @@ import interactive_documents
 import lifecycle_sync
 from register_status import inbox_directory
 from response_access import response_key
+import read_preferences
 import review_pages
 from status_notifications import StatusNotificationMonitor
 
@@ -41,19 +42,21 @@ ASSETS = Path(__file__).resolve().parents[1] / "assets"
 SERVICE = "workstation-status"
 LABEL = "com.workstation.status"
 DEFAULT_PORT = 8766
-VERSION = 7
+VERSION = 8
 FEEDBACK_ORIGIN = "https://rs-macbook-pro.tailffa31c.ts.net:8447"
 FEEDBACK_SCRIPT = (f'<script src="{FEEDBACK_ORIGIN}/sdk/feedback.js" data-application="status" defer></script>').encode("utf-8")
 PAGE_CSP = (f"default-src 'none'; script-src 'self' {FEEDBACK_ORIGIN}; style-src 'self' {FEEDBACK_ORIGIN}; connect-src 'self'; img-src data:; "
             "base-uri 'none'; form-action 'none'; frame-ancestors 'none'")
-FILES = {"/tokens.css": "text/css", "/style.css": "text/css", "/review.css": "text/css", "/review_workspace.css": "text/css",
+FILES = {"/preferences.js": "text/javascript", "/preferences.css": "text/css",
+         "/tokens.css": "text/css", "/style.css": "text/css", "/review.css": "text/css", "/review_workspace.css": "text/css",
          "/status-notifications.js": "text/javascript", "/service-worker.js": "text/javascript",
          "/icon-180.png":"image/png", "/icon-512.png":"image/png", "/controls.js": "text/javascript",
          "/responses.js": "text/javascript", "/report.js": "text/javascript", "/review.js": "text/javascript",
          "/report_page.js": "text/javascript", "/delivery.js": "text/javascript", "/asks.js": "text/javascript",
          "/embedded_host.js": "text/javascript", "/document_bridge.js": "text/javascript", "/selection_messages.js": "text/javascript"}
 DOCUMENT_HELPER = "/document_bridge.js"            # loaded by sandboxed documents, whose origin is opaque
-POSTS = {"/api/dismiss": ({"id", "dismissed"}, set(), 4096),
+POSTS = {"/api/preferences": ({"action", "revision"}, {"id", "fields"}, 24 * 1024),
+         "/api/dismiss": ({"id", "dismissed"}, set(), 4096),
          "/api/operation-triage": ({"id", "action"}, {"choice", "snooze_until", "note"}, 8192),
          "/api/responses": ({"id", "revision", "values"}, set(), 4 * 1024 * 1024),
          "/api/delivery-response": ({"id", "action"}, {"choice", "note", "snooze_until"}, 16 * 1024),
@@ -132,9 +135,10 @@ class TailscaleAddressCache:
 
 def make_server(root, port=DEFAULT_PORT, *, public_url=None, ask_reader=None, ask_resolver=resolve_ask, ask_replier=reply_to_ask,
                 message_sender=queue_message, coord_db=None, tailscale_ip_reader=read_tailscale_self_addresses,
-                tailscale_ip_ttl=60, tailscale_ip_clock=time.monotonic):
+                tailscale_ip_ttl=60, tailscale_ip_clock=time.monotonic, preferences_file=None):
     root = Path(root).resolve()
     reports, deliveries, usage, states = StatusReports(root), Deliveries(root), UsageEvents(root), DocumentStates(root)
+    preference_file = Path(preferences_file) if preferences_file else read_preferences.preferences_path(root)
     asks = ask_reader or AskReader()
     live_coord_db = coord_db if coord_db is not None else (
         lifecycle_sync.default_coord_database() if root == inbox_directory().resolve() else None
@@ -475,6 +479,20 @@ def make_server(root, port=DEFAULT_PORT, *, public_url=None, ask_reader=None, as
                                             for size in (180,512)]}, "application/manifest+json")
                 elif path in ("/notifications.js","/notification-worker.js"):
                     self.send(200,(DIRECTORY_SKILL / "assets" / path[1:]).read_bytes(),"text/javascript")
+                elif path == "/preferences":
+                    page = (ASSETS / "preferences.html").read_text().replace("{{base}}", review_pages.escape(base))
+                    self.send(200, page.encode("utf-8"), "text/html")
+                elif path == "/api/preferences":
+                    self.send(200, read_preferences.read_store(preference_file))
+                elif path == "/api/preference-scopes":
+                    projects = set()
+                    for entry in reports.list()["reports"]:
+                        origin = entry["origin"]
+                        projects.update((origin.get("operation"), Path(origin.get("workspace") or "").name))
+                    for entry in deliveries.list()["deliveries"]:
+                        projects.update((entry.get("key"), Path(entry["origin"].get("workspace") or "").name))
+                    self.send(200, {"domains": read_preferences.DOMAINS,
+                                    "projects": sorted(key for key in projects if key and read_preferences.PROJECT_KEY.fullmatch(key))})
                 elif path in FILES:
                     self.send(200, (ASSETS / path[1:]).read_bytes(), FILES[path],
                               readers="cross-origin" if path == DOCUMENT_HELPER else "same-origin")
@@ -575,6 +593,8 @@ def make_server(root, port=DEFAULT_PORT, *, public_url=None, ask_reader=None, as
                     raise ValueError("Provide the expected action fields.")
                 if cors or path == "/api/responses":
                     self.send(200, reports.save_responses(identifier if cors else body["id"], body["values"], body["revision"]), cors=cors)
+                elif path == "/api/preferences":
+                    self.send(200, read_preferences.change_preference(preference_file, body))
                 elif path == "/api/dismiss":
                     self.send(200, reports.dismiss(body["id"], body["dismissed"]))
                 elif path == "/api/operation-triage":

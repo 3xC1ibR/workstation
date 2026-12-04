@@ -1,0 +1,42 @@
+<!doctype html>
+<html lang="en" data-base="{{base}}">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Preferences · Status</title>
+  <link rel="stylesheet" href="{{base}}/tokens.css">
+  <link rel="stylesheet" href="{{base}}/style.css">
+  <link rel="stylesheet" href="{{base}}/review.css">
+  <link rel="stylesheet" href="{{base}}/preferences.css">
+  <script defer src="{{base}}/preferences.js"></script>
+</head>
+<body>
+  <main class="preferences">
+    <nav aria-label="Status"><a class="back-link" href="{{base}}/">Status</a></nav>
+    <header><h1>Preferences</h1><p>Choose which instructions agents use when writing your reports.</p></header>
+    <a id="jump" href="#proposed-heading" hidden></a>
+    <p id="message" role="status">Loading preferences…</p>
+    <div id="sections" hidden>
+      <section aria-labelledby="active-heading">
+        <div class="section-head"><h2 id="active-heading">Active preferences</h2><button id="add" type="button">Add preference</button></div>
+        <div id="new-preference"></div><div id="active"></div>
+        <details class="profiles"><summary>Workspace profiles</summary><p>Agents also read <code>.status/default.md</code> and their matching file in <code>.status/agents/</code> for project questions and evidence sources.</p></details>
+      </section>
+      <section aria-labelledby="proposed-heading"><div class="section-head"><h2 id="proposed-heading" tabindex="-1">Proposed preferences</h2></div>
+        <p class="proposal-hint">These take effect when you accept them.</p><div id="proposed"></div>
+      </section>
+    </div>
+    <template id="editor">
+      <form class="preference-editor">
+        <label>Scope<select name="kind"><option value="global">Global</option><option value="domain">Domain</option><option value="project">Project or operation</option></select></label>
+        <label hidden>Domain<select name="domain"></select></label>
+        <label hidden>Project or operation key<input name="project" list="projects" maxlength="128" pattern="[A-Za-z0-9][A-Za-z0-9._\-]{0,127}" autocomplete="off"></label>
+        <label>When this applies <span>(optional)</span><textarea name="condition" maxlength="512" rows="2"></textarea></label>
+        <label>Instruction<textarea name="preference" required maxlength="1800" rows="3"></textarea></label>
+        <div class="preference-actions"><button class="primary" type="submit">Save</button><button type="button" data-cancel>Cancel</button></div>
+      </form>
+    </template>
+    <datalist id="projects"></datalist>
+  </main>
+</body>
+</html>

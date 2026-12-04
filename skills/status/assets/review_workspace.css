@@ -30,7 +30,7 @@ code { padding: 0 var(--gap-2); background: var(--surface-quiet); border-radius:
 .source-note { color: var(--ink-secondary); font-size: var(--text-14); }
 .source-note strong { color: var(--attention); font-weight: var(--weight-strong); }
 
-/* ---- Header: the name, three places, search and notifications ----------------------------------------- */
+/* ---- Header: the name, three places, search, notifications and preferences -------------------------------------- */
 .review-header { display: flex; align-items: center; justify-content: space-between; gap: var(--space-4); min-height: var(--touch-height); margin-bottom: var(--space-4); }
 .review-header h1 { font-size: var(--wordmark); line-height: var(--leading-28); letter-spacing: var(--tracking-heading); }
 .review-controls { display: flex; align-items: center; gap: var(--space-2); min-width: 0; }
@@ -57,6 +57,9 @@ code { padding: 0 var(--gap-2); background: var(--surface-quiet); border-radius:
 #notification-settings { display: grid; place-items: center; flex: none; width: var(--tab-height); height: var(--tab-height); min-height: 0; padding: 0; border: 0; background: none; color: var(--ink-tertiary); }
 #notification-settings:hover { background: var(--surface-quiet); color: var(--ink); }
 #notification-settings svg { width: var(--text-17); height: var(--text-17); fill: none; stroke: currentColor; stroke-width: var(--glyph-stroke); stroke-linejoin: round; stroke-linecap: round; }
+.preferences-link { display: grid; place-items: center; flex: none; width: var(--tab-height); height: var(--tab-height); border-radius: var(--radius-control); color: var(--ink-tertiary); }
+.preferences-link:hover { background: var(--surface-quiet); color: var(--ink); }
+.preferences-link svg { width: var(--text-17); height: var(--text-17); fill: none; stroke: currentColor; stroke-width: var(--glyph-stroke); stroke-linecap: round; }
 #status-notification-panel, .notification-installation { width: min(var(--selection-panel-width), calc(100% - var(--space-5))); max-height: calc(100dvh - var(--space-6) - env(safe-area-inset-bottom)); padding: var(--space-4); border: var(--stroke) solid var(--rule); border-radius: var(--sheet-radius); background: var(--surface); color: var(--ink); }
 #status-notification-panel header, .notification-options { display: flex; align-items: center; flex-wrap: wrap; gap: var(--space-2); }
 #status-notification-panel header { justify-content: space-between; margin-bottom: var(--space-3); }

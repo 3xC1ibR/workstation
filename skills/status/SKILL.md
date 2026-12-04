@@ -72,6 +72,18 @@ When asked to customize future reports, save the preference to the relevant
 profile; keep transient observations and generated reports outside profile files
 and the skill repository.
 
+### Apply active report preferences
+
+Open **Preferences** from the review header to add an instruction, or to inspect and accept a proposal with its evidence. The writer reads accepted instructions for the selected scope. Apply each instruction only when its condition holds. Preserve conflicting evidence and decisions that belong to the user.
+
+```sh
+python3 scripts/read_preferences.py --workspace "$PWD" --agent release-owner --domain infra --operation weekly-release
+```
+
+A candidate producer can merge a fixture with `python3 scripts/import_preference_proposals.py proposals.json --preferences /path/to/preferences.json`. A stable candidate ID lets repeated imports preserve prior edits, acceptances and dismissals.
+
+The response contains compact instructions and paths to applicable workspace profiles. Read the listed profiles in order. The workspace name supplies the project key unless supplied with `--project`. For an isolated preview, set `AGENT_STATUS_PREFERENCES` to a **copy** of a preference fixture. The service and CLI otherwise use `preferences.json` beside the configured inbox.
+
 ## Evidence and interpretation
 
 Use existing project records and read-only service queries. Prefer the
