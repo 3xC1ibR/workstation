@@ -367,8 +367,8 @@
       });
     }
 
-    if (item.source === "hosted" && item.direct_url) {
-      addMenuItem("Open direct (PWA install)", async () => {
+    if (item.direct_url) {
+      addMenuItem("Open direct", async () => {
         window.open(item.direct_url, "_blank", "noopener");
       });
     }

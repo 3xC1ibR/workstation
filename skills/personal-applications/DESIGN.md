@@ -72,7 +72,7 @@ Inherits the workstation ivory-and-graphite tokens verbatim:
 
 | Object | Key attributes | Actions |
 | --- | --- | --- |
-| Application | title, summary, availability (`Hosted`, `Running`, `Offline`), address, pinned, archived, last opened time, open count | Open, Pin / Unpin, Rename, Copy link, Open direct (hosted apps), Archive / Restore |
+| Application | title, summary, availability (`Hosted`, `Running`, `Offline`), address, pinned, archived, last opened time, open count | Open, Pin / Unpin, Rename, Copy link, Open direct (when a direct address is available), Archive / Restore |
 | Application viewport (`/open/<id>`) | hosted or proxied application frame, title, back link to directory, direct-address escape link | Return to directory, Open direct (for standalone Home Screen install) |
 
 ### Lexicon
