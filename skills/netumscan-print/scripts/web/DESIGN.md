@@ -8,10 +8,15 @@ This is a transient, single-purpose phone tool. You open it from the iPhone home
 
 ## Conceptual model
 
-- **Note:** the text plus three settings:
+- **Note:** text, an optional picture, and three text settings:
   - typeface: Plain, Cute or Typewriter;
   - size: S, M, L or XL, which are 24, 32, 44 and 64 dots;
-  - alignment: left or centre.
+  - alignment: left or centre. Checklist items and bullets stay left-aligned.
+- **Text lines:** `# ` prints as a heading (bold, 1.3x), `[ ] ` and `[x] ` as an empty or ticked box, and `- ` as a bullet, each with a hanging indent. The Checklist tool turns the selected lines into `[ ] ` items, or back.
+- **Picture:** one picture per note, printed edge to edge at 576 dots above the text, which becomes its caption. It comes from the photo library, the camera, a file, a paste or a drop. It has two settings:
+  - style: **Photo** (the tones hand-tuned for this printer in Print Composer, then Atkinson dithering) or **Text** (a sharp threshold for screenshots, documents and drawings; a mostly dark picture is inverted so it prints as dark marks on paper). The page suggests a style from the picture and you can change it;
+  - brightness: five steps, Darker and Lighter.
+  The picture is kept at printer width in IndexedDB, for the draft and for each recent note.
 - **Preview:** the exact 1-bit, 576-dot image that will print. It is never an approximation.
 - **Print:** one job, with a new Job-Id generated in the browser. If the response is lost, the page queries that Job-Id instead of resubmitting.
 - **Printer status:** ready, quiet hours, busy, a fault, unreachable, or this device not allowed.
@@ -20,7 +25,7 @@ This is a transient, single-purpose phone tool. You open it from the iPhone home
   2. A reason the note can't print.
   3. The printer status followed by the note's length, as in "Ready · 31 mm".
   The page has no header, status dot or separate caption.
-- **Recent:** the last 15 notes sent from this device, stored in its `localStorage`. Tapping one loads it into the editor. It never prints directly.
+- **Recent:** the last 15 notes sent from this device, stored in its `localStorage` (their pictures in IndexedDB). Tapping one loads it, picture included, into the editor. It never prints directly.
 
 ## Tokens
 
@@ -50,3 +55,4 @@ Tokens are defined in `app.css` `:root`, in a light set and a dark set. Neutrals
   - The Print button was dimmed in dark mode.
   - The caption contrast was raised (`--ink-3` #6b6b6b light, #9a9a9a dark).
   - The note field now grows with its text.
+- 2026-12-04: Pictures and lists. Ronnie wants to print "anything", and a phone screenshot is the universal way to capture anything; at 576 dots an iPhone screenshot's body text stays readable. The note field became a composer with two tools (Checklist and Picture); picture settings appear only while a picture is attached.

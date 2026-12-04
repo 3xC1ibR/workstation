@@ -156,7 +156,8 @@ The NS8360L now hangs off a Raspberry Pi Zero W at the bedside. That Pi runs `sc
 ## Phone page (2026-12-04)
 
 The print server also serves a phone page at `http://bedside-printer.tailffa31c.ts.net:8631/`. It is pinned in the personal applications launcher as **Bedside Printer** (`personal-applications` identifier `bedside-printer`).
-- **What it does:** you type a note and choose a typeface (Plain, Cute or Typewriter), a size (24, 32, 44 or 64 dots) and an alignment.
+- **What it does:** you type a note and choose a typeface (Plain, Cute or Typewriter), a size (24, 32, 44 or 64 dots) and an alignment. Lines starting `# `, `[ ] `, `[x] ` or `- ` print as headings, checkboxes and bullets.
+- **Pictures (2026-12-04):** a note can carry one picture from the photo library, camera, a file, a paste or a drop. It prints edge to edge above the text. **Photo** style uses Print Composer's hand-tuned tones and Atkinson dithering; **Text** style thresholds screenshots and documents, inverting dark-mode screenshots. Pictures are kept at printer width in the phone's IndexedDB for the draft and recent notes.
 - **Rendering:** the browser renders the note into the exact 576-dot, 1-bit PNG it then posts as `kind=image`, so the preview is what prints. Text is thresholded; emoji colours are Atkinson-dithered.
 - **Sender:** the request comes straight from the phone, so `tailscale whois` names `iphone-15-pro`. Length limits and the paper budget apply as for every other sender. Since 2026-12-04, quiet hours do not apply to the iPhone or iPad (`"observe_quiet_hours": false` in `/etc/netumscan-print-server.json`); they still bind the Mac and the VM, where agents print unattended. Ronnie chose this after the page refused his own notes at 1 AM.
 - **Lost connection:** the page asks `GET /v1/jobs/{id}` and never resubmits.
@@ -164,7 +165,7 @@ The print server also serves a phone page at `http://bedside-printer.tailffa31c.
 **Files:**
 - Source: `scripts/web/`, served from the fixed list `WEB_FILES` in `print_server.py`. The page needs no sender check; printing still checks.
 - Content Security Policy: `script-src 'self'`, with no inline script.
-- Drafts and the 15 most recent notes are kept in the phone's `localStorage` only.
+- Drafts and the 15 most recent notes are kept in the phone's `localStorage` only; their pictures are in its IndexedDB.
 
 **HTTP, not HTTPS:** tailnet traffic is already WireGuard-encrypted. HTTPS would mean `tailscale serve`, which hides the phone's address behind loopback and so its identity, or `tailscale cert` with renewal.
 
