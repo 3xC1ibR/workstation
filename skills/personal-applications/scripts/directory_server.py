@@ -21,6 +21,7 @@ import urllib.request
 from urllib.parse import unquote, urlsplit
 import zlib
 
+from directory_icons import ICON_RESPONSE_CSP
 from directory_store import (
     DirectoryError,
     DirectoryStore,
@@ -271,6 +272,24 @@ def make_server(
             except ConnectionError:
                 self.close_connection = True
 
+        def _serve_application_icon(self, application_id: str) -> None:
+            if not application_id or len(application_id) > 200:
+                self.send_payload(404, {"error": "Icon not found."})
+                return
+            icon = store.icon_bytes(application_id)
+            if icon is None:
+                self.send_payload(404, {"error": "Icon not found."})
+                return
+            data, content_type = icon
+            # Versioned URLs (?v=) change whenever the source changes, so responses may be cached for a week.
+            self.send_payload(
+                200,
+                data,
+                content_type,
+                csp=ICON_RESPONSE_CSP,
+                cache_control="public, max-age=604800",
+            )
+
         def _serve_hosted_application(self, raw_path: str) -> None:
             remainder = raw_path[len("/applications/"):]
             identifier, slash, rel = remainder.partition("/")
@@ -425,6 +444,8 @@ def make_server(
             elif path.startswith("/api/applications/") and path.endswith("/state"):
                 identifier = path[len("/api/applications/"):-len("/state")]
                 self._handle_state_read(identifier)
+            elif path.startswith("/api/icons/"):
+                self._serve_application_icon(unquote(path[len("/api/icons/"):]))
             elif path.startswith("/open/"):
                 identifier = path[len("/open/"):].strip("/")
                 entry = store.get_registered_application(identifier)

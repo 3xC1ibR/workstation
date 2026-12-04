@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timezone
+import hashlib
 import html
 import json
 import os
@@ -16,7 +17,17 @@ import threading
 import time
 import urllib.error
 import urllib.request
-from urllib.parse import urlsplit
+from urllib.parse import quote, unquote, urljoin, urlsplit
+
+from directory_icons import (
+    CONVENTIONAL_ICON_FILES,
+    ICON_FETCH_TIMEOUT_SECONDS,
+    MAX_ICON_BYTES,
+    choose_icon_href,
+    decode_data_uri,
+    extract_icon_links,
+    sniff_image_type,
+)
 
 IDENTIFIER_PATTERN = re.compile(r"^[a-z0-9][a-z0-9-]{0,62}$")
 TITLE_PATTERN = re.compile(r"<title[^>]*>(.*?)</title>", re.IGNORECASE | re.DOTALL)
@@ -25,6 +36,8 @@ MAX_STATE_BYTES = 256 * 1024
 MAX_SITE_FILES = 2000
 MAX_SITE_BYTES = 128 * 1024 * 1024
 PROBE_CACHE_SECONDS = 15.0
+ICON_CACHE_SECONDS = 3600.0
+ICON_FAILURE_CACHE_SECONDS = 300.0
 TAILSCALE_CANDIDATES = (
     "/Applications/Tailscale.app/Contents/MacOS/Tailscale",
     "tailscale",
@@ -145,38 +158,40 @@ def parse_loopback_target(proxy_url: str) -> tuple[str, int, str] | None:
 def probe_http_target(proxy_url: str, *, fetch_title: bool = True) -> dict:
     parsed = parse_loopback_target(proxy_url)
     if not parsed:
-        return {"reachable": False, "title": None, "status_code": None}
+        return {"reachable": False, "title": None, "status_code": None, "icons": []}
     host, port, _ = parsed
     reachable = False
     try:
         with socket.create_connection((host, port), timeout=0.25):
             reachable = True
     except OSError:
-        return {"reachable": False, "title": None, "status_code": None}
+        return {"reachable": False, "title": None, "status_code": None, "icons": []}
 
     if not fetch_title:
-        return {"reachable": reachable, "title": None, "status_code": None}
+        return {"reachable": reachable, "title": None, "status_code": None, "icons": []}
 
     title = None
     status_code = None
+    icons: list[dict] = []
     try:
         request = urllib.request.Request(proxy_url, headers={"User-Agent": "personal-applications-directory/1"})
         with urllib.request.urlopen(request, timeout=0.45) as response:
             status_code = getattr(response, "status", 200)
             content_type = response.headers.get("Content-Type", "")
             if "html" in content_type.lower() or not content_type:
-                chunk = response.read(16384).decode("utf-8", "ignore")
+                chunk = response.read(32768).decode("utf-8", "ignore")
                 match = TITLE_PATTERN.search(chunk)
                 if match:
                     candidate = clean_html_title(match.group(1))
                     if candidate:
                         title = candidate
+                icons = extract_icon_links(chunk)
     except urllib.error.HTTPError as error:
         status_code = error.code
     except (urllib.error.URLError, OSError, TimeoutError, ValueError):
         pass
 
-    return {"reachable": reachable, "title": title, "status_code": status_code}
+    return {"reachable": reachable, "title": title, "status_code": status_code, "icons": icons}
 
 
 class DirectoryStore:
@@ -199,6 +214,12 @@ class DirectoryStore:
         self._lock = threading.RLock()
         self._probe_cache: dict[str, tuple[float, dict]] = {}
         self._tailscale_cache: tuple[float, dict] = (0.0, {})
+        # Application identifier -> icon source (absolute URL, data URI, or "site:<id>/<path>").
+        self._icon_sources: dict[str, str] = {}
+        # Remote icon source -> (fetched_at, bytes or None, content type or None).
+        self._icon_cache: dict[str, tuple[float, bytes | None, str | None]] = {}
+        # Hosted identifier -> (index.html mtime, icon source or None).
+        self._hosted_icon_cache: dict[str, tuple[int, str | None]] = {}
 
     @property
     def registry_path(self) -> Path:
@@ -676,6 +697,8 @@ class DirectoryStore:
         for entry in registered_apps.values():
             if entry.get("upstream"):
                 upstreams.append(entry["upstream"])
+            elif entry.get("kind") not in ("hosted_static", "proxied_service") and entry.get("url"):
+                upstreams.append(entry["url"])
         probes = self._probe_many(upstreams, fresh=fresh)
 
         items: list[dict] = []
@@ -704,6 +727,7 @@ class DirectoryStore:
                     "updated_at": entry.get("updated_at") or entry.get("created_at") or "",
                     "managed": True,
                 }
+                self._attach_icon(item, self._hosted_icon_source(identifier), base_origin=base_origin, sticky=False)
             elif kind == "proxied_service":
                 upstream = entry.get("upstream") or ""
                 probe = probes.get(upstream, {"reachable": False, "title": None})
@@ -725,6 +749,8 @@ class DirectoryStore:
                     "updated_at": entry.get("updated_at") or entry.get("created_at") or "",
                     "managed": True,
                 }
+                upstream_base = upstream if upstream.endswith("/") else f"{upstream}/"
+                self._attach_icon(item, self._remote_icon_source(upstream_base, probe), base_origin=base_origin)
             else:
                 upstream = entry.get("upstream") or ""
                 probe = probes.get(upstream, {"reachable": True, "title": None}) if upstream else {"reachable": True, "title": None}
@@ -748,6 +774,8 @@ class DirectoryStore:
                     "updated_at": entry.get("updated_at") or entry.get("created_at") or "",
                     "managed": True,
                 }
+                icon_probe = probe if upstream else probes.get(target_url)
+                self._attach_icon(item, self._remote_icon_source(target_url, icon_probe), base_origin=base_origin)
             items.append(self._apply_preferences(item, preferences.get(identifier, {})))
 
         # 2. Auto-discovered Tailscale serve routes (deduplicated against registered services).
@@ -772,6 +800,7 @@ class DirectoryStore:
                 "updated_at": "",
                 "managed": False,
             }
+            self._attach_icon(item, self._remote_icon_source(route["url"], probe), base_origin=base_origin)
             items.append(self._apply_preferences(item, preferences.get(route["id"], {})))
 
         # Bucket and sort for the shelf hierarchy.
@@ -815,6 +844,140 @@ class DirectoryStore:
             "active": active,
             "inactive": inactive,
         }
+
+    def _hosted_icon_source(self, identifier: str) -> str | None:
+        """Resolve a hosted site's declared icon, else a conventional icon file at its root."""
+        site_root = self.sites_dir / identifier
+        index = site_root / "index.html"
+        try:
+            index_mtime = index.stat().st_mtime_ns
+        except OSError:
+            return None
+        with self._lock:
+            cached = self._hosted_icon_cache.get(identifier)
+            if cached and cached[0] == index_mtime:
+                return cached[1]
+
+        source: str | None = None
+        try:
+            index_text = index.read_text(encoding="utf-8", errors="ignore")[:65536]
+        except OSError:
+            index_text = ""
+        href = choose_icon_href(extract_icon_links(index_text))
+        if href:
+            prefix = f"/applications/{identifier}/"
+            resolved = urlsplit(urljoin(prefix, href))
+            if href.lower().startswith("data:"):
+                source = href
+            elif resolved.scheme in ("http", "https"):
+                source = urljoin(prefix, href)
+            elif resolved.path.startswith(prefix):
+                relative = unquote(resolved.path[len(prefix):])
+                if relative and self.resolve_site_file(identifier, relative):
+                    source = f"site:{identifier}/{relative}"
+        if source is None:
+            for filename in CONVENTIONAL_ICON_FILES:
+                if (site_root / filename).is_file():
+                    source = f"site:{identifier}/{filename}"
+                    break
+
+        with self._lock:
+            self._hosted_icon_cache[identifier] = (index_mtime, source)
+        return source
+
+    @staticmethod
+    def _remote_icon_source(base_url: str, probe: dict | None) -> str | None:
+        if not probe or not base_url:
+            return None
+        href = choose_icon_href(probe.get("icons") or [])
+        if not href:
+            return None
+        if href.lower().startswith("data:"):
+            return href
+        resolved = urljoin(base_url, href)
+        return resolved if urlsplit(resolved).scheme in ("http", "https") else None
+
+    def _icon_version(self, source: str) -> str:
+        fingerprint = source
+        if source.startswith("site:"):
+            identifier, _, relative = source[len("site:"):].partition("/")
+            resolved = self.resolve_site_file(identifier, relative)
+            if resolved:
+                try:
+                    fingerprint = f"{source}@{resolved.stat().st_mtime_ns}"
+                except OSError:
+                    pass
+        return hashlib.sha1(fingerprint.encode("utf-8")).hexdigest()[:12]
+
+    def _attach_icon(self, item: dict, source: str | None, *, base_origin: str = "", sticky: bool = True) -> None:
+        """Set item["icon_url"]; remote sources stay sticky so a slow probe never makes an icon flicker away."""
+        with self._lock:
+            if source:
+                self._icon_sources[item["id"]] = source
+            elif sticky:
+                source = self._icon_sources.get(item["id"])
+            else:
+                self._icon_sources.pop(item["id"], None)
+        if source:
+            item["icon_url"] = f"{base_origin}/api/icons/{quote(item['id'], safe='')}?v={self._icon_version(source)}"
+        else:
+            item["icon_url"] = None
+
+    def _load_icon_source(self, source: str) -> bytes | None:
+        if source.lower().startswith("data:"):
+            return decode_data_uri(source)
+        if source.startswith("site:"):
+            identifier, _, relative = source[len("site:"):].partition("/")
+            resolved = self.resolve_site_file(identifier, relative) if relative else None
+            if resolved is None:
+                return None
+            try:
+                if resolved.stat().st_size > MAX_ICON_BYTES:
+                    return None
+                return resolved.read_bytes()
+            except OSError:
+                return None
+        request = urllib.request.Request(
+            source,
+            headers={"User-Agent": "personal-applications-directory/1", "Accept": "image/*"},
+        )
+        try:
+            with urllib.request.urlopen(request, timeout=ICON_FETCH_TIMEOUT_SECONDS) as response:
+                data = response.read(MAX_ICON_BYTES + 1)
+        except (urllib.error.URLError, OSError, TimeoutError, ValueError):
+            return None
+        return data if len(data) <= MAX_ICON_BYTES else None
+
+    def icon_bytes(self, application_id: str) -> tuple[bytes, str] | None:
+        """Return validated icon bytes and sniffed content type for an application, or None."""
+        with self._lock:
+            source = self._icon_sources.get(application_id)
+        if source is None:
+            self.catalog()
+            with self._lock:
+                source = self._icon_sources.get(application_id)
+        if not source:
+            return None
+
+        cacheable = not source.startswith("site:")
+        if cacheable:
+            now = time.monotonic()
+            with self._lock:
+                cached = self._icon_cache.get(source)
+            if cached:
+                fetched_at, cached_bytes, cached_type = cached
+                lifetime = ICON_CACHE_SECONDS if cached_bytes else ICON_FAILURE_CACHE_SECONDS
+                if now - fetched_at < lifetime:
+                    return (cached_bytes, cached_type) if cached_bytes and cached_type else None
+
+        data = self._load_icon_source(source)
+        content_type = sniff_image_type(data) if data else None
+        if cacheable:
+            with self._lock:
+                self._icon_cache[source] = (time.monotonic(), data if content_type else None, content_type)
+        if not data or not content_type:
+            return None
+        return data, content_type
 
     @staticmethod
     def _apply_preferences(item: dict, prefs: dict) -> dict:

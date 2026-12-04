@@ -18,6 +18,7 @@ SCRIPTS_DIR = Path(__file__).resolve().parents[1] / "scripts"
 if str(SCRIPTS_DIR) not in sys.path:
     sys.path.insert(0, str(SCRIPTS_DIR))
 
+from directory_icons import choose_icon_href, decode_data_uri, extract_icon_links, sniff_image_type
 from directory_server import make_server, render_pwa_icon_png
 from directory_store import DirectoryError, DirectoryStore, read_tailscale_serve_config
 import personal_applications
@@ -134,6 +135,149 @@ class DirectoryStoreTests(unittest.TestCase):
         self.assertEqual(result, {"Web": {}})
         self.assertEqual(captured["env"]["TAILSCALE_BE_CLI"], "1")
         self.assertEqual(captured["stdin"], subprocess.DEVNULL)
+
+
+SVG_ICON = b'<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 32 32"><rect width="32" height="32" fill="#1d1d1f"/></svg>'
+PNG_HEADER = b"\x89PNG\r\n\x1a\n" + b"\x00" * 24
+
+
+class ApplicationIconTests(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.root = Path(self.tmp.name) / "state"
+
+    def tearDown(self):
+        self.tmp.cleanup()
+
+    def test_icon_declarations_are_parsed_and_ranked(self):
+        html_text = (
+            '<link rel="stylesheet" href="app.css">'
+            "<link rel='icon' href='favicon.ico'>"
+            '<link href="/touch.png" rel="apple-touch-icon" sizes="180x180">'
+            '<link rel="icon" type="image/svg+xml" href="icon.svg">'
+        )
+        links = extract_icon_links(html_text)
+        self.assertEqual([link["href"] for link in links], ["favicon.ico", "/touch.png", "icon.svg"])
+        self.assertEqual(choose_icon_href(links), "/touch.png")
+        self.assertEqual(choose_icon_href(links[:1] + links[2:]), "icon.svg")
+        self.assertIsNone(choose_icon_href(extract_icon_links('<link rel="stylesheet" href="a.css">')))
+
+    def test_content_sniffing_and_data_uri_decoding(self):
+        self.assertEqual(sniff_image_type(PNG_HEADER), "image/png")
+        self.assertEqual(sniff_image_type(SVG_ICON), "image/svg+xml")
+        self.assertEqual(sniff_image_type(b'<?xml version="1.0"?><svg/>'), "image/svg+xml")
+        self.assertIsNone(sniff_image_type(b"<!doctype html><title>Not an icon</title>"))
+        self.assertIsNone(sniff_image_type(b""))
+        self.assertEqual(decode_data_uri("data:image/svg+xml,%3Csvg%2F%3E"), b"<svg/>")
+        self.assertEqual(decode_data_uri("data:image/png;base64,iVBORw0KGgo="), b"\x89PNG\r\n\x1a\n")
+        self.assertIsNone(decode_data_uri("https://example.com/icon.png"))
+
+    def test_hosted_icons_from_declarations_and_conventional_files(self):
+        store = DirectoryStore(self.root, tailscale_reader=lambda: {})
+
+        declared = Path(self.tmp.name) / "declared"
+        (declared / "art").mkdir(parents=True)
+        (declared / "index.html").write_text(
+            '<!doctype html><title>Declared</title><link rel="icon" href="art/mark.svg">', encoding="utf-8"
+        )
+        (declared / "art" / "mark.svg").write_bytes(SVG_ICON)
+        store.publish_static("declared-icon", declared)
+
+        conventional = Path(self.tmp.name) / "conventional"
+        conventional.mkdir()
+        (conventional / "index.html").write_text("<!doctype html><title>Conventional</title>", encoding="utf-8")
+        (conventional / "apple-touch-icon.png").write_bytes(PNG_HEADER)
+        store.publish_static("conventional-icon", conventional)
+
+        bare = Path(self.tmp.name) / "bare.html"
+        bare.write_text("<!doctype html><title>Bare</title>", encoding="utf-8")
+        store.publish_static("bare-app", bare)
+
+        items = {item["id"]: item for item in store.catalog()["active"]}
+        self.assertTrue(items["declared-icon"]["icon_url"].startswith("/api/icons/declared-icon?v="))
+        self.assertTrue(items["conventional-icon"]["icon_url"].startswith("/api/icons/conventional-icon?v="))
+        self.assertIsNone(items["bare-app"]["icon_url"])
+
+        self.assertEqual(store.icon_bytes("declared-icon"), (SVG_ICON, "image/svg+xml"))
+        self.assertEqual(store.icon_bytes("conventional-icon"), (PNG_HEADER, "image/png"))
+        self.assertIsNone(store.icon_bytes("bare-app"))
+        self.assertIsNone(store.icon_bytes("unknown-app"))
+
+    def test_discovered_route_icons_resolve_against_public_url_and_stay_sticky(self):
+        fake_serve = {
+            "Web": {
+                "workstation.tailnet.ts.net:443": {
+                    "Handlers": {
+                        "/films": {"Proxy": "http://127.0.0.1:8815"},
+                        "/market": {"Proxy": "http://127.0.0.1:8816"},
+                    }
+                }
+            }
+        }
+        probe_results = {
+            "8815": {"reachable": True, "title": "Films", "icons": [{"rel": "icon", "href": "mark.png", "sizes": "", "type": ""}]},
+            "8816": {
+                "reachable": True,
+                "title": "Market",
+                "icons": [{"rel": "icon", "href": "data:image/svg+xml,%3Csvg%2F%3E", "sizes": "", "type": ""}],
+            },
+        }
+
+        def fake_probe(url: str) -> dict:
+            return next((value for port, value in probe_results.items() if f":{port}" in url), {"reachable": False})
+
+        store = DirectoryStore(self.root, tailscale_reader=lambda: fake_serve, probe_fn=fake_probe)
+        items = {item["id"]: item for item in store.catalog()["active"]}
+        self.assertIsNotNone(items["tailnet:films"]["icon_url"])
+        self.assertTrue(items["tailnet:films"]["icon_url"].startswith("/api/icons/tailnet%3Afilms?v="))
+        self.assertEqual(store._icon_sources["tailnet:films"], "https://workstation.tailnet.ts.net/films/mark.png")
+        self.assertEqual(store.icon_bytes("tailnet:market"), (b"<svg/>", "image/svg+xml"))
+
+        # A later probe that misses the declaration (for example a slow response) keeps the known icon.
+        probe_results["8815"] = {"reachable": True, "title": "Films", "icons": []}
+        refreshed = {item["id"]: item for item in store.catalog(fresh=True)["active"]}
+        self.assertEqual(refreshed["tailnet:films"]["icon_url"], items["tailnet:films"]["icon_url"])
+
+    def test_icon_endpoint_serves_sniffed_content_with_restrictive_policy(self):
+        store = DirectoryStore(self.root, tailscale_reader=lambda: {})
+        site = Path(self.tmp.name) / "site"
+        site.mkdir()
+        (site / "index.html").write_text(
+            '<!doctype html><title>Iconic</title><link rel="icon" href="icon.svg">', encoding="utf-8"
+        )
+        (site / "icon.svg").write_bytes(SVG_ICON)
+        store.publish_static("iconic", site)
+
+        disguised = Path(self.tmp.name) / "disguised"
+        disguised.mkdir()
+        (disguised / "index.html").write_text(
+            '<!doctype html><title>Disguised</title><link rel="icon" href="icon.png">', encoding="utf-8"
+        )
+        (disguised / "icon.png").write_text("<!doctype html><script>alert(1)</script>", encoding="utf-8")
+        store.publish_static("disguised", disguised)
+
+        server = make_server(store, port=0)
+        threading.Thread(target=server.serve_forever, daemon=True).start()
+        base = f"http://127.0.0.1:{server.server_port}"
+        try:
+            status, catalog_body, _ = http_request(f"{base}/api/catalog")
+            self.assertEqual(status, 200)
+            icon_url = {item["id"]: item for item in json.loads(catalog_body)["active"]}["iconic"]["icon_url"]
+
+            status, body, headers = http_request(f"{base}{icon_url}")
+            self.assertEqual(status, 200)
+            self.assertEqual(body, SVG_ICON)
+            self.assertEqual(headers["Content-Type"], "image/svg+xml")
+            self.assertIn("sandbox", headers["Content-Security-Policy"])
+            self.assertIn("max-age", headers["Cache-Control"])
+
+            status, _, _ = http_request(f"{base}/api/icons/disguised")
+            self.assertEqual(status, 404)
+            status, _, _ = http_request(f"{base}/api/icons/missing-app")
+            self.assertEqual(status, 404)
+        finally:
+            server.shutdown()
+            server.server_close()
 
 
 class DirectoryServerTests(unittest.TestCase):

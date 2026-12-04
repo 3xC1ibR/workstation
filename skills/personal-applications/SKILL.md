@@ -53,6 +53,21 @@ await fetch("/api/applications/<identifier>/state", {
 Use this instead of writing a custom backend server solely to save user
 preferences, bookmarks, or shortlist state.
 
+### Application icons
+
+The directory shows every application as an icon. Give each application its own
+icon so it is recognizable at a glance:
+
+- Declare it in the page head: `<link rel="apple-touch-icon" href="icon.png">`
+  (180x180 PNG preferred) or `<link rel="icon" href="icon.svg">`.
+- Hosted static sites without a declaration may instead ship `apple-touch-icon.png`,
+  `icon.svg`, `icon.png`, `favicon.svg`, `favicon.png`, or `favicon.ico` at the site root.
+- Backend services and discovered Tailnet routes are read the same way from their
+  HTML head. Use relative `href` values so the icon resolves under the mount path.
+
+The directory fetches, validates, and serves icons from its own origin at
+`/api/icons/<identifier>`. Applications without an icon get a generated monogram tile.
+
 ## Register a backend-served application
 
 When an application genuinely needs its own local HTTP server (for example a
