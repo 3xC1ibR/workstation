@@ -194,7 +194,7 @@ def launchd_jobs() -> tuple[list[tuple[str, set[Path], str]], list[str]]:
             continue
         label = data.get("Label", plist.stem)
         text = json.dumps(data, default=str)
-        paths = {Path(p.rstrip(".,)")) for p in re.findall(r"/opt/projects/[^\"'\s;&]+", text)}
+        paths = {Path(p.rstrip(".,)")) for p in re.findall(r"/opt/projects/[^\"'\s;&:]+", text)}
         if not paths:
             continue
         pid = loaded.get(label)
