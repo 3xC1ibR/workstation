@@ -3,7 +3,6 @@
 (() => {
   const LONG_PRESS_MS = 480;
   const LONG_PRESS_SLOP = 10;
-  const TONE_COUNT = 4;
   const SVG_NS = "http://www.w3.org/2000/svg";
   const PHONE = window.matchMedia("(max-width: 640px)");
 
@@ -135,24 +134,9 @@
     return (first + second).toUpperCase();
   }
 
-  /* FNV-1a with a final avalanche, so similar ids still spread across tones. */
-  function toneFor(id) {
-    let hash = 0x811c9dc5;
-    for (const char of String(id)) {
-      hash ^= char.codePointAt(0);
-      hash = Math.imul(hash, 0x01000193) >>> 0;
-    }
-    hash ^= hash >>> 16;
-    hash = Math.imul(hash, 0x85ebca6b) >>> 0;
-    hash ^= hash >>> 13;
-    hash = Math.imul(hash, 0xc2b2ae35) >>> 0;
-    hash ^= hash >>> 16;
-    return ((hash >>> 0) % TONE_COUNT) + 1;
-  }
-
   function buildMonogram(item, icon) {
     const text = monogram(shortLabel(item.title));
-    icon.classList.add("icon--monogram", `tone-${toneFor(item.id)}`);
+    icon.classList.add("icon--monogram");
     const mark = document.createElement("span");
     mark.className = "monogram";
     const length = Array.from(text).length;
@@ -383,7 +367,11 @@
       });
       const summary = document.createElement("summary");
       summary.className = "shelf-summary";
-      summary.appendChild(document.createTextNode(`Offline and archived (${inactive.length})`));
+      summary.appendChild(document.createTextNode("Offline and archived"));
+      const count = document.createElement("span");
+      count.className = "shelf-count";
+      count.textContent = `· ${inactive.length}`;
+      summary.appendChild(count);
       summary.appendChild(glyph("chevron", "shelf-chevron"));
       details.appendChild(summary);
       details.appendChild(buildGrid(inactive, { inactive: true }));
@@ -449,10 +437,10 @@
     if (restoreFocus && hadFocus && anchor && anchor.isConnected) anchor.focus({ preventScroll: true });
   }
 
-  function addMenuItem(label, iconName, handler) {
+  function addMenuItem(label, iconName, handler, { danger = false } = {}) {
     const button = document.createElement("button");
     button.type = "button";
-    button.className = "menu-item";
+    button.className = danger ? "menu-item menu-item--danger" : "menu-item";
     button.setAttribute("role", "menuitem");
     button.tabIndex = -1;
     const text = document.createElement("span");
@@ -566,11 +554,16 @@
     divider.setAttribute("role", "separator");
     els.actionMenu.appendChild(divider);
 
-    addMenuItem(item.archived ? "Restore" : "Archive", item.archived ? "restore" : "archive", async () => {
-      await mutate("/api/archive", { id: item.id, archived: !item.archived });
-      showToast(item.archived ? "Restored" : "Archived");
-      await loadCatalog();
-    });
+    addMenuItem(
+      item.archived ? "Restore" : "Archive",
+      item.archived ? "restore" : "archive",
+      async () => {
+        await mutate("/api/archive", { id: item.id, archived: !item.archived });
+        showToast(item.archived ? "Restored" : "Archived");
+        await loadCatalog();
+      },
+      { danger: !item.archived }
+    );
 
     els.scrim.hidden = false;
     els.popover.hidden = false;

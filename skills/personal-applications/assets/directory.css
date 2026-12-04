@@ -252,7 +252,7 @@ svg {
   min-width: calc(var(--icon-size) + 2 * var(--tile-plate-pad));
   max-width: 100%;
   margin-inline: auto;
-  padding: var(--tile-plate-pad) var(--space-1) var(--space-2);
+  padding: var(--tile-plate-pad) var(--tile-link-inline) var(--space-2);
   border-radius: var(--radius-container);
   outline-offset: 2px;
   -webkit-touch-callout: none;
@@ -314,9 +314,14 @@ svg {
   box-shadow: inset 0 0 0 var(--stroke) var(--rule-strong);
 }
 
+.icon--monogram {
+  background: var(--monogram-fill);
+  color: var(--monogram-ink);
+}
+
 .monogram {
   font-size: calc(var(--icon-size) * var(--icon-glyph));
-  font-weight: var(--weight-strong);
+  font-weight: var(--weight-monogram);
   line-height: 1;
   letter-spacing: -0.02em;
   white-space: nowrap;
@@ -332,39 +337,26 @@ svg {
   letter-spacing: 0;
 }
 
-.tone-1 { background: var(--tone-1-fill); color: var(--tone-1-ink); }
-.tone-2 { background: var(--tone-2-fill); color: var(--tone-2-ink); }
-.tone-3 { background: var(--tone-3-fill); color: var(--tone-3-ink); }
-.tone-4 { background: var(--tone-4-fill); color: var(--tone-4-ink); }
-.tone-5 { background: var(--tone-5-fill); color: var(--tone-5-ink); }
-.tone-6 { background: var(--tone-6-fill); color: var(--tone-6-ink); }
-
+/* Labels wrap to two lines and truncate only at the end of the second; every row reserves two lines
+   so icons and baselines stay aligned. */
 .tile-label {
-  display: block;
-  max-width: 100%;
+  display: -webkit-box;
+  max-width: min(100%, var(--tile-label-max));
+  min-height: calc(2 * var(--tile-label-line));
   overflow: hidden;
   color: var(--ink);
   font-size: var(--tile-label);
   font-weight: var(--weight-regular);
-  line-height: var(--line-snug);
+  line-height: var(--tile-label-line);
   text-align: center;
-  text-overflow: ellipsis;
-  white-space: nowrap;
+  overflow-wrap: anywhere;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
 }
 
 /* First search result: the target of Enter */
 .tile--lead .tile-link {
   background: var(--surface-quiet);
-}
-
-/* Search results show up to two lines, since precision matters more than rhythm there. */
-.shelf--results .tile-label {
-  display: -webkit-box;
-  min-height: calc(2em * var(--line-snug));
-  white-space: normal;
-  overflow-wrap: anywhere;
-  -webkit-box-orient: vertical;
-  -webkit-line-clamp: 2;
 }
 
 /* Actions button: revealed on hover and keyboard focus (desktop); touch uses long-press */
@@ -440,7 +432,7 @@ svg {
   display: flex;
   justify-content: center;
   width: calc(100% + 2 * (var(--dock-pad) + var(--stroke)));
-  margin-bottom: var(--space-7);
+  margin-bottom: var(--dock-after);
 }
 
 .dock-list {
@@ -449,7 +441,7 @@ svg {
   justify-content: center;
   margin: 0;
   padding: var(--dock-pad) var(--dock-pad) var(--space-2);
-  border: var(--stroke) solid var(--rule);
+  border: var(--stroke) solid var(--dock-rule);
   border-radius: var(--dock-radius);
   background: var(--dock-surface);
   box-shadow: var(--shadow-dock);
@@ -458,6 +450,10 @@ svg {
 
 .dock .tile {
   width: var(--tile-track);
+}
+
+.dock .tile-label {
+  min-height: 0;
 }
 
 /* Offline and archived */
@@ -476,7 +472,7 @@ svg {
   margin: 0 auto;
   padding: 0 var(--space-4);
   border-radius: var(--radius-round);
-  color: var(--ink-tertiary);
+  color: var(--ink);
   font-size: var(--text-meta);
   font-weight: var(--weight-medium);
   list-style: none;
@@ -490,7 +486,14 @@ svg {
 }
 
 
+.shelf-count {
+  margin-left: calc(-1 * var(--space-1));
+  color: var(--ink-secondary);
+  font-weight: var(--weight-regular);
+}
+
 .shelf-chevron {
+  color: var(--ink-secondary);
   width: var(--glyph-small);
   height: var(--glyph-small);
   transition: transform var(--quick) ease;
@@ -641,6 +644,11 @@ svg {
   width: var(--glyph);
   height: var(--glyph);
   color: var(--ink-secondary);
+}
+
+.menu-item--danger,
+.menu-item--danger svg {
+  color: var(--critical);
 }
 
 .menu-item:focus-visible {
@@ -800,7 +808,7 @@ svg {
   .dock-list {
     width: 100%;
     max-width: var(--dock-max);
-    gap: var(--space-1) 0;
+    gap: var(--space-2) 0;
     padding: var(--dock-pad) var(--space-1);
     background: color-mix(in srgb, var(--dock-surface) 86%, transparent);
     -webkit-backdrop-filter: blur(var(--dock-blur));
@@ -813,12 +821,22 @@ svg {
 
   .dock .tile-link {
     --icon-size: var(--icon-size-dock);
+    gap: var(--dock-label-gap);
     min-width: 0;
     padding: 0;
   }
 
+  /* Dock labels: one quiet line, so look-alike icons stay distinguishable. */
   .dock .tile-label {
-    display: none;
+    display: block;
+    max-width: var(--dock-label-max);
+    min-height: 0;
+    color: var(--ink-secondary);
+    font-size: var(--dock-label);
+    font-weight: var(--weight-medium);
+    line-height: var(--dock-label-line);
+    text-overflow: ellipsis;
+    white-space: nowrap;
   }
 
   .toast {

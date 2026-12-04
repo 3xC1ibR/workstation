@@ -108,12 +108,20 @@
   --icon-corner: 0.2237;
   --icon-glyph: 0.44;
   --icon-glyph-pair: 0.36;
-  --icon-glyph-long: 0.26;
+  --icon-glyph-long: 0.235;
   --tile-track: 132px;
   --grid-columns: 6;
   --tile-label: 13px;
-  --tile-label-gap: 10px;
-  --tile-row-gap: 30px;
+  --tile-label-line: 16px;
+  --tile-label-max: 124px;
+  --tile-label-gap: 8px;
+  --tile-row-gap: 16px;
+  --tile-link-inline: 4px;
+  --dock-label: 11px;
+  --dock-label-line: 14px;
+  --dock-label-max: 64px;
+  --dock-label-gap: 4px;
+  --dock-after: 56px;
   --badge-size: 24px;
   --launcher-top: clamp(32px, 7vh, 80px);
 
@@ -149,8 +157,9 @@
   --dialog-radius: 16px;
   --menu-row: 38px;
 
-  --icon-ring: inset 0 0 0 1px #1d1d1f14;
+  --icon-ring: inset 0 0 0 1px #00000014;
   --icon-shadow: none;
+  --dock-rule: #00000012;
   --shadow-dock: 0 1px 2px #1d1d1f0a, 0 6px 20px #1d1d1f0d;
   --shadow-popover: 0 1px 2px #1d1d1f14, 0 12px 32px #1d1d1f24;
   --shadow-badge: 0 1px 3px #1d1d1f29;
@@ -163,22 +172,17 @@
   --settle: 180ms;
   --ease-out: cubic-bezier(0.2, 0.8, 0.2, 1);
 
-  /* Generated tiles, chosen per application id: two paper and two graphite tones in light;
-     four graphite tones in dark, so generated tiles never outshine real icons. */
-  --tone-1-fill: #ffffff;
-  --tone-1-ink: #1d1d1f;
-  --tone-2-fill: #e9e8e2;
-  --tone-2-ink: #1d1d1f;
-  --tone-3-fill: #3a3a3f;
-  --tone-3-ink: #f6f5f1;
-  --tone-4-fill: #1d1d1f;
-  --tone-4-ink: #f6f5f1;
+  /* Generated tiles: one neutral fill; the monogram carries identity. */
+  --monogram-fill: #e8e7e2;
+  --monogram-ink: #1d1d1f;
+  --weight-monogram: 700;
 }
 
 @media (prefers-color-scheme: dark) {
   :root {
     --dock-surface: #222225;
-    --icon-ring: inset 0 0 0 1px #ffffff24;
+    --icon-ring: inset 0 0 0 1px #ffffff14;
+    --dock-rule: #ffffff12;
     --icon-shadow: none;
     --shadow-dock: 0 1px 2px #00000040, 0 8px 24px #00000059;
     --shadow-popover: 0 1px 2px #00000059, 0 16px 40px #00000080;
@@ -187,23 +191,20 @@
     --scrim-menu: #00000040;
     --hover-plate: #ffffff0f;
 
-    --tone-1-fill: #46464b;
-    --tone-1-ink: #f2f1ec;
-    --tone-2-fill: #3a3a3f;
-    --tone-2-ink: #f2f1ec;
-    --tone-3-fill: #2f2f33;
-    --tone-3-ink: #e8e7e2;
-    --tone-4-fill: #26262a;
-    --tone-4-ink: #e8e7e2;
+    --monogram-fill: #3a3a3f;
+    --monogram-ink: #ededee;
   }
 }
 
 @media (max-width: 640px) {
   :root {
     --icon-size: 60px;
-    --tile-label: 12px;
+    --tile-label: 12.5px;
+    --tile-label-line: 15px;
+    --tile-label-max: 84px;
     --tile-label-gap: 6px;
-    --tile-row-gap: 24px;
+    --tile-row-gap: 12px;
+    --tile-link-inline: 2px;
     --launcher-top: 12px;
     --badge-size: 24px;
     --dock-radius: 30px;
