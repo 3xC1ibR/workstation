@@ -212,3 +212,16 @@ def test_phone_page_is_served_but_printing_still_checks_the_sender(tmp_path):
             assert error.value.headers["Cache-Control"] == "no-store"
     finally:
         server.shutdown()
+
+
+def test_handheld_sender_may_print_during_quiet_hours(tmp_path, printer):
+    service = make_service(tmp_path, hour=23, senders={"rs-macbook-pro": {},
+                                                       "iphone-15-pro": {"observe_quiet_hours": False}})
+    body = png(tmp_path).read_bytes()
+    refused, _ = submit(service, "job-0000000c", body, sender="rs-macbook-pro")
+    printed, _ = submit(service, "job-0000000d", body, sender="iphone-15-pro")
+    assert (refused["state"], refused["reason"]) == ("refused", "quiet_hours")
+    assert printed["state"] == "usb_transfer_complete"
+    assert service.status("rs-macbook-pro")["quiet_hours"]["active"] is True
+    phone = service.status("iphone-15-pro")
+    assert phone["quiet_hours"]["active"] is False and phone["accepting_jobs"] is True

@@ -3,8 +3,8 @@
   "senders": {
     "rs-macbook-pro": {"maximum_job_length_mm": 10000},
     "ribbon-field": {},
-    "iphone-15-pro": {},
-    "ipad-air-gen-4": {},
+    "iphone-15-pro": {"observe_quiet_hours": false},
+    "ipad-air-gen-4": {"observe_quiet_hours": false},
     "localhost": {}
   },
   "maximum_job_length_mm": 5000,

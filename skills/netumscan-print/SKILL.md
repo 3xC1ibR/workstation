@@ -15,7 +15,7 @@ description: Print experimental status strips, text, and monochrome graphics on 
 
 **Before printing at the bedside:**
 - Print only when the user asks, or for a material update under the standing print-status rule. Printing makes noise next to the bed.
-- Between 22:00 and 06:30 the server refuses jobs. Report the refusal in chat; do not queue or retry.
+- Between 22:00 and 06:30 the server refuses jobs from the Mac and the AWS VM, where agents run. Report the refusal in chat; do not queue or retry. Ronnie's iPhone and iPad may print at any hour.
 - A refusal for job length or the daily paper budget also means stop and report.
 
 ```sh
@@ -31,7 +31,7 @@ The printer may instead be attached to the Raspberry Pi Zero W `bedside-printer`
 
 The client still prepares and saves the local preview and record. It sends only the PNG or text (never ESC/POS bytes) with a unique `Job-Id`, then mirrors the server's result into `receipt.json`; `server.payload_matches` confirms both sides produced identical printer data. The server re-prepares the job with the same helper code and enforces policy:
 - It accepts only senders on the allowlist in `/etc/netumscan-print-server.json` (identified by `tailscale whois`).
-- Quiet hours are 22:00–06:30; jobs sent then are refused, not held.
+- Quiet hours are 22:00–06:30; jobs sent then are refused, not held. A sender configured with `"observe_quiet_hours": false` is exempt: since 2026-12-04, Ronnie's iPhone and iPad (a person holding the phone is awake and chose to print), but not the Mac or the VM.
 - A job may be at most 5 m long (10 m from `rs-macbook-pro`), and the daily paper budget is 10 m.
 - It prints one job at a time and keeps every record under `/var/lib/netumscan-print-server/`.
 

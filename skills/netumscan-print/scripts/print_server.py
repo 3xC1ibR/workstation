@@ -26,7 +26,7 @@ from zoneinfo import ZoneInfo
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import print_receipt as helper  # noqa: E402
 
-VERSION = "2026-12-04.1"
+VERSION = "2026-12-04.2"
 JOB_ID_PATTERN = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{7,79}$")
 MAXIMUM_BODY_BYTES = 16 * 1024 * 1024
 TAILNET_NETWORKS = (ipaddress.ip_network("100.64.0.0/10"), ipaddress.ip_network("fd7a:115c:a1e0::/48"))
@@ -184,6 +184,12 @@ class PrintService:
             return start <= current < end
         return current >= start or current < end
 
+    def quiet_hours_apply(self, sender, moment):
+        """Quiet hours bind unattended senders. A sender with observe_quiet_hours false (a phone in
+        the user's hand) may print at any hour."""
+        options = self.configuration["senders"].get(sender) or {}
+        return options.get("observe_quiet_hours", True) and self.quiet_hours_active(moment)
+
     def budget(self, moment):
         daily = float(self.configuration["daily_paper_budget_mm"])
         used = self.paper_used_mm(moment.date().isoformat())
@@ -191,7 +197,7 @@ class PrintService:
 
     def check_policy(self, sender, length_mm):
         moment = self.now()
-        if self.quiet_hours_active(moment):
+        if self.quiet_hours_apply(sender, moment):
             quiet = self.configuration["quiet_hours"]
             raise JobError(HTTPStatus.LOCKED, "quiet_hours",
                            f"Quiet hours ({quiet['start']}-{quiet['end']}); the bedside printer accepts no jobs now.")
@@ -222,9 +228,11 @@ class PrintService:
         else:
             printer = {"ready": False, "faults": ["printing another job"], "paper_near_end": None}
             busy = True
-        quiet = self.quiet_hours_active(moment)
+        quiet = self.quiet_hours_apply(sender, moment)  # "active" means: refusing this sender now
         return {**printer, "busy": busy, "sender": sender, "server_version": VERSION,
-                "quiet_hours": {**self.configuration["quiet_hours"], "active": quiet},
+                "quiet_hours": {**self.configuration["quiet_hours"], "active": quiet,
+                                "observed_by_sender": bool((self.configuration["senders"].get(sender) or {})
+                                                           .get("observe_quiet_hours", True))},
                 "paper_budget": self.budget(moment),
                 "accepting_jobs": not quiet and not busy and printer.get("ready") is True}
 
