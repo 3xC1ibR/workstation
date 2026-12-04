@@ -166,17 +166,27 @@ def installed_skills() -> dict[str, Path]:
     }
 
 
-def launchd_jobs() -> list[tuple[str, set[Path], str]]:
+def launchd_jobs() -> tuple[list[tuple[str, set[Path], str]], list[str]]:
+    """Return LaunchAgents that name /opt/projects, and plists that cannot be read.
+
+    A LaunchAgent is often a symlink into its repository, so moving the
+    repository leaves a link to a missing file that launchd silently skips.
+    """
     loaded = {}
     for line in run("launchctl", "list").splitlines()[1:]:
         parts = line.split("\t")
         if len(parts) == 3:
             loaded[parts[2]] = parts[0]
     jobs = []
+    unreadable = []
     for plist in sorted((HOME / "Library" / "LaunchAgents").glob("*.plist")):
         try:
             data = plistlib.loads(plist.read_bytes())
-        except Exception:
+        except FileNotFoundError:
+            unreadable.append(f"{plist.name} -> {os.readlink(plist)} (link target missing)")
+            continue
+        except Exception as error:
+            unreadable.append(f"{plist.name} ({type(error).__name__})")
             continue
         label = data.get("Label", plist.stem)
         text = json.dumps(data, default=str)
@@ -186,7 +196,7 @@ def launchd_jobs() -> list[tuple[str, set[Path], str]]:
         pid = loaded.get(label)
         state = "not loaded" if pid is None else ("running" if pid != "-" else "scheduled")
         jobs.append((label, paths, state))
-    return jobs
+    return jobs, unreadable
 
 
 def listening_process(port: int) -> tuple[Path | None, str]:
@@ -242,6 +252,7 @@ def collect(root: Path) -> tuple[list[Entry], dict]:
         "Repositories without a remote": [],
         "Linked git worktrees": [],
         "Broken skill links": [],
+        "LaunchAgents that cannot be read": [],
         "Services pointing at missing paths": [],
         "Served addresses with nothing listening": [],
         "Services running from out/": [],
@@ -290,7 +301,9 @@ def collect(root: Path) -> tuple[list[Entry], dict]:
         elif owner := owner_of(target, entries):
             owner.skills.append(skill)
 
-    for label, paths, state in launchd_jobs():
+    jobs, unreadable_plists = launchd_jobs()
+    attention["LaunchAgents that cannot be read"].extend(unreadable_plists)
+    for label, paths, state in jobs:
         missing = sorted(str(p) for p in paths if not p.exists() and not p.parent.exists())
         if missing:
             attention["Services pointing at missing paths"].append(f"{label}: {', '.join(missing)}")
