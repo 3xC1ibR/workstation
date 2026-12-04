@@ -540,17 +540,25 @@ function showPicture() {
   if (thumbnail.src) URL.revokeObjectURL(thumbnail.src);
   pictureSettings.hidden = !picture;
   thumbnail.hidden = !picture;
-  removePictureButton.hidden = !picture;
+  composer.classList.toggle("with-picture", Boolean(picture));
   pictureInput.setAttribute("aria-label", picture ? "Replace picture" : "Add a picture");
   element("attachment-label").textContent = picture ? "Replace" : "Picture";
   note.placeholder = picture ? "Add a caption…" : "Write a note…";
   if (!picture) { thumbnail.removeAttribute("src"); return; }
-  element("brightness-value").textContent = picture.brightness > 0 ? `+${picture.brightness}` : String(picture.brightness).replace("-", "−");
+  const step = BRIGHTNESS_LEVELS.indexOf(picture.brightness);
+  element("brightness-value").textContent = `${step + 1} of ${BRIGHTNESS_LEVELS.length}`;
+  [...element("brightness-level").children].forEach((dot, index) => dot.classList.toggle("on", index <= step));
   thumbnail.src = URL.createObjectURL(picture.blob);
   const style = controls.querySelector(`input[name="picture-style"][value="${picture.style}"]`);
   if (style) style.checked = true;
   darkerButton.disabled = picture.brightness <= BRIGHTNESS_LEVELS[0];
   lighterButton.disabled = picture.brightness >= BRIGHTNESS_LEVELS[BRIGHTNESS_LEVELS.length - 1];
+}
+
+const FACE_NAMES = { plain: "Plain", cute: "Cute", typewriter: "Typewriter" };
+function showFormat() {
+  const current = settings();
+  element("format-summary").textContent = `${FACE_NAMES[current.face] || "Plain"} · ${current.size}`;
 }
 
 function saveDraftPicture() {
@@ -680,7 +688,7 @@ function update() {
   let message = { text: summary.text, tone: summary.tone };
   if (notice) message = { text: notice.message, tone: notice.state === "printed" ? "printed" : notice.tone };
   else if (tooLong) message = { text: `Too long for one print (${describeLength(rendered.mm)})`, tone: "error" };
-  else if (!rendered && summary.text === "Ready") message.text = "Ready when you add a note or picture";
+  else if (!rendered && summary.text === "Ready") message.text = "Printer ready";
   else if (rendered && !summary.tone) message.text += ` · ${describeLength(rendered.mm)}`;
   line.textContent = message.text;
   line.dataset.tone = message.tone || "";
@@ -822,6 +830,7 @@ function snippetOf(entry) {
 async function reuse(entry) {
   note.value = entry.text;
   applySettings(entry);
+  showFormat();
   const stored = entry.picture ? await pictureStore.get(entry.jobId) : null;
   picture = stored ? await loadPicture(stored.blob, stored).catch(() => null) : null;
   saveDraftPicture();
@@ -829,6 +838,18 @@ async function reuse(entry) {
   noteChanged();
   if (entry.picture && !picture) notice = { message: "The picture from that note is no longer saved.", tone: "error" };
   window.scrollTo({ top: 0, behavior: matchMedia("(prefers-reduced-motion: reduce)").matches ? "auto" : "smooth" });
+}
+
+// Picture notes show their picture, small and grey, before the time.
+async function showRecentPicture(entry, holder) {
+  const stored = await pictureStore.get(entry.jobId);
+  if (!stored?.blob) return;
+  const image = document.createElement("img");
+  image.className = "recent-thumbnail";
+  image.alt = "";
+  image.src = URL.createObjectURL(stored.blob);
+  image.addEventListener("load", () => URL.revokeObjectURL(image.src), { once: true });
+  holder.replaceChildren(image);
 }
 
 function renderRecent() {
@@ -841,14 +862,16 @@ function renderRecent() {
     const snippet = document.createElement("span");
     snippet.className = "snippet";
     snippet.textContent = snippetOf(entry);
+    if (entry.picture && !entry.text.trim()) snippet.classList.add("untitled");
     button.append(snippet);
-    if (entry.picture && entry.text.trim()) {
-      const icon = document.createElementNS("http://www.w3.org/2000/svg", "svg");
-      icon.setAttribute("viewBox", "0 0 20 20");
-      icon.setAttribute("class", "recent-picture");
-      icon.setAttribute("aria-label", "With picture");
-      icon.innerHTML = '<rect x="2.5" y="4" width="15" height="12" rx="2"/><path d="M2.5 13.5l4-4 3.5 3.5 2.5-2.5 5 4.5"/>';
-      button.append(icon);
+    if (entry.picture) {
+      const holder = document.createElement("span");
+      holder.className = "recent-picture";
+      holder.setAttribute("aria-label", "With picture");
+      holder.setAttribute("role", "img");
+      holder.innerHTML = '<svg viewBox="0 0 20 20" aria-hidden="true"><rect x="2.5" y="4" width="15" height="12" rx="2"/><path d="M2.5 13.5l4-4 3.5 3.5 2.5-2.5 5 4.5"/></svg>';
+      button.append(holder);
+      showRecentPicture(entry, holder);
     }
     const when = document.createElement("span");
     when.className = "when";
@@ -898,6 +921,7 @@ async function start() {
     note.value = draft.text || "";
     applySettings(draft);
   }
+  showFormat();
   const storedPicture = await pictureStore.get("draft");
   if (storedPicture?.blob) picture = await loadPicture(storedPicture.blob, storedPicture).catch(() => null);
   showPicture();
@@ -916,7 +940,6 @@ function setFormatting(open) {
 
 window.addEventListener("resize", fitNote);
 note.addEventListener("input", noteChanged);
-note.addEventListener("focus", () => setFormatting(true));
 formatButton.addEventListener("click", () => setFormatting(textSettings.hidden));
 composer.addEventListener("keydown", (event) => {
   if (event.key === "Escape" && !textSettings.hidden) {
@@ -941,7 +964,7 @@ document.addEventListener("click", (event) => {
 });
 controls.addEventListener("change", (event) => {
   if (event.target.name === "picture-style") changePicture({ style: event.target.value });
-  else if (["face", "size", "align"].includes(event.target.name)) noteChanged();
+  else if (["face", "size", "align"].includes(event.target.name)) { showFormat(); noteChanged(); }
 });
 controls.addEventListener("submit", (event) => event.preventDefault());
 pictureInput.addEventListener("change", () => {
