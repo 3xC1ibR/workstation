@@ -46,7 +46,9 @@ On Walle, `/opt/projects` is sorted by who the work is for:
 
 - Top level: products for other people (agent-coord, stoic, canvas-browser, rig,
   forge, agent-coord-web, career, stoic-ios) and machine infrastructure (infra,
-  workstation, agent-daemon). Create nothing else there.
+  workstation, agent-daemon, .agent-os). Create nothing else there.
+- `.agent-os/`: the private home for standing-agent memory, agendas, recurring
+  prompts, and the tools that execute them. Keep run records in `out/`.
 - `apps/<name>/`: tools for the user only, each its own repository with a private
   GitHub remote.
 - `holdco/`: the business; its research goes in `holdco/research/`.
@@ -68,6 +70,10 @@ move or remove a project, follow `/opt/projects/workstation/docs/project-moves.m
 
 # Relevant projects
 Keep this list up to date, it should serve as a quick look up so that when a user mentions a project, you know the path without having to look it up everytime. 
+
+Agent OS
+- Standing agents and proactive operations
+- /opt/projects/.agent-os
 
 rig: 
 - agent harness

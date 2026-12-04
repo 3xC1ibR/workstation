@@ -38,6 +38,7 @@ PRODUCTS = {
     "stoic-ios": "Stoic iOS client",
 }
 INFRASTRUCTURE = {
+    ".agent-os": "Standing-agent state, operating prompts and tools",
     "agent-daemon": "AgentMail bridge and send-email delivery",
     "infra": "Shared infrastructure (Terraform)",
     "workstation": "Machine configuration, instructions and private skills",

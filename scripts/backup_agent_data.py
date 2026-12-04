@@ -113,6 +113,7 @@ def default_roots():
     home = Path.home()
     roots = [home / name for name in [".codex", ".claude", ".claude.json", ".kimi-code", ".gemini",
              ".config/muse", ".local/share/muse", ".local/state/agent-coord", ".local/share/ribbon-field-browser"]]
+    roots.append(Path("/opt/projects/.agent-os"))
     for variable in ["CODEX_HOME", "CLAUDE_CONFIG_DIR", "KIMI_CODE_HOME", "CLAUDE_CODE_TMPDIR"]:
         if os.environ.get(variable):
             roots.append(Path(os.environ[variable]).expanduser().absolute())
