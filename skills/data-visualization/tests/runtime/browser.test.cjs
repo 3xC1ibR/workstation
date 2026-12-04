@@ -4,7 +4,7 @@ const fs=require('node:fs');
 const path=require('node:path');
 const {pathToFileURL}=require('node:url');
 const {chromium}=require(process.env.PLAYWRIGHT_MODULE||'playwright');
-const input=path.resolve(process.argv[2]||'/opt/projects/output/data-visualization');
+const input=path.resolve(process.argv[2]||'/opt/projects/out/data-visualization-2026-10-28');
 const output=path.resolve(process.env.DATA_VISUALIZATION_TEST_OUTPUT||'/tmp/data-observatory-browser/results');
 fs.mkdirSync(output,{recursive:true});
 const reports=[];
