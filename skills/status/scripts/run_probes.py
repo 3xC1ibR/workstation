@@ -6,7 +6,7 @@ Each probe specification is a JSON document stored in `~/.local/state/agent-stat
   {
     "operation": "holdco-1099-bridge",
     "label": "1099 Bridge funnel & CPA deadline",
-    "workspace": "/opt/projects/autonomous-revenue-48h",
+    "workspace": "/opt/projects/holdco/autonomous-revenue-48h",
     "command": ["python3", "-c", "..."],  # stdout must be JSON: {"metrics": [{"label": "...", "value": "..."}], "alert": false, "summary": "..."}
     "timeout_seconds": 10
   }
