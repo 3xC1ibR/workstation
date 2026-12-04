@@ -1,16 +1,29 @@
 "use strict";
 
 (() => {
+  const LONG_PRESS_MS = 480;
+  const LONG_PRESS_SLOP = 10;
+  const TONE_COUNT = 4;
+  const SVG_NS = "http://www.w3.org/2000/svg";
+  const PHONE = window.matchMedia("(max-width: 640px)");
+
   const state = {
     token: null,
     catalog: null,
+    items: new Map(),
     query: "",
     activeMenuId: null,
+    menuAnchor: null,
     renameTargetId: null,
     toastTimer: null,
+    press: null,
+    suppressClick: false,
+    inactiveOpen: false,
+    lastPointer: "mouse",
   };
 
   const els = {
+    launcher: document.getElementById("launcher"),
     totalCount: document.getElementById("total-count"),
     refreshButton: document.getElementById("refresh-button"),
     searchInput: document.getElementById("search-input"),
@@ -18,6 +31,10 @@
     errorMessage: document.getElementById("error-message"),
     retryButton: document.getElementById("retry-button"),
     catalogRoot: document.getElementById("catalog-root"),
+    scrim: document.getElementById("popover-scrim"),
+    lift: document.getElementById("lifted-icon"),
+    popover: document.getElementById("action-popover"),
+    popoverHeader: document.getElementById("popover-header"),
     actionMenu: document.getElementById("action-menu"),
     renameDialog: document.getElementById("rename-dialog"),
     renameForm: document.getElementById("rename-form"),
@@ -26,6 +43,33 @@
     renameCancel: document.getElementById("rename-cancel"),
     toast: document.getElementById("toast"),
   };
+
+  /* Small inline glyphs, drawn on a 16-unit grid. */
+  const GLYPHS = {
+    more: [["circle", { cx: 3.5, cy: 8, r: 1.4 }], ["circle", { cx: 8, cy: 8, r: 1.4 }], ["circle", { cx: 12.5, cy: 8, r: 1.4 }]],
+    pin: [["path", { d: "M6 2.5h4l-.5 4 2.5 2.5H4l2.5-2.5z" }], ["path", { d: "M8 9v4.5" }]],
+    unpin: [["path", { d: "M6 2.5h4l-.5 4 2.5 2.5H4l2.5-2.5z" }], ["path", { d: "M8 9v4.5" }], ["path", { d: "M2.5 2.5l11 11" }]],
+    direct: [["path", { d: "M6 3.5H3.5v9h9V10" }], ["path", { d: "M9 3h4v4" }], ["path", { d: "M13 3 7.5 8.5" }]],
+    rename: [["path", { d: "M10.5 3 13 5.5 6 12.5H3.5V10z" }]],
+    link: [["path", { d: "M7 9a2.5 2.5 0 0 0 3.5 0l2-2A2.5 2.5 0 0 0 9 3.5l-.75.75" }], ["path", { d: "M9 7a2.5 2.5 0 0 0-3.5 0l-2 2A2.5 2.5 0 0 0 7 12.5l.75-.75" }]],
+    archive: [["path", { d: "M2.5 3.5h11v3h-11z" }], ["path", { d: "M3.5 6.5v6h9v-6" }], ["path", { d: "M6.5 9h3" }]],
+    restore: [["path", { d: "M3 8a5 5 0 1 0 1.5-3.5" }], ["path", { d: "M3 2.5V5h2.5" }]],
+    chevron: [["path", { d: "M3 6l5 5 5-5" }]],
+  };
+
+  function glyph(name, className) {
+    const svg = document.createElementNS(SVG_NS, "svg");
+    svg.setAttribute("viewBox", "0 0 16 16");
+    svg.setAttribute("aria-hidden", "true");
+    svg.setAttribute("focusable", "false");
+    if (className) svg.setAttribute("class", className);
+    for (const [tag, attrs] of GLYPHS[name]) {
+      const node = document.createElementNS(SVG_NS, tag);
+      for (const [key, value] of Object.entries(attrs)) node.setAttribute(key, String(value));
+      svg.appendChild(node);
+    }
+    return svg;
+  }
 
   function showToast(message) {
     if (state.toastTimer) clearTimeout(state.toastTimer);
@@ -62,6 +106,112 @@
     return date.toLocaleDateString(undefined, { month: "short", day: "numeric" });
   }
 
+  /* Short label: the name part of a title.
+     "Description | Brand" keeps the brand; "Name · Detail", "Name — Detail", "Name: Detail" keep the name. */
+  function shortLabel(title) {
+    let label = String(title || "").trim();
+    if (label.includes(" | ")) {
+      const parts = label.split(" | ").map((part) => part.trim()).filter(Boolean);
+      label = parts[parts.length - 1] || label;
+    }
+    label = label.split(/\s+[·•—–]\s+|\s+-\s+|:\s+/)[0];
+    label = label.replace(/\s*\([^)]*\)\s*$/, "").trim();
+    return label || String(title || "").trim();
+  }
+
+  /* Monogram: a distinguishing number when the label has one, otherwise one or two initials. */
+  function monogram(label) {
+    const words = label.split(/\s+/).filter(Boolean);
+    const number = words.find((word) => /^\d{2,4}$/.test(word));
+    if (number) return number;
+    const initial = (word) => {
+      const match = word.match(/[\p{L}\p{N}]/u);
+      return match ? match[0] : "";
+    };
+    const first = initial(words[0] || "");
+    if (!first) return "·";
+    if (/[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Hangul}]/u.test(first)) return first;
+    const second = words.length > 1 ? initial(words[1]) : "";
+    return (first + second).toUpperCase();
+  }
+
+  /* FNV-1a with a final avalanche, so similar ids still spread across tones. */
+  function toneFor(id) {
+    let hash = 0x811c9dc5;
+    for (const char of String(id)) {
+      hash ^= char.codePointAt(0);
+      hash = Math.imul(hash, 0x01000193) >>> 0;
+    }
+    hash ^= hash >>> 16;
+    hash = Math.imul(hash, 0x85ebca6b) >>> 0;
+    hash ^= hash >>> 13;
+    hash = Math.imul(hash, 0xc2b2ae35) >>> 0;
+    hash ^= hash >>> 16;
+    return ((hash >>> 0) % TONE_COUNT) + 1;
+  }
+
+  function buildMonogram(item, icon) {
+    const text = monogram(shortLabel(item.title));
+    icon.classList.add("icon--monogram", `tone-${toneFor(item.id)}`);
+    const mark = document.createElement("span");
+    mark.className = "monogram";
+    const length = Array.from(text).length;
+    if (length === 2) mark.classList.add("monogram--pair");
+    if (length > 2) mark.classList.add("monogram--long");
+    mark.textContent = text;
+    icon.appendChild(mark);
+  }
+
+  /* An icon drawn as a shape on a transparent square (a disc, say) takes its own edge colour as the tile
+     fill, so it reads full-bleed instead of a shape boxed on a neutral plate. */
+  function adoptEdgeFill(image, icon) {
+    try {
+      const size = 24;
+      const canvas = document.createElement("canvas");
+      canvas.width = size;
+      canvas.height = size;
+      const context = canvas.getContext("2d", { willReadFrequently: true });
+      context.drawImage(image, 0, 0, size, size);
+      const { data } = context.getImageData(0, 0, size, size);
+      const sample = (x, y) => {
+        const offset = (y * size + x) * 4;
+        return [data[offset], data[offset + 1], data[offset + 2], data[offset + 3]];
+      };
+      const last = size - 1;
+      const corners = [sample(0, 0), sample(last, 0), sample(0, last), sample(last, last)];
+      if (corners.some((pixel) => pixel[3] > 16)) return;
+      const middle = size / 2;
+      const edges = [sample(middle, 2), sample(middle, last - 2), sample(2, middle), sample(last - 2, middle)];
+      if (edges.some((pixel) => pixel[3] < 240)) return;
+      const [red, green, blue] = edges[0];
+      const uniform = edges.every((pixel) => Math.abs(pixel[0] - red) + Math.abs(pixel[1] - green) + Math.abs(pixel[2] - blue) < 24);
+      if (uniform) icon.style.backgroundColor = `rgb(${red}, ${green}, ${blue})`;
+    } catch {
+      /* A tainted or undecodable image keeps the neutral plate. */
+    }
+  }
+
+  function buildIcon(item) {
+    const icon = document.createElement("span");
+    icon.className = "icon";
+    if (item.icon_url) {
+      const image = document.createElement("img");
+      image.alt = "";
+      image.decoding = "async";
+      image.draggable = false;
+      image.addEventListener("load", () => adoptEdgeFill(image, icon), { once: true });
+      image.addEventListener("error", () => {
+        image.remove();
+        buildMonogram(item, icon);
+      });
+      image.src = item.icon_url;
+      icon.appendChild(image);
+    } else {
+      buildMonogram(item, icon);
+    }
+    return icon;
+  }
+
   async function ensureToken() {
     if (state.token) return state.token;
     const response = await fetch("/api/config", { cache: "no-store" });
@@ -71,10 +221,11 @@
     return state.token;
   }
 
-  async function mutate(endpoint, payload) {
+  async function mutate(endpoint, payload, { keepalive = false } = {}) {
     const token = await ensureToken();
     const response = await fetch(endpoint, {
       method: "POST",
+      keepalive,
       headers: {
         "Content-Type": "application/json",
         "X-Directory-Token": token,
@@ -91,11 +242,12 @@
 
   async function loadCatalog({ fresh = false } = {}) {
     els.refreshButton.disabled = true;
-    els.refreshButton.textContent = fresh ? "Refreshing…" : "Loading…";
+    els.refreshButton.setAttribute("aria-busy", "true");
+    els.refreshButton.setAttribute("aria-label", fresh ? "Refreshing" : "Refresh");
     try {
       await ensureToken();
       const response = await fetch(fresh ? "/api/catalog?fresh=1" : "/api/catalog", { cache: "no-store" });
-      if (!response.ok) throw new Error(`Catalog unavailable (${response.status}).`);
+      if (!response.ok) throw new Error(`Applications are unavailable (${response.status}).`);
       state.catalog = await response.json();
       showError("");
       render();
@@ -103,7 +255,8 @@
       showError(error.message || "Could not load applications.");
     } finally {
       els.refreshButton.disabled = false;
-      els.refreshButton.textContent = "Refresh";
+      els.refreshButton.removeAttribute("aria-busy");
+      els.refreshButton.setAttribute("aria-label", "Refresh");
     }
   }
 
@@ -123,201 +276,130 @@
     return haystack.includes(q);
   }
 
-  function buildRow(item, { inactive = false } = {}) {
+  function buildTile(item, { inactive = false } = {}) {
     const li = document.createElement("li");
-    li.className = inactive ? "app-row app-row--inactive" : "app-row";
+    li.className = inactive ? "tile tile--inactive" : "tile";
     li.dataset.appId = item.id;
 
     const link = document.createElement("a");
-    link.className = "app-link";
+    link.className = "tile-link";
     link.href = item.url;
-    link.addEventListener("click", () => {
-      if (!item.url.startsWith("/open/")) {
-        mutate("/api/open", { id: item.id }).catch(() => {});
-      }
-    });
+    link.setAttribute("aria-label", inactive ? `${item.title}, ${item.archived ? "archived" : "offline"}` : item.title);
+    link.title = item.title;
 
-    const gutter = document.createElement("span");
-    gutter.className = "status-gutter";
-    const dot = document.createElement("span");
-    dot.className = `status-dot status-dot--${item.availability || "offline"}`;
-    dot.title = item.availability === "offline" ? "Offline" : item.source_label;
-    gutter.appendChild(dot);
+    const label = document.createElement("span");
+    label.className = "tile-label";
+    label.textContent = shortLabel(item.title);
 
-    const body = document.createElement("div");
-    body.className = "app-body";
-
-    const titleLine = document.createElement("div");
-    titleLine.className = "app-title-line";
-    const title = document.createElement("span");
-    title.className = "app-title";
-    title.textContent = item.title;
-    title.title = item.title;
-    titleLine.appendChild(title);
-
-    const cue = item.last_opened_at
-      ? relativeTime(item.last_opened_at)
-      : item.updated_at
-        ? relativeTime(item.updated_at)
-        : item.availability === "offline"
-          ? "Offline"
-          : "";
-    if (cue) {
-      const usage = document.createElement("span");
-      usage.className = "app-usage";
-      usage.textContent = cue;
-      titleLine.appendChild(usage);
-    }
-
-    const meta = document.createElement("div");
-    meta.className = "app-meta";
-    const pathSpan = document.createElement("span");
-    pathSpan.className = "app-path";
-    pathSpan.textContent = item.path_display || item.source_label;
-    meta.appendChild(pathSpan);
-
-    const detail = item.summary
-      ? item.summary
-      : item.archived
-        ? "Archived"
-        : item.availability === "offline"
-          ? "Unreachable"
-          : item.source_label;
-    if (detail && detail !== item.path_display) {
-      const sep = document.createElement("span");
-      sep.className = "app-sep";
-      sep.textContent = "·";
-      meta.appendChild(sep);
-      meta.appendChild(document.createTextNode(detail));
-    }
-
-    body.appendChild(titleLine);
-    body.appendChild(meta);
-    link.appendChild(gutter);
-    link.appendChild(body);
+    link.appendChild(buildIcon(item));
+    link.appendChild(label);
     li.appendChild(link);
 
-    const actions = document.createElement("div");
-    actions.className = "row-actions";
-
-    if (!inactive) {
-      const pinBtn = document.createElement("button");
-      pinBtn.type = "button";
-      pinBtn.className = "icon-button";
-      pinBtn.setAttribute("aria-pressed", String(Boolean(item.pinned)));
-      pinBtn.setAttribute("aria-label", item.pinned ? `Unpin ${item.title}` : `Pin ${item.title}`);
-      pinBtn.title = item.pinned ? "Unpin" : "Pin to top";
-      pinBtn.textContent = item.pinned ? "★" : "☆";
-      pinBtn.addEventListener("click", async (event) => {
-        event.stopPropagation();
-        try {
-          await mutate("/api/pin", { id: item.id, pinned: !item.pinned });
-          showToast(item.pinned ? "Unpinned" : "Pinned to top");
-          await loadCatalog();
-        } catch (error) {
-          showError(error.message);
-        }
-      });
-      actions.appendChild(pinBtn);
-    }
-
-    const moreBtn = document.createElement("button");
-    moreBtn.type = "button";
-    moreBtn.className = "icon-button";
-    moreBtn.setAttribute("aria-haspopup", "menu");
-    moreBtn.setAttribute("aria-expanded", String(state.activeMenuId === item.id));
-    moreBtn.setAttribute("aria-label", `Actions for ${item.title}`);
-    moreBtn.textContent = "⋯";
-    moreBtn.addEventListener("click", (event) => {
-      event.stopPropagation();
-      openActionMenu(item, moreBtn);
-    });
-    actions.appendChild(moreBtn);
-
+    const actions = document.createElement("button");
+    actions.type = "button";
+    actions.className = "tile-actions";
+    actions.setAttribute("aria-haspopup", "menu");
+    actions.setAttribute("aria-expanded", String(state.activeMenuId === item.id));
+    actions.setAttribute("aria-label", `Actions for ${item.title}`);
+    actions.appendChild(glyph("more"));
     li.appendChild(actions);
     return li;
   }
 
-  function buildSection(title, items, { showHeading = true } = {}) {
-    if (!items.length) return null;
-    const section = document.createElement("section");
-    section.className = showHeading ? "catalog-section" : "catalog-section catalog-section--flat";
-    if (showHeading) {
-      const header = document.createElement("div");
-      header.className = "section-header";
-      const h2 = document.createElement("h2");
-      h2.className = "section-title";
-      h2.textContent = title;
-      const count = document.createElement("span");
-      count.className = "section-count";
-      count.textContent = String(items.length);
-      header.appendChild(h2);
-      header.appendChild(count);
-      section.appendChild(header);
-    }
-
+  function buildGrid(items, options) {
     const list = document.createElement("ul");
-    list.className = "app-list";
-    for (const item of items) {
-      list.appendChild(buildRow(item));
-    }
-    section.appendChild(list);
-    return section;
+    list.className = "tile-grid";
+    for (const item of items) list.appendChild(buildTile(item, options));
+    return list;
+  }
+
+  /* Desktop columns share the dock's parity, so a centered dock sits on the grid's columns. */
+  function gridColumnsFor(dockCount) {
+    if (dockCount % 2 === 0) return 6;
+    return dockCount >= 7 ? 7 : 5;
   }
 
   function render() {
     if (!state.catalog) return;
+    closeActionMenu({ restoreFocus: false });
 
+    const searching = Boolean(state.query.trim());
     const pinned = (state.catalog.pinned || []).filter(matchesQuery);
     const active = (state.catalog.active || []).filter(matchesQuery);
     const inactive = (state.catalog.inactive || []).filter(matchesQuery);
 
+    state.items = new Map();
+    for (const item of [...(state.catalog.pinned || []), ...(state.catalog.active || []), ...(state.catalog.inactive || [])]) {
+      state.items.set(item.id, item);
+    }
+    els.launcher.style.setProperty("--grid-columns", String(gridColumnsFor((state.catalog.pinned || []).length)));
+
     const visibleCount = pinned.length + active.length;
-    els.totalCount.textContent = String(visibleCount);
+    const resultCount = visibleCount + inactive.length;
+    els.totalCount.textContent = searching
+      ? `${resultCount} ${resultCount === 1 ? "result" : "results"}`
+      : `${visibleCount} applications`;
 
     els.catalogRoot.textContent = "";
     const fragment = document.createDocumentFragment();
 
-    const pinnedSection = buildSection("Pinned", pinned);
-    if (pinnedSection) fragment.appendChild(pinnedSection);
-
-    const activeSection = buildSection("All applications", active, { showHeading: pinned.length > 0 });
-    if (activeSection) fragment.appendChild(activeSection);
+    if (searching) {
+      // One result set while searching: pinned matches lead, and Enter opens the first.
+      const results = [...pinned, ...active];
+      if (results.length) {
+        const section = document.createElement("section");
+        section.className = "shelf shelf--results";
+        section.setAttribute("aria-label", "Results");
+        const grid = buildGrid(results);
+        grid.firstElementChild.classList.add("tile--lead");
+        section.appendChild(grid);
+        fragment.appendChild(section);
+      }
+    } else {
+      if (pinned.length) {
+        const dock = document.createElement("section");
+        dock.className = "dock";
+        dock.setAttribute("aria-label", "Pinned");
+        const list = buildGrid(pinned);
+        list.className = "dock-list";
+        dock.appendChild(list);
+        fragment.appendChild(dock);
+      }
+      if (active.length) {
+        const section = document.createElement("section");
+        section.className = "shelf";
+        section.setAttribute("aria-label", "All applications");
+        section.appendChild(buildGrid(active));
+        fragment.appendChild(section);
+      }
+    }
 
     if (inactive.length) {
       const details = document.createElement("details");
-      details.className = "inactive-disclosure";
-      if (state.query.trim()) details.open = true;
+      details.className = "shelf-disclosure";
+      if (searching || state.inactiveOpen) details.open = true;
+      details.addEventListener("toggle", () => {
+        if (!searching) state.inactiveOpen = details.open;
+      });
       const summary = document.createElement("summary");
-      summary.className = "inactive-summary";
-      const chevron = document.createElement("span");
-      chevron.className = "inactive-chevron";
-      chevron.textContent = "▸";
-      summary.appendChild(chevron);
+      summary.className = "shelf-summary";
       summary.appendChild(document.createTextNode(`Offline and archived (${inactive.length})`));
-      const list = document.createElement("ul");
-      list.className = "app-list";
-      for (const item of inactive) {
-        list.appendChild(buildRow(item, { inactive: true }));
-      }
+      summary.appendChild(glyph("chevron", "shelf-chevron"));
       details.appendChild(summary);
-      details.appendChild(list);
+      details.appendChild(buildGrid(inactive, { inactive: true }));
       fragment.appendChild(details);
     }
 
     if (!visibleCount && !inactive.length) {
       const empty = document.createElement("div");
       empty.className = "empty-state";
-      if (state.query.trim()) {
-        const strong = document.createElement("strong");
+      const strong = document.createElement("strong");
+      if (searching) {
         strong.textContent = "No matching applications";
         empty.appendChild(strong);
-        empty.appendChild(document.createTextNode("Clear the search query to see all applications."));
       } else {
-        const strong = document.createElement("strong");
         strong.textContent = "No applications yet";
         empty.appendChild(strong);
-        empty.appendChild(document.createTextNode("Publish a static app with "));
         const code = document.createElement("code");
         code.textContent = "personal-applications publish <id> <path>";
         empty.appendChild(code);
@@ -326,58 +408,150 @@
     }
 
     els.catalogRoot.appendChild(fragment);
+    updateDockClearance();
   }
 
-  function closeActionMenu() {
+  /* The phone dock floats over the page; keep the last row clear of it. */
+  const dockObserver = "ResizeObserver" in window ? new ResizeObserver(() => updateDockClearance()) : null;
+  function updateDockClearance() {
+    const dock = els.catalogRoot.querySelector(".dock");
+    if (dockObserver) dockObserver.disconnect();
+    if (!dock || getComputedStyle(dock).position !== "fixed") {
+      document.documentElement.style.removeProperty("--dock-clearance");
+    } else {
+      const clearance = Math.ceil(window.innerHeight - dock.getBoundingClientRect().top + 16);
+      document.documentElement.style.setProperty("--dock-clearance", `${clearance}px`);
+    }
+    if (dock && dockObserver) dockObserver.observe(dock);
+  }
+  window.addEventListener("resize", updateDockClearance);
+
+  /* Action menu */
+  function menuItems() {
+    return [...els.actionMenu.querySelectorAll('[role="menuitem"]')];
+  }
+
+  function closeActionMenu({ restoreFocus = true } = {}) {
+    if (els.popover.hidden && !state.activeMenuId) return;
+    const anchor = state.menuAnchor;
+    const hadFocus = els.popover.contains(document.activeElement);
     state.activeMenuId = null;
-    els.actionMenu.hidden = true;
+    state.menuAnchor = null;
+    els.popover.hidden = true;
+    els.scrim.hidden = true;
+    els.lift.hidden = true;
+    els.lift.textContent = "";
     els.actionMenu.textContent = "";
-    document.querySelectorAll('.icon-button[aria-expanded="true"]').forEach((btn) => {
-      btn.setAttribute("aria-expanded", "false");
+    els.popoverHeader.textContent = "";
+    document.querySelectorAll('.tile-actions[aria-expanded="true"]').forEach((button) => {
+      button.setAttribute("aria-expanded", "false");
     });
+    if (restoreFocus && hadFocus && anchor && anchor.isConnected) anchor.focus({ preventScroll: true });
   }
 
-  function addMenuItem(label, handler, { danger = false } = {}) {
-    const btn = document.createElement("button");
-    btn.type = "button";
-    btn.className = danger ? "menu-item menu-item--danger" : "menu-item";
-    btn.setAttribute("role", "menuitem");
-    btn.textContent = label;
-    btn.addEventListener("click", async () => {
-      closeActionMenu();
-      await handler();
+  function addMenuItem(label, iconName, handler) {
+    const button = document.createElement("button");
+    button.type = "button";
+    button.className = "menu-item";
+    button.setAttribute("role", "menuitem");
+    button.tabIndex = -1;
+    const text = document.createElement("span");
+    text.textContent = label;
+    button.appendChild(text);
+    button.appendChild(glyph(iconName));
+    button.addEventListener("click", async (event) => {
+      event.stopPropagation();
+      closeActionMenu({ restoreFocus: false });
+      try {
+        await handler();
+      } catch (error) {
+        showError(error.message);
+      }
     });
-    els.actionMenu.appendChild(btn);
+    els.actionMenu.appendChild(button);
   }
 
-  function openActionMenu(item, anchor) {
+  /* Time, address, and state live here rather than on the icon face. */
+  function buildPopoverHeader(item) {
+    const title = document.createElement("div");
+    title.className = "popover-title";
+    title.id = "popover-title";
+    title.textContent = item.title;
+    els.popoverHeader.appendChild(title);
+
+    const status = item.archived ? "Archived" : item.availability === "offline" ? "Offline" : "";
+    const opened = item.last_opened_at ? `Opened ${relativeTime(item.last_opened_at)}` : "";
+    const parts = [status, opened, item.path_display || ""].filter(Boolean);
+    if (parts.length) {
+      const meta = document.createElement("div");
+      meta.className = "popover-meta";
+      meta.textContent = parts.join(" · ");
+      els.popoverHeader.appendChild(meta);
+    }
+  }
+
+  function positionPopover(rect, { atPointer = false } = {}) {
+    const width = els.popover.offsetWidth;
+    const height = els.popover.offsetHeight;
+    const margin = 12;
+    const gap = atPointer ? 2 : 10;
+    const preferred = atPointer ? rect.left : rect.left + rect.width / 2 - width / 2;
+    const left = Math.max(margin, Math.min(window.innerWidth - width - margin, preferred));
+    const below = rect.bottom + gap;
+    const fitsBelow = below + height + margin <= window.innerHeight;
+    const top = fitsBelow ? below : Math.max(margin, rect.top - gap - height);
+    const originX = Math.max(0, Math.min(width, rect.left + rect.width / 2 - left));
+    els.popover.style.left = `${Math.round(left)}px`;
+    els.popover.style.top = `${Math.round(top)}px`;
+    els.popover.style.setProperty("--popover-origin", `${Math.round(originX)}px ${fitsBelow ? "top" : "bottom"}`);
+  }
+
+  /* Phone: lift a copy of the pressed icon above the blurred page, as the Home Screen does. */
+  function liftIcon(icon) {
+    const rect = icon.getBoundingClientRect();
+    const copy = icon.cloneNode(true);
+    els.lift.textContent = "";
+    els.lift.appendChild(copy);
+    els.lift.style.left = `${rect.left}px`;
+    els.lift.style.top = `${rect.top}px`;
+    els.lift.style.setProperty("--icon-size", `${rect.width}px`);
+    els.lift.hidden = false;
+    return rect;
+  }
+
+  function openActionMenu(item, anchor, { toggle = true, point = null, touch = false } = {}) {
     if (state.activeMenuId === item.id) {
-      closeActionMenu();
+      if (toggle) closeActionMenu();
       return;
     }
-    closeActionMenu();
+    closeActionMenu({ restoreFocus: false });
     state.activeMenuId = item.id;
-    anchor.setAttribute("aria-expanded", "true");
+    state.menuAnchor = anchor;
+    const tile = anchor.closest(".tile");
+    tile?.querySelector(".tile-actions")?.setAttribute("aria-expanded", "true");
 
-    if (!item.archived && item.availability !== "offline") {
-      addMenuItem(item.pinned ? "Unpin" : "Pin to top", async () => {
+    buildPopoverHeader(item);
+    const inactive = item.archived || item.availability === "offline";
+
+    if (!inactive) {
+      addMenuItem(item.pinned ? "Unpin" : "Pin", item.pinned ? "unpin" : "pin", async () => {
         await mutate("/api/pin", { id: item.id, pinned: !item.pinned });
-        showToast(item.pinned ? "Unpinned" : "Pinned to top");
+        showToast(item.pinned ? "Unpinned" : "Pinned");
         await loadCatalog();
       });
     }
 
     if (item.direct_url) {
-      addMenuItem("Open direct", async () => {
+      addMenuItem("Open direct", "direct", async () => {
         window.open(item.direct_url, "_blank", "noopener");
       });
     }
 
-    addMenuItem("Rename…", async () => {
+    addMenuItem("Rename…", "rename", async () => {
       openRenameDialog(item);
     });
 
-    addMenuItem("Copy link", async () => {
+    addMenuItem("Copy link", "link", async () => {
       const absolute = new URL(item.direct_url || item.url, window.location.origin).href;
       try {
         await navigator.clipboard.writeText(absolute);
@@ -389,31 +563,138 @@
 
     const divider = document.createElement("div");
     divider.className = "menu-divider";
+    divider.setAttribute("role", "separator");
     els.actionMenu.appendChild(divider);
 
-    addMenuItem(
-      item.archived ? "Restore" : "Archive",
-      async () => {
-        await mutate("/api/archive", { id: item.id, archived: !item.archived });
-        showToast(item.archived ? "Restored" : "Archived");
-        await loadCatalog();
-      },
-      { danger: !item.archived }
-    );
+    addMenuItem(item.archived ? "Restore" : "Archive", item.archived ? "restore" : "archive", async () => {
+      await mutate("/api/archive", { id: item.id, archived: !item.archived });
+      showToast(item.archived ? "Restored" : "Archived");
+      await loadCatalog();
+    });
 
-    const rect = anchor.getBoundingClientRect();
-    els.actionMenu.hidden = false;
-    const menuWidth = els.actionMenu.offsetWidth || 196;
-    const menuHeight = els.actionMenu.offsetHeight || 180;
-    const left = Math.max(12, Math.min(window.innerWidth - menuWidth - 12, rect.right - menuWidth));
-    const top =
-      rect.bottom + menuHeight + 12 > window.innerHeight
-        ? Math.max(12, rect.top - menuHeight - 6)
-        : rect.bottom + 6;
-    els.actionMenu.style.left = `${left}px`;
-    els.actionMenu.style.top = `${top}px`;
+    els.scrim.hidden = false;
+    els.popover.hidden = false;
+    const icon = tile?.querySelector(".icon");
+    if (point) {
+      positionPopover({ left: point.x, right: point.x, top: point.y, bottom: point.y, width: 0, height: 0 }, { atPointer: true });
+    } else if (PHONE.matches && icon) {
+      positionPopover(liftIcon(icon));
+    } else {
+      positionPopover((tile?.querySelector(".tile-link") || anchor).getBoundingClientRect());
+    }
+    // Keyboard and pointer opens put focus on the first item; a touch open focuses the menu itself,
+    // so no row looks pre-selected under the finger.
+    const first = menuItems()[0];
+    if (touch) els.actionMenu.focus({ preventScroll: true });
+    else if (first) first.focus({ preventScroll: true });
   }
 
+  els.actionMenu.addEventListener("keydown", (event) => {
+    const items = menuItems();
+    const index = items.indexOf(document.activeElement);
+    let next = null;
+    if (index === -1 && (event.key === "ArrowDown" || event.key === "ArrowUp")) {
+      event.preventDefault();
+      (event.key === "ArrowDown" ? items[0] : items[items.length - 1])?.focus();
+      return;
+    }
+    if (event.key === "ArrowDown") next = items[(index + 1) % items.length];
+    else if (event.key === "ArrowUp") next = items[(index - 1 + items.length) % items.length];
+    else if (event.key === "Home") next = items[0];
+    else if (event.key === "End") next = items[items.length - 1];
+    else if (event.key === "Tab") {
+      closeActionMenu();
+      return;
+    }
+    if (next) {
+      event.preventDefault();
+      next.focus();
+    }
+  });
+
+  /* Opening paths: the actions button (hover or keyboard focus), right-click, and long-press. */
+  function itemFor(element) {
+    const id = element?.closest(".tile")?.dataset.appId;
+    return id ? state.items.get(id) : null;
+  }
+
+  els.catalogRoot.addEventListener("click", (event) => {
+    const badge = event.target.closest(".tile-actions");
+    if (badge) {
+      event.preventDefault();
+      event.stopPropagation();
+      const item = itemFor(badge);
+      if (item) openActionMenu(item, badge);
+      return;
+    }
+    const link = event.target.closest(".tile-link");
+    if (!link) return;
+    if (state.suppressClick) {
+      state.suppressClick = false;
+      event.preventDefault();
+      event.stopPropagation();
+      return;
+    }
+    const item = itemFor(link);
+    if (item && !item.url.startsWith("/open/")) {
+      mutate("/api/open", { id: item.id }, { keepalive: true }).catch(() => {});
+    }
+  });
+
+  els.catalogRoot.addEventListener("contextmenu", (event) => {
+    const link = event.target.closest(".tile-link");
+    if (!link) return;
+    const item = itemFor(link);
+    if (!item) return;
+    event.preventDefault();
+    if (state.press?.fired) return;
+    cancelPress();
+    // A mouse right-click opens at the pointer; touch and the keyboard Menu key anchor to the icon.
+    const atPointer = state.lastPointer === "mouse" && event.button === 2;
+    openActionMenu(item, link, {
+      toggle: false,
+      point: atPointer ? { x: event.clientX, y: event.clientY } : null,
+      touch: state.lastPointer === "touch",
+    });
+  });
+
+  function cancelPress() {
+    if (state.press) clearTimeout(state.press.timer);
+    state.press = null;
+  }
+
+  els.catalogRoot.addEventListener("pointerdown", (event) => {
+    state.lastPointer = event.pointerType || "mouse";
+    if (state.lastPointer === "mouse") return;
+    const link = event.target.closest(".tile-link");
+    if (!link) return;
+    cancelPress();
+    const press = { x: event.clientX, y: event.clientY, fired: false };
+    press.timer = setTimeout(() => {
+      const item = itemFor(link);
+      if (!item) return;
+      press.fired = true;
+      state.suppressClick = true;
+      if (navigator.vibrate) navigator.vibrate(8);
+      openActionMenu(item, link, { toggle: false, touch: true });
+    }, LONG_PRESS_MS);
+    state.press = press;
+  });
+
+  els.catalogRoot.addEventListener("pointermove", (event) => {
+    if (!state.press || state.press.fired) return;
+    if (Math.hypot(event.clientX - state.press.x, event.clientY - state.press.y) > LONG_PRESS_SLOP) cancelPress();
+  });
+
+  ["pointerup", "pointercancel"].forEach((type) => {
+    els.catalogRoot.addEventListener(type, () => {
+      const fired = state.press?.fired;
+      cancelPress();
+      if (fired) setTimeout(() => (state.suppressClick = false), 400);
+    });
+  });
+
+  /* Rename */
   function openRenameDialog(item) {
     state.renameTargetId = item.id;
     els.renameTitleInput.value = item.title || "";
@@ -428,9 +709,9 @@
     els.renameDialog.hidden = true;
   }
 
+  /* Wiring */
   els.refreshButton.addEventListener("click", () => loadCatalog({ fresh: true }));
   els.retryButton.addEventListener("click", () => loadCatalog({ fresh: true }));
-
   els.searchInput.addEventListener("input", () => {
     state.query = els.searchInput.value;
     render();
@@ -442,6 +723,12 @@
       state.query = "";
       els.searchInput.blur();
       render();
+    } else if (event.key === "Enter" && state.query.trim()) {
+      const lead = els.catalogRoot.querySelector(".tile--lead .tile-link");
+      if (lead) {
+        event.preventDefault();
+        lead.click();
+      }
     }
   });
 
@@ -460,25 +747,51 @@
         summary: els.renameSummaryInput.value,
       });
       closeRenameDialog();
-      showToast("Updated");
+      showToast("Renamed");
       await loadCatalog();
     } catch (error) {
       showError(error.message);
     }
   });
 
-  document.addEventListener("click", (event) => {
-    if (!els.actionMenu.hidden && !els.actionMenu.contains(event.target)) {
-      closeActionMenu();
+  // The click that ends a long-press lands on the scrim; it must not dismiss the menu it just opened.
+  els.scrim.addEventListener("click", (event) => {
+    event.stopPropagation();
+    if (state.suppressClick) {
+      state.suppressClick = false;
+      return;
     }
+    closeActionMenu({ restoreFocus: false });
+  });
+  els.scrim.addEventListener("contextmenu", (event) => {
+    event.preventDefault();
+    closeActionMenu({ restoreFocus: false });
+  });
+
+  document.addEventListener("click", (event) => {
+    if (!els.popover.hidden && !els.popover.contains(event.target)) closeActionMenu({ restoreFocus: false });
   });
 
   document.addEventListener("keydown", (event) => {
     if (event.key === "Escape") {
-      closeActionMenu();
-      closeRenameDialog();
+      if (!els.popover.hidden) closeActionMenu();
+      else if (!els.renameDialog.hidden) closeRenameDialog();
+      return;
+    }
+    // Type anywhere to search, as in Launchpad; "/" also focuses the field.
+    const target = event.target;
+    const typing = target instanceof HTMLInputElement || target instanceof HTMLTextAreaElement || target?.isContentEditable;
+    if (typing || event.metaKey || event.ctrlKey || event.altKey) return;
+    if (!els.popover.hidden || !els.renameDialog.hidden) return;
+    if (event.key === "/") {
+      event.preventDefault();
+      els.searchInput.focus();
+    } else if (event.key.length === 1 && event.key.trim()) {
+      els.searchInput.focus();
     }
   });
+
+  window.addEventListener("scroll", () => closeActionMenu({ restoreFocus: false }), { passive: true });
 
   if ("serviceWorker" in navigator) {
     navigator.serviceWorker.register("/service-worker.js").catch(() => {});

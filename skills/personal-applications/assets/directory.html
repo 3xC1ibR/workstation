@@ -16,46 +16,51 @@
   <link rel="stylesheet" href="/directory.css">
 </head>
 <body>
-  <main class="page">
-    <header class="page-header">
-      <div class="header-row">
-        <div class="title-group">
-          <h1 class="page-title">Applications</h1>
-          <span class="title-count" id="total-count" aria-live="polite"></span>
-        </div>
-        <div class="header-actions">
-          <button type="button" class="utility-button" id="refresh-button">Refresh</button>
-        </div>
-      </div>
+  <main class="launcher" id="launcher">
+    <h1 class="visually-hidden">Applications</h1>
 
-      <div class="toolbar">
-        <div class="search-wrap">
-          <input
-            type="search"
-            class="search-input"
-            id="search-input"
-            placeholder="Filter applications"
-            aria-label="Filter applications"
-            autocomplete="off"
-            spellcheck="false"
-          >
-        </div>
-      </div>
+    <header class="launcher-bar">
+      <label class="search-field">
+        <svg class="search-glyph" viewBox="0 0 16 16" aria-hidden="true" focusable="false">
+          <circle cx="7" cy="7" r="4.75" />
+          <path d="M10.5 10.5 14 14" />
+        </svg>
+        <input
+          type="search"
+          class="search-input"
+          id="search-input"
+          placeholder="Search"
+          aria-label="Search applications"
+          autocomplete="off"
+          autocapitalize="off"
+          spellcheck="false"
+          enterkeyhint="go"
+        >
+      </label>
+      <button type="button" class="bar-button bar-button--icon" id="refresh-button" aria-label="Refresh" title="Refresh">
+        <svg class="refresh-glyph" viewBox="0 0 16 16" aria-hidden="true" focusable="false">
+          <path d="M13.25 8a5.25 5.25 0 1 1-1.54-3.71" />
+          <path d="M12.25 1.75v3h-3" />
+        </svg>
+      </button>
     </header>
 
-    <div class="banner banner--error" id="error-banner" role="alert" hidden>
-      <span id="error-message"></span>
-      <button type="button" class="utility-button" id="retry-button">Retry</button>
+    <p class="visually-hidden" id="total-count" aria-live="polite"></p>
+
+    <div class="banner" id="error-banner" role="alert" hidden>
+      <span class="banner-message" id="error-message"></span>
+      <button type="button" class="bar-button" id="retry-button">Retry</button>
     </div>
 
-    <div id="catalog-root" aria-live="polite"></div>
-
-    <footer class="page-footer">
-      <span>Publish new apps with <code>personal-applications publish &lt;id&gt; &lt;path&gt;</code></span>
-    </footer>
+    <div class="catalog" id="catalog-root"></div>
   </main>
 
-  <div class="action-menu" id="action-menu" role="menu" hidden></div>
+  <div class="popover-scrim" id="popover-scrim" hidden></div>
+  <div class="lifted-icon" id="lifted-icon" aria-hidden="true" hidden></div>
+  <div class="action-popover" id="action-popover" hidden>
+    <div class="popover-header" id="popover-header"></div>
+    <div class="action-menu" id="action-menu" role="menu" aria-labelledby="popover-title" tabindex="-1"></div>
+  </div>
 
   <div class="dialog-backdrop" id="rename-dialog" hidden>
     <div class="dialog-panel" role="dialog" aria-modal="true" aria-labelledby="rename-dialog-title">
@@ -70,7 +75,7 @@
           <input type="text" class="field-input" id="rename-summary-input" maxlength="300" autocomplete="off">
         </label>
         <div class="dialog-actions">
-          <button type="button" class="utility-button" id="rename-cancel">Cancel</button>
+          <button type="button" class="bar-button bar-button--outline" id="rename-cancel">Cancel</button>
           <button type="submit" class="primary-button">Save</button>
         </div>
       </form>

@@ -101,3 +101,117 @@
     --control-height: 40px;
   }
 }
+
+/* Launcher grid, icon, and dock tokens (springboard layout). Desktop values first; phone overrides below. */
+:root {
+  --icon-size: 84px;
+  --icon-corner: 0.2237;
+  --icon-glyph: 0.44;
+  --icon-glyph-pair: 0.36;
+  --icon-glyph-long: 0.26;
+  --tile-track: 132px;
+  --grid-columns: 6;
+  --tile-label: 13px;
+  --tile-label-gap: 10px;
+  --tile-row-gap: 30px;
+  --badge-size: 24px;
+  --launcher-top: clamp(32px, 7vh, 80px);
+
+  --dock-radius: 28px;
+  --dock-pad: 14px;
+  --dock-inset: 10px;
+  --dock-gap: 10px;
+  --icon-size-dock: var(--icon-size);
+  --tile-plate-pad: 10px;
+
+  --glyph: 16px;
+  --glyph-badge: 14px;
+  --glyph-small: 10px;
+  --search-glyph-inset: 11px;
+  --search-text-inset: 34px;
+  --dialog-width: 420px;
+  --dock-max: 420px;
+  --spin: 900ms;
+
+  --layer-dock: 10;
+  --layer-scrim: 19;
+  --layer-lift: 21;
+  --layer-popover: 22;
+  --layer-dialog: 30;
+  --layer-toast: 40;
+  --dock-surface: #ffffff;
+  --dock-blur: 24px;
+
+  --search-height: 36px;
+  --search-radius: 10px;
+  --popover-width: 280px;
+  --popover-radius: 14px;
+  --dialog-radius: 16px;
+  --menu-row: 38px;
+
+  --icon-ring: inset 0 0 0 1px #1d1d1f14;
+  --icon-shadow: none;
+  --shadow-dock: 0 1px 2px #1d1d1f0a, 0 6px 20px #1d1d1f0d;
+  --shadow-popover: 0 1px 2px #1d1d1f14, 0 12px 32px #1d1d1f24;
+  --shadow-badge: 0 1px 3px #1d1d1f29;
+  --scrim: #1d1d1f33;
+  --scrim-menu: #1d1d1f14;
+  --scrim-blur: 14px;
+  --lift-scale: 1.06;
+  --hover-plate: #1d1d1f0d;
+  --press-scale: 0.94;
+  --settle: 180ms;
+  --ease-out: cubic-bezier(0.2, 0.8, 0.2, 1);
+
+  /* Generated tiles, chosen per application id: two paper and two graphite tones in light;
+     four graphite tones in dark, so generated tiles never outshine real icons. */
+  --tone-1-fill: #ffffff;
+  --tone-1-ink: #1d1d1f;
+  --tone-2-fill: #e9e8e2;
+  --tone-2-ink: #1d1d1f;
+  --tone-3-fill: #3a3a3f;
+  --tone-3-ink: #f6f5f1;
+  --tone-4-fill: #1d1d1f;
+  --tone-4-ink: #f6f5f1;
+}
+
+@media (prefers-color-scheme: dark) {
+  :root {
+    --dock-surface: #222225;
+    --icon-ring: inset 0 0 0 1px #ffffff24;
+    --icon-shadow: none;
+    --shadow-dock: 0 1px 2px #00000040, 0 8px 24px #00000059;
+    --shadow-popover: 0 1px 2px #00000059, 0 16px 40px #00000080;
+    --shadow-badge: 0 1px 3px #00000080;
+    --scrim: #00000066;
+    --scrim-menu: #00000040;
+    --hover-plate: #ffffff0f;
+
+    --tone-1-fill: #46464b;
+    --tone-1-ink: #f2f1ec;
+    --tone-2-fill: #3a3a3f;
+    --tone-2-ink: #f2f1ec;
+    --tone-3-fill: #2f2f33;
+    --tone-3-ink: #e8e7e2;
+    --tone-4-fill: #26262a;
+    --tone-4-ink: #e8e7e2;
+  }
+}
+
+@media (max-width: 640px) {
+  :root {
+    --icon-size: 60px;
+    --tile-label: 12px;
+    --tile-label-gap: 6px;
+    --tile-row-gap: 24px;
+    --launcher-top: 12px;
+    --badge-size: 24px;
+    --dock-radius: 30px;
+    --dock-pad: 12px;
+    --search-height: 40px;
+    --menu-row: 44px;
+    --dock-inset: 18px;
+    --icon-size-dock: 56px;
+    --tile-plate-pad: 6px;
+  }
+}
