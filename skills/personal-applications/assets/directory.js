@@ -3,6 +3,9 @@
 (() => {
   const LONG_PRESS_MS = 480;
   const LONG_PRESS_SLOP = 10;
+  /* Edge luminance bounds within about 1.3:1 of the dark card (#222225) and the light card (#ffffff). */
+  const EDGE_DARK_LUMINANCE = 0.036;
+  const EDGE_LIGHT_LUMINANCE = 0.76;
   const SVG_NS = "http://www.w3.org/2000/svg";
   const PHONE = window.matchMedia("(max-width: 640px)");
 
@@ -146,9 +149,21 @@
     icon.appendChild(mark);
   }
 
-  /* An icon drawn as a shape on a transparent square (a disc, say) takes its own edge colour as the tile
-     fill, so it reads full-bleed instead of a shape boxed on a neutral plate. */
-  function adoptEdgeFill(image, icon) {
+  /* Relative luminance (WCAG) of an sRGB triple. */
+  function luminance([red, green, blue]) {
+    const channel = (value) => {
+      const unit = value / 255;
+      return unit <= 0.03928 ? unit / 12.92 : ((unit + 0.055) / 1.055) ** 2.4;
+    };
+    return 0.2126 * channel(red) + 0.7152 * channel(green) + 0.0722 * channel(blue);
+  }
+
+  /* Reads an icon's edge once it loads.
+     - A shape drawn on a transparent square (a disc, say) takes its own edge colour as the tile fill, so it
+       reads full-bleed instead of a shape boxed on a neutral plate.
+     - A near-black or near-white edge is recorded in data-edge, so the theme can strengthen the tile's
+       hairline where the tile would otherwise dissolve into the surface behind it. */
+  function inspectIconEdges(image, icon) {
     try {
       const size = 24;
       const canvas = document.createElement("canvas");
@@ -162,16 +177,27 @@
         return [data[offset], data[offset + 1], data[offset + 2], data[offset + 3]];
       };
       const last = size - 1;
-      const corners = [sample(0, 0), sample(last, 0), sample(0, last), sample(last, last)];
-      if (corners.some((pixel) => pixel[3] > 16)) return;
       const middle = size / 2;
+      const corners = [sample(0, 0), sample(last, 0), sample(0, last), sample(last, last)];
       const edges = [sample(middle, 2), sample(middle, last - 2), sample(2, middle), sample(last - 2, middle)];
-      if (edges.some((pixel) => pixel[3] < 240)) return;
-      const [red, green, blue] = edges[0];
-      const uniform = edges.every((pixel) => Math.abs(pixel[0] - red) + Math.abs(pixel[1] - green) + Math.abs(pixel[2] - blue) < 24);
-      if (uniform) icon.style.backgroundColor = `rgb(${red}, ${green}, ${blue})`;
+      let edgeColour = null;
+      if (corners.every((pixel) => pixel[3] <= 16)) {
+        if (edges.some((pixel) => pixel[3] < 240)) return;
+        const [red, green, blue] = edges[0];
+        const uniform = edges.every((pixel) => Math.abs(pixel[0] - red) + Math.abs(pixel[1] - green) + Math.abs(pixel[2] - blue) < 24);
+        if (!uniform) return;
+        icon.style.backgroundColor = `rgb(${red}, ${green}, ${blue})`;
+        edgeColour = [red, green, blue];
+      } else {
+        const rim = [sample(2, 2), sample(last - 2, 2), sample(2, last - 2), sample(last - 2, last - 2), ...edges];
+        if (rim.some((pixel) => pixel[3] < 240)) return;
+        edgeColour = [0, 1, 2].map((channel) => rim.reduce((sum, pixel) => sum + pixel[channel], 0) / rim.length);
+      }
+      const edgeLuminance = luminance(edgeColour);
+      if (edgeLuminance < EDGE_DARK_LUMINANCE) icon.dataset.edge = "dark";
+      else if (edgeLuminance > EDGE_LIGHT_LUMINANCE) icon.dataset.edge = "light";
     } catch {
-      /* A tainted or undecodable image keeps the neutral plate. */
+      /* A tainted or undecodable image keeps the neutral plate and the standard hairline. */
     }
   }
 
@@ -183,7 +209,7 @@
       image.alt = "";
       image.decoding = "async";
       image.draggable = false;
-      image.addEventListener("load", () => adoptEdgeFill(image, icon), { once: true });
+      image.addEventListener("load", () => inspectIconEdges(image, icon), { once: true });
       image.addEventListener("error", () => {
         image.remove();
         buildMonogram(item, icon);
@@ -268,6 +294,7 @@
     const link = document.createElement("a");
     link.className = "tile-link";
     link.href = item.url;
+    link.draggable = false;
     link.setAttribute("aria-label", inactive ? `${item.title}, ${item.archived ? "archived" : "offline"}` : item.title);
     link.title = item.title;
 

@@ -99,6 +99,7 @@ svg {
   height: var(--search-height);
   border-radius: var(--search-radius);
   background: var(--surface-quiet);
+  box-shadow: var(--search-rule);
   color: var(--ink-tertiary);
   cursor: text;
 }
@@ -172,9 +173,22 @@ svg {
   cursor: default;
 }
 
+/* Refresh: a filled square the height of the search field, so the bar's right edge is visible and lands on the
+   pinned card's right edge. */
 .bar-button--icon {
+  position: relative;
+  flex: none;
+  width: var(--search-height);
   padding: 0;
+  background: var(--surface-quiet);
+  box-shadow: var(--search-rule);
   color: var(--ink-secondary);
+}
+
+.bar-button--icon::before {
+  content: "";
+  position: absolute;
+  inset: calc((var(--search-height) - var(--touch-height)) / 2);
 }
 
 .bar-button--outline {
@@ -258,6 +272,7 @@ svg {
   -webkit-touch-callout: none;
   -webkit-user-select: none;
   user-select: none;
+  -webkit-user-drag: none;
 }
 
 .icon {
@@ -281,6 +296,15 @@ svg {
   border-radius: inherit;
   box-shadow: var(--icon-ring);
   pointer-events: none;
+}
+
+/* Icons whose edge nearly matches the surface keep a visible outline in the theme where they would vanish. */
+.icon[data-edge="dark"]::after {
+  box-shadow: var(--icon-ring-dark-edge);
+}
+
+.icon[data-edge="light"]::after {
+  box-shadow: var(--icon-ring-light-edge);
 }
 
 .icon img {
@@ -418,6 +442,10 @@ svg {
     background: var(--surface-quiet);
   }
 
+  .bar-button--icon:hover {
+    box-shadow: var(--search-rule), inset 0 0 0 var(--search-height) var(--hover-plate);
+  }
+
   .tile-link:hover {
     background: var(--hover-plate);
   }
@@ -472,9 +500,9 @@ svg {
   margin: 0 auto;
   padding: 0 var(--space-4);
   border-radius: var(--radius-round);
-  color: var(--ink);
+  color: var(--ink-secondary);
   font-size: var(--text-meta);
-  font-weight: var(--weight-medium);
+  font-weight: var(--weight-regular);
   list-style: none;
   cursor: pointer;
   -webkit-user-select: none;
@@ -488,12 +516,9 @@ svg {
 
 .shelf-count {
   margin-left: calc(-1 * var(--space-1));
-  color: var(--ink-secondary);
-  font-weight: var(--weight-regular);
 }
 
 .shelf-chevron {
-  color: var(--ink-secondary);
   width: var(--glyph-small);
   height: var(--glyph-small);
   transition: transform var(--quick) ease;
@@ -778,11 +803,6 @@ svg {
     font-size: var(--text-row);
   }
 
-  .bar-button--icon {
-    width: var(--touch-height);
-    height: var(--touch-height);
-  }
-
   .search-input {
     font-size: var(--text-row);
   }
@@ -809,7 +829,7 @@ svg {
     width: 100%;
     max-width: var(--dock-max);
     gap: var(--space-2) 0;
-    padding: var(--dock-pad) var(--space-1);
+    padding: var(--dock-pad);
     background: color-mix(in srgb, var(--dock-surface) 86%, transparent);
     -webkit-backdrop-filter: blur(var(--dock-blur));
     backdrop-filter: blur(var(--dock-blur));
@@ -822,21 +842,21 @@ svg {
   .dock .tile-link {
     --icon-size: var(--icon-size-dock);
     gap: var(--dock-label-gap);
+    width: 100%;
     min-width: 0;
-    padding: 0;
+    padding: 0 var(--dock-label-inset);
   }
 
-  /* Dock labels: one quiet line, so look-alike icons stay distinguishable. */
+  /* Dock labels: up to two quiet lines that break between words; an ellipsis appears only when a single
+     word overflows the second line. */
   .dock .tile-label {
-    display: block;
-    max-width: var(--dock-label-max);
+    max-width: 100%;
     min-height: 0;
     color: var(--ink-secondary);
     font-size: var(--dock-label);
     font-weight: var(--weight-medium);
     line-height: var(--dock-label-line);
-    text-overflow: ellipsis;
-    white-space: nowrap;
+    overflow-wrap: break-word;
   }
 
   .toast {
