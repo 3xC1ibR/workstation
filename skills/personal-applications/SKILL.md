@@ -32,6 +32,26 @@ personal-applications publish <identifier> <file-or-directory> \
 - The command prints the live tailnet URL (`https://<host>:8447/applications/<identifier>/`)
   and the directory viewer URL (`https://<host>:8447/open/<identifier>`).
 
+### Short-lived artifacts
+
+Pages made for one event, trip, meal or week (a holiday menu, a market visit
+plan) are published the same way with `--expires YYYY-MM-DD`, the last day the
+page is useful. After that day the directory moves it to the archived section;
+the page stays reachable there, and unarchiving or pinning it keeps it. Keep the
+source in the run's `out/<subject>-<YYYY-MM-DD>/` directory and publish from
+there. Never start a server from `out/` or add a `tailscale serve` route for
+such a page.
+
+```sh
+personal-applications publish thanksgiving-menu out/thanksgiving-menu-2026-11-26/site \
+  --title "Thanksgiving Menu" --summary "Menu, shopping list and cooking plan" \
+  --category life --expires 2026-11-28
+```
+
+Static pages are served under `/applications/<identifier>/`, so asset and
+`fetch` paths must be relative (`app.js`, not `/app.js`). `--expires none`
+clears the date.
+
 ### Built-in JSON state storage for static applications
 
 Any static application hosted on `:8447` gets zero-backend persistence across

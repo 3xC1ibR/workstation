@@ -41,6 +41,8 @@ def build_parser() -> argparse.ArgumentParser:
     pub.add_argument("--category", default="utility", help="Category label.")
     pub.add_argument("--pin", action="store_true", help="Pin to the top of the directory.")
     pub.add_argument("--thread-id", default=None, help="Originating session thread identifier.")
+    pub.add_argument("--expires", default=None, metavar="YYYY-MM-DD",
+                     help="Last day the application stays active; afterwards the directory archives it. 'none' clears the date.")
 
     reg = subparsers.add_parser("register", help="Register a backend-served web application.")
     reg.add_argument("identifier", help="Stable lowercase slug (letters, digits, hyphens).")
@@ -110,6 +112,7 @@ def main(argv: list[str] | None = None) -> int:
                 category=args.category,
                 pin=args.pin,
                 thread_id=args.thread_id,
+                expires_on=args.expires,
             )
             print(json.dumps({"application": entry, **format_urls(store, entry)}, indent=2, ensure_ascii=False))
             return 0

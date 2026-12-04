@@ -48,6 +48,23 @@ class DirectoryError(ValueError):
     """Domain error for invalid application identifiers, paths, or operations."""
 
 
+def local_today_iso() -> str:
+    return datetime.now().astimezone().date().isoformat()
+
+
+def validate_expiry_date(value: str | None) -> str | None:
+    """Return a YYYY-MM-DD expiry date, "" to clear the date, or None to keep the earlier one."""
+    if value is None:
+        return None
+    cleaned = value.strip()
+    if cleaned.lower() in ("", "none"):
+        return ""
+    try:
+        return datetime.strptime(cleaned, "%Y-%m-%d").date().isoformat()
+    except ValueError as error:
+        raise DirectoryError(f"Expiry date must be YYYY-MM-DD or 'none': {value}") from error
+
+
 def utc_now_iso() -> str:
     return datetime.now(timezone.utc).isoformat()
 
@@ -360,8 +377,10 @@ class DirectoryStore:
         category: str = "utility",
         pin: bool = False,
         thread_id: str | None = None,
+        expires_on: str | None = None,
     ) -> dict:
         identifier = validate_identifier(identifier)
+        expires_on = validate_expiry_date(expires_on)
         source = Path(source_path).expanduser().resolve()
         if not source.exists():
             raise DirectoryError(f"Source path does not exist: {source}")
@@ -458,6 +477,9 @@ class DirectoryStore:
                 "total_bytes": total_bytes,
                 "thread_id": thread_id or existing.get("thread_id"),
             }
+            resolved_expiry = existing.get("expires_on") if expires_on is None else expires_on
+            if resolved_expiry:
+                entry["expires_on"] = resolved_expiry
             registry["applications"][identifier] = entry
             if pin:
                 prefs = dict(registry["preferences"].get(identifier, {}))
@@ -562,6 +584,7 @@ class DirectoryStore:
             prefs["pinned"] = bool(pinned)
             if pinned:
                 prefs["archived"] = False
+                prefs["archive_changed_at"] = utc_now_iso()
             registry["preferences"][application_id] = prefs
             self._save_registry(registry)
             return prefs
@@ -573,6 +596,7 @@ class DirectoryStore:
             registry = self._load_registry()
             prefs = dict(registry["preferences"].get(application_id, {}))
             prefs["archived"] = bool(archived)
+            prefs["archive_changed_at"] = utc_now_iso()
             if archived:
                 prefs["pinned"] = False
             registry["preferences"][application_id] = prefs
@@ -775,6 +799,8 @@ class DirectoryStore:
                     "updated_at": entry.get("updated_at") or entry.get("created_at") or "",
                     "managed": True,
                 }
+                if entry.get("expires_on"):
+                    item["expires_on"] = entry["expires_on"]
                 self._attach_icon(item, self._hosted_icon_source(identifier), base_origin=base_origin, sticky=False)
             elif kind == "proxied_service":
                 upstream = entry.get("upstream") or ""
@@ -1040,6 +1066,14 @@ class DirectoryStore:
             merged["summary"] = prefs["custom_summary"]
         merged["pinned"] = bool(prefs.get("pinned", False))
         merged["archived"] = bool(prefs.get("archived", False))
+        expires_on = merged.get("expires_on")
+        if expires_on and not merged["archived"] and local_today_iso() > expires_on:
+            # The user keeps an expired application by unarchiving or pinning it after the expiry date.
+            restored_after_expiry = str(prefs.get("archive_changed_at") or "") > expires_on
+            if not restored_after_expiry:
+                merged["archived"] = True
+                merged["pinned"] = False
+                merged["expired"] = True
         merged["last_opened_at"] = prefs.get("last_opened_at")
         merged["open_count"] = int(prefs.get("open_count") or 0)
         return merged

@@ -65,6 +65,43 @@ class DirectoryStoreTests(unittest.TestCase):
         loaded = store.read_application_state("weekend-events")
         self.assertEqual(loaded["state"], {"favorites": ["jazz"]})
 
+    def test_publish_expiry_archives_until_the_user_restores_it(self):
+        store = DirectoryStore(self.root, tailscale_reader=lambda: {})
+        page = Path(self.tmp.name) / "menu.html"
+        page.write_text("<!doctype html><title>Holiday Menu</title>", encoding="utf-8")
+
+        def section_of(identifier):
+            data = store.catalog(base_origin="http://127.0.0.1:1", fresh=True)
+            for name in ("pinned", "active", "inactive"):
+                for item in data[name]:
+                    if item["id"] == identifier:
+                        return name, item
+            raise AssertionError(identifier)
+
+        entry = store.publish_static("holiday-menu", page, expires_on="2099-12-31", pin=True)
+        self.assertEqual(entry["expires_on"], "2099-12-31")
+        self.assertEqual(section_of("holiday-menu")[0], "pinned")
+
+        store.publish_static("holiday-menu", page, expires_on="2026-01-01")
+        name, item = section_of("holiday-menu")
+        self.assertEqual(name, "inactive")
+        self.assertTrue(item["archived"])
+        self.assertTrue(item["expired"])
+
+        # Republishing without a date keeps the earlier one.
+        self.assertEqual(store.publish_static("holiday-menu", page)["expires_on"], "2026-01-01")
+
+        # Unarchiving after the expiry date returns the application to its earlier place.
+        store.set_archived("holiday-menu", False)
+        name, item = section_of("holiday-menu")
+        self.assertEqual(name, "pinned")
+        self.assertFalse(item.get("expired", False))
+
+        # 'none' clears the date.
+        self.assertNotIn("expires_on", store.publish_static("holiday-menu", page, expires_on="none"))
+        with self.assertRaises(DirectoryError):
+            store.publish_static("holiday-menu", page, expires_on="12/24/2026")
+
     def test_publish_rejects_invalid_identifier_and_missing_index(self):
         store = DirectoryStore(self.root, tailscale_reader=lambda: {})
         empty_dir = Path(self.tmp.name) / "empty"

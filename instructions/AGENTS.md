@@ -42,10 +42,34 @@ receipts outside Git.
 
 # Workspace layout
 
-`/opt/projects/AGENTS.md` defines where projects, apps, skills and outputs belong.
+On Walle, `/opt/projects` is sorted by who the work is for. Every agent follows
+this placement, whatever its working directory:
+
+- Top level: products for other people (agent-coord, stoic, canvas-browser, rig,
+  forge, agent-coord-web, career, stoic-ios) and machine infrastructure (infra,
+  workstation, agent-daemon). Create nothing else at the top level.
+- `apps/<name>/`: tools for the user only, each with its own git repository and a
+  private GitHub remote (`gh repo create 3xC1ibR/<name> --private`).
+- `holdco/`: the business; its research goes in `holdco/research/`.
+- `skills/<name>/`: public skills, one public repository each (see Personal skills).
+- `experiments/`: ML experiments and evaluations only (a hypothesis, a protocol
+  and a result), not app prototypes.
+- `out/<subject>-<YYYY-MM-DD>/`: research outputs and run records, each with an
+  entry in `out/manifest.yaml`. Never create `output/`.
+- `.dormant/` (inactive over 30 days, nothing running), `.archive/` (S3 pointers),
+  `3rd-party/` (external clones), `tmp/` (scratch), `secrets/` (credentials; read
+  one only when a task needs it and never copy values into outputs).
+
+Nothing runs from `out/`. A long-running service lives in its app's repository
+with a LaunchAgent. A page made for one event, trip or week is published from
+its `out/` run directory with `personal-applications publish --expires <last day>`
+(see Personal applications); never start a server or add a `tailscale serve`
+route for it.
+
 `/opt/projects/INDEX.md` is a generated catalog of every project with its path,
 repository, served address, launchd jobs and installed skills. Look up a project
-there before searching the disk.
+there before searching the disk. Before moving or removing a project, follow the
+procedure in `/opt/projects/AGENTS.md`.
 
 # Relevant projects
 Keep this list up to date, it should serve as a quick look up so that when a user mentions a project, you know the path without having to look it up everytime. 
@@ -101,6 +125,6 @@ In any thread where Stoic has been enabled (`/stoic`, `$stoic`, or "use Stoic"),
 # Personal applications
 
 When building a personal web tool, viewer, or utility for Ronnie's own use (not a commercial product), publish it with `personal-applications` (read the `personal-applications` skill) instead of manually creating a custom `LaunchAgent` and adding a port-443 `tailscale serve` route:
-- Static HTML or static build: `personal-applications publish <identifier> <file-or-dir> --title "..." --summary "..."` (served on `https://rs-macbook-pro.tailffa31c.ts.net:8447` with built-in same-origin JSON state at `/api/applications/<identifier>/state`).
+- Static HTML or static build: `personal-applications publish <identifier> <file-or-dir> --title "..." --summary "..."` (served on `https://rs-macbook-pro.tailffa31c.ts.net:8447` with built-in same-origin JSON state at `/api/applications/<identifier>/state`). Add `--expires YYYY-MM-DD` for a short-lived page; after that day the launcher archives it.
 - Local backend server: `personal-applications register <identifier> --port <port> --proxy --title "..."`.
 This automatically registers the application in Ronnie's phone PWA launcher while keeping agent-built apps isolated from Ribbon Field's origin on port 443.
