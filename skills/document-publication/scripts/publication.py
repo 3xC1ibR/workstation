@@ -19,7 +19,7 @@ from urllib.request import urlopen
 
 from reader_presentation import BASE, page, render
 
-DEFAULT_STATE = Path('/opt/projects/out/_reader')
+DEFAULT_STATE = Path.home() / '.local/state/research-reader'
 MAX_SOURCE_BYTES = 8 * 1024 * 1024
 
 

@@ -31,7 +31,7 @@ An unsuccessful publish can leave a registration in place, but emits no successf
 
 ## Installation and maintenance
 
-The installed skill is a symlink to `/opt/projects/workstation/skills/document-publication`. Edit and commit that source. Runtime state, snapshots, generated pages, receipts, logs, and migration backups live in `/opt/projects/out/_reader`, outside the repository. The existing launchd reader serves only generated HTML on `127.0.0.1:8767`, behind the existing `/reader` Tailscale route.
+The installed skill is a symlink to `/opt/projects/workstation/skills/document-publication`. Edit and commit that source. Runtime state, snapshots, generated pages, receipts, logs, and migration backups live in `~/.local/state/research-reader`, outside the repository. The existing launchd reader serves only generated HTML on `127.0.0.1:8767`, behind the existing `/reader` Tailscale route.
 
 If the command is missing, use the executable at [scripts/publish_document.py](scripts/publish_document.py), or install it with:
 
