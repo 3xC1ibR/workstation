@@ -17,10 +17,10 @@ colors:
 typography:
   title:   { fontFamily: system-ui, fontSize: 30px, fontWeight: 650, lineHeight: 1.2 }
   heading: { fontFamily: system-ui, fontSize: 18px, fontWeight: 650, lineHeight: 1.25 }
-  row:     { fontFamily: system-ui, fontSize: 16px, fontWeight: 500, lineHeight: 1.35 }
+  label:   { fontFamily: system-ui, fontSize: 13px, fontWeight: 500, lineHeight: 16px }  # icon labels (12.5px/15px phone, 11px/13px dock)
   meta:    { fontFamily: system-ui, fontSize: 13px, fontWeight: 400, lineHeight: 1.45 }
 layout:
-  page: 840px               # --page-width: calm single-column launcher measure
+  page: 856px               # max launcher column: --grid-columns (6) x --tile-track (132px) + insets
   gutter: 24px
 rounded:
   sm: 4px
@@ -42,12 +42,12 @@ Style values live in `assets/tokens.css`.
 
 ## Direction and posture
 
-A calm, standalone, mobile-first application launcher in the workstation's
-ivory-and-graphite visual language: warm ivory ground (`#f6f5f1`), neutral
-graphite ink (`#1d1d1f`), semibold sans-serif titles, fine hairline dividers,
-and zero decorative card chrome. Transient launcher posture: open on phone or
-desktop, locate the desired application in under two seconds, tap to launch, and
-stay out of the way.
+A calm, standalone, mobile-first **launcher of application icons** in the workstation's
+ivory-and-graphite visual language: warm ivory ground (`#f6f5f1`), neutral graphite
+ink (`#1d1d1f`), system sans-serif labels, and hue-free chrome. It reads like a
+phone Home Screen: icons first, names under them, nothing else on the face.
+Transient launcher posture: open on phone or desktop, recognize the wanted icon in
+under two seconds, tap, leave.
 
 This directory is an independent service on its own tailnet origin (`:8447`)
 with zero runtime coupling to any other workstation surface.
@@ -59,12 +59,12 @@ Inherits the workstation ivory-and-graphite tokens verbatim:
   `#1d1d1f` ink, `#4a4a50` secondary, `#5a5a60` tertiary, `#e0dfda` hairlines.
 - Dark theme (`prefers-color-scheme: dark`): `#141416` canvas, `#1c1c1f` surface,
   `#2a2a2e` quiet controls, `#ededee` ink, `#c4c4c9` secondary, `#a8a8ae` tertiary.
-- Accent blue (`#2c56c4` / `#93b2fb`) is reserved for focus rings and inline
-  links. Semantic green (`#17693f` / `#6fcf97`) appears only on the 7 px
-  availability dot for running or hosted applications; semantic red appears only
-  for error banners or destructive menu actions.
-- No gradients, no glow, no decorative icons per row, no badge walls. System
-  sans-serif throughout; monospace only for paths and ports.
+- Chrome (search, shelf, dock, menus, toggles) stays hue-free. Accent blue
+  (`#2c56c4` / `#93b2fb`) is reserved for focus rings and inline links. Semantic
+  red (`--critical`) marks only the destructive Archive action and error banners.
+- **Icon art is content and may carry color.** An application's own icon is shown
+  as declared. Generated fallback tiles stay neutral (one fill per theme).
+- System sans-serif throughout; monospace only for paths in the action menu header.
 
 ## Conceptual model
 
@@ -72,7 +72,8 @@ Inherits the workstation ivory-and-graphite tokens verbatim:
 
 | Object | Key attributes | Actions |
 | --- | --- | --- |
-| Application | title, summary, availability (`Hosted`, `Running`, `Offline`), address, pinned, archived, last opened time, open count | Open, Pin / Unpin, Rename, Copy link, Open direct (when a direct address is available), Archive / Restore |
+| Application | title, short label, icon (declared or generated), summary, availability (`Hosted`, `Running`, `Offline`), address, pinned, archived, last opened time, open count | Open, Pin / Unpin, Rename, Copy link, Open direct (when a direct address is available), Archive / Restore |
+| Application icon | declared by the application (`apple-touch-icon`, `icon` link, or a conventional file at a hosted site root) and served from `/api/icons/<id>`; otherwise a generated monogram tile | none (set by the application) |
 | Application viewport (`/open/<id>`) | hosted or proxied application frame, title, back link to directory, direct-address escape link | Return to directory, Open direct (for standalone Home Screen install) |
 
 ### Lexicon
@@ -81,39 +82,55 @@ Inherits the workstation ivory-and-graphite tokens verbatim:
 | --- | --- | --- |
 | Hosted | Static HTML/assets served directly by this directory on `:8447` | deployed, widget |
 | Tailnet service | Local web server exposed via `tailscale serve` | port app, tunnel |
+| Dock | The pinned applications group (bottom of the phone screen, top shelf on desktop) | favorites bar |
 
 ## Layout and hierarchy
 
-1. **Ruled header**: Title (`Applications`) with active count on the baseline
-   and a quiet `Refresh` button on the right, followed by a single search field.
-   No source-mechanics filter tabs that split apps by hosting implementation.
-2. **Sections (ordered by utility)**:
-   - **Pinned**: Shown first whenever at least one application is pinned.
-   - **All applications**: Every active hosted application and running Tailnet
-     service in one unified list, ordered by most recently opened then recency
-     and title. When no items are pinned, the list renders directly below the
-     header rule without a redundant heading.
-   - **Offline and archived**: Native `<details>` disclosure collapsed by default
-     (auto-opens when searching) holding unreachable Tailnet routes and archived
-     applications so seasonal or dead routes never clutter the shelf.
-3. **Row grammar**:
-   - Single 7 px availability dot in a 16 px left gutter.
-   - One 16 px medium-weight title line + right-aligned quiet timestamp/usage cue.
-   - One 14 px secondary line carrying address/path in quiet ink and optional
-     summary (clamped to one line on desktop, two on phone).
-   - Row utility actions (`Pin`, `More` menu for Rename / Open direct / Copy link
-     / Archive) sit cleanly on the trailing edge with 44 px touch targets on
-     phone and quiet hover/focus reveal on desktop.
-4. **Hosted application viewer (`/open/<id>`)**:
-   - Slim 44 px top bar (`← Applications`, centered title, `Direct ↗`) over a
-     `100dvh - 44px` full-bleed same-origin iframe so iOS standalone PWA users
-     always retain navigation back to the directory.
+1. **Launcher bar**: one search field (placeholder `Search`, labelled "Search
+   applications") and a square icon-only Refresh button whose edge meets the
+   shelf's right edge. No visible page title, no
+   counts, no helper copy. Typing anywhere starts a search; Enter opens the first
+   result; Escape clears.
+2. **Pinned applications (Dock)**:
+   - Phone (≤ 640 px): a floating dock fixed in the thumb zone above the safe area,
+     five equal slots (about 66 px at 390 px wide), icon plus a short label that
+     wraps to at most two lines between words.
+   - Desktop: a white shelf card at the top of the centered column, sharing the
+     grid's columns and right edge.
+   - The dock is first in DOM order and labelled "Dock" for assistive technology.
+3. **All applications**: an icon grid (4 columns on phone; centered
+   132 px tracks of 84 px icons on desktop, up to six per row) ordered by most recently opened,
+   then recency and title. Labels sit under icons, wrap to at most two lines,
+   and reserve two lines so rows stay aligned.
+4. **Offline and archived**: a quiet secondary-ink disclosure
+   ("Offline and archived · N") below the grid, collapsed by default and opened
+   automatically while searching; its tiles are dimmed.
+5. **Icon grammar**:
+   - Rounded-square tiles (continuous corner ratio token `--icon-corner`) with a
+     1 px inset hairline on every tile so light tiles never dissolve into the page.
+   - Declared icons render as `<img src="/api/icons/<id>?v=…">`. Art drawn on a
+     transparent field (a disc, a mark) sits on a tile filled with its own color.
+   - Generated fallback: one neutral fill per theme with a monogram from the
+     short label (one or two letters, a CJK first character, or a short numeral).
+6. **Short labels**: derived from the title (the part after ` | `, else the part
+   before ` · `, ` — `, or `:`). The full title is always in `aria-label`, the
+   tooltip, and the action menu header.
+7. **Per-application actions**: desktop shows a corner `…` button on hover or
+   focus and supports right-click; touch uses a long-press (480 ms) that lifts
+   the icon over a dimmed page. The popover header carries the full title, last
+   opened time, and path; Archive is last, in red, after a separator.
+8. **Hosted application viewer (`/open/<id>`)**: slim 44 px top bar
+   (`← Applications`, centered title, `Direct ↗`) over a `100dvh - 44px`
+   full-bleed same-origin iframe so iOS standalone users always retain a way back.
 
 ## States
 
 Default, loading, empty, search-no-match, offline-service, error banner with
-retry, and dark/light themes at 390 px phone and 1280 px desktop viewports are
-verified with headless browser captures. Reduced motion disables transitions.
+retry, action popover (desktop hover and phone long-press), and dark/light themes
+at 390 px phone and 1440 px desktop viewports are verified with deterministic
+Playwright captures and functional invariants (see the climb record in
+`/opt/projects/out/personal-applications-grid-climb-2026-12-04/`). Reduced motion
+disables transitions.
 
 ## Decision record
 
@@ -125,3 +142,14 @@ verified with headless browser captures. Reduced motion disables transitions.
   inbox discovery, header links, and source-filter pills (`Hosted` / `Services`
   / `From Status`). Users should see all their applications in one unified shelf
   with search, without hosting-implementation tabs or coupling to another app.
+- 2026-12-04: **Icon launcher replaces the ruled list (user request: "a
+  grid/desktop of icons").** The directory discovers and serves each
+  application's own icon; applications without one get a neutral monogram tile.
+  Chosen by a blind design tournament of three icon-grid directions (Home Screen
+  with dock, desktop shelf with edit mode, tile gallery with tinted monograms) and
+  two refinement rounds; blind critics scored the launcher 7.60 against 6.10 for
+  the list (same blind call). Timestamps, paths, and status dots moved off the face into the action
+  menu header. Colored fallback monograms were the runner-up direction and remain
+  an option; fallback tiles stay neutral until the user chooses otherwise.
+  Search stays at the top on phone; a bottom search bar above the dock (thumb
+  reach) is an open option pending a real-device keyboard test.
