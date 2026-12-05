@@ -99,8 +99,17 @@ def moment_tag(value):
     return f'<time datetime="{escape(value)}">{escape(value[:16].replace("T", " "))} UTC</time>'
 
 
+def pwa_head(base, *, overview=False):
+    asset_prefix = "./" if overview and not base else base + "/"
+    return (f'<link rel="manifest" href="{base}/manifest.webmanifest"><link rel="apple-touch-icon" href="{asset_prefix}icon-180.png">'
+            '<meta name="apple-mobile-web-app-capable" content="yes">'
+            '<meta name="theme-color" content="#f6f5f1" media="(prefers-color-scheme: light)">'
+            '<meta name="theme-color" content="#141416" media="(prefers-color-scheme: dark)">'
+            f'<script src="{base}/notifications.js" defer></script><script src="{base}/status-notifications.js" defer></script>')
+
+
 def review_page(base):
-    return (ASSETS / "review.html").read_text(encoding="utf-8").replace("{{base}}", escape(base))
+    return (ASSETS / "review.html").read_text(encoding="utf-8").replace("{{base}}", escape(base)).replace("{{pwa}}",pwa_head(escape(base), overview=True))
 
 
 def document(title, base, body, scripts, configuration=None, *, sheet=False):
@@ -108,7 +117,7 @@ def document(title, base, body, scripts, configuration=None, *, sheet=False):
     sheet_attr = ' data-sheet="true"' if sheet else ""
     icon = '<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns=\'http://www.w3.org/2000/svg\' viewBox=\'0 0 32 32\'%3E%3Crect width=\'32\' height=\'32\' rx=\'7\' fill=\'%232c56c4\'/%3E%3Ccircle cx=\'16\' cy=\'16\' r=\'6\' fill=\'%23ffffff\'/%3E%3C/svg%3E">'
     return (f'<!doctype html><html lang="en" data-base="{escape(base)}"{sheet_attr}><head><meta charset="utf-8">'
-            f'<meta name="viewport" content="width=device-width, initial-scale=1"><title>{escape(title)}</title>{icon}'
+            f'<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">{pwa_head(escape(base))}<title>{escape(title)}</title>{icon}'
             f'<link rel="stylesheet" href="{escape(base)}/tokens.css"><link rel="stylesheet" href="{escape(base)}/style.css">'
             f'<link rel="stylesheet" href="{escape(base)}/review.css">'
             f'{tags}</head><body><main>{body}{data_block(configuration) if configuration is not None else ""}</main></body></html>')

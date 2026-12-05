@@ -43,12 +43,13 @@ WEB_DIRECTORY = Path(__file__).resolve().parent / "web"
 WEB_FILES = {
     "/": ("index.html", "text/html; charset=utf-8"),
     "/app.css": ("app.css", "text/css; charset=utf-8"),
+    "/service-worker.js": ("service-worker.js", "text/javascript; charset=utf-8"),
     "/app.js": ("app.js", "text/javascript; charset=utf-8"),
     "/manifest.webmanifest": ("manifest.webmanifest", "application/manifest+json"),
     "/apple-touch-icon.png": ("apple-touch-icon.png", "image/png"),
 }
 CONTENT_SECURITY_POLICY = ("default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' blob: data:; "
-                           "connect-src 'self'; manifest-src 'self'; base-uri 'none'; form-action 'none'; "
+                           "connect-src 'self'; worker-src 'self'; manifest-src 'self'; base-uri 'none'; form-action 'none'; "
                            "frame-ancestors 'none'")
 
 DEFAULT_CONFIGURATION = {

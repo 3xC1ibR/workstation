@@ -10,6 +10,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import json
 import mimetypes
 import os
+import re
 from pathlib import Path
 import secrets
 import struct
@@ -18,9 +19,12 @@ import sys
 import time
 import urllib.error
 import urllib.request
-from urllib.parse import unquote, urlsplit
+from urllib.parse import parse_qs, unquote, urlsplit
 import zlib
 
+from application_notifications import NotificationStore
+from notification_http import handle_notifications, trusted_notification_origin
+from notification_runtime import install_runtime
 from directory_icons import ICON_RESPONSE_CSP
 from directory_store import (
     DirectoryError,
@@ -48,6 +52,8 @@ VIEWER_CSP = (
 )
 
 STATIC_ASSETS = {
+    "/sdk/notifications.js": ("notifications.js", "text/javascript; charset=utf-8"),
+    "/sdk/notification-worker.js": ("notification-worker.js", "text/javascript; charset=utf-8"),
     "/tokens.css": ("tokens.css", "text/css; charset=utf-8"),
     "/directory.css": ("directory.css", "text/css; charset=utf-8"),
     "/directory.js": ("directory.js", "text/javascript; charset=utf-8"),
@@ -176,6 +182,19 @@ def render_viewer_page(identifier: str, title: str, target_path: str) -> str:
 """
 
 
+def attach_manifest(document, prefix, identifier):
+    """Make a supplied or generated manifest discoverable without changing stored site files."""
+    head = re.search(br"</head\s*>", document, re.I)
+    end = head.start() if head else 0
+    if re.search(br"""<link\b[^>]*\brel\s*=\s*["']?manifest\b""", document[:end or 65536], re.I):
+        return document
+    link = f'<link rel="manifest" href="/{prefix}/{identifier}/manifest.webmanifest">'.encode()
+    if not head:
+        doctype = re.match(br"\s*<!doctype\s+html[^>]*>", document, re.I)
+        end = doctype.end() if doctype else 0
+    return document[:end] + link + document[end:]
+
+
 def manifest_bytes() -> bytes:
     payload = {
         "name": "Applications",
@@ -207,6 +226,8 @@ def make_server(
     if store.self_port is None:
         store.self_port = port
     token = secrets.token_urlsafe(32)
+
+    notifications = NotificationStore(store.root, public[0] if public else f"http://127.0.0.1:{port}")
 
     class Handler(BaseHTTPRequestHandler):
         protocol_version = "HTTP/1.1"
@@ -259,6 +280,14 @@ def make_server(
             self.send_header("Cache-Control", cache_control)
             self.send_header("X-Content-Type-Options", "nosniff")
             self.send_header("Referrer-Policy", "no-referrer")
+            resource = urlsplit(self.path).path
+            if resource.startswith(("/api/notifications/", "/sdk/")) or resource.endswith(("/notification-settings","/notifications")):
+                origin = self.headers.get("Origin", "")
+                self.send_header("Vary", "Origin")
+                if origin and trusted_notification_origin(origin, public):
+                    self.send_header("Access-Control-Allow-Origin", origin)
+                    self.send_header("Access-Control-Allow-Methods", "GET, POST, PUT, DELETE, OPTIONS")
+                    self.send_header("Access-Control-Allow-Headers", "Content-Type")
             if csp:
                 self.send_header("Content-Security-Policy", csp)
             if frame_options:
@@ -278,6 +307,14 @@ def make_server(
                 return
             icon = store.icon_bytes(application_id)
             if icon is None:
+                fallback = parse_qs(urlsplit(self.path).query).get("fallback", [])
+                if fallback == ["tile"]:
+                    # The launcher paints its local monogram on an empty image response.
+                    self.send_payload(204, b"", "image/png", cache_control="private, max-age=60")
+                    return
+                if fallback == ["application"]:
+                    self.send_payload(200, render_pwa_icon_png(192), "image/png", cache_control="private, max-age=60")
+                    return
                 self.send_payload(404, {"error": "Icon not found."})
                 return
             data, content_type = icon
@@ -290,6 +327,15 @@ def make_server(
                 cache_control="public, max-age=604800",
             )
 
+        def _application_manifest(self, identifier, prefix, entry):
+            start = f"/{prefix}/{identifier}/"
+            manifest = json.loads(manifest_bytes())
+            manifest.update(id=start, name=entry.get("title") or identifier, short_name=entry.get("title") or identifier,
+                            start_url=start, scope=start)
+            if store.icon_bytes(identifier):
+                manifest["icons"].insert(0, {"src":f"/api/icons/{identifier}","sizes":"any"})
+            self.send_payload(200, manifest, "application/manifest+json")
+
         def _serve_hosted_application(self, raw_path: str) -> None:
             remainder = raw_path[len("/applications/"):]
             identifier, slash, rel = remainder.partition("/")
@@ -301,6 +347,12 @@ def make_server(
                 return
             decoded_rel = unquote(rel)
             file_path = store.resolve_site_file(identifier, decoded_rel)
+            if file_path is None and rel in ("manifest.webmanifest", "notification-worker.js"):
+                entry = store.get_registered_application(identifier)
+                if entry and entry.get("kind") == "hosted_static":
+                    if rel == "manifest.webmanifest":
+                        return self._application_manifest(identifier, "applications", entry)
+                    return self.send_payload(200, (ASSETS_DIR / "notification-worker.js").read_bytes(), "text/javascript")
             if file_path is None:
                 self.send_payload(404, {"error": "File not found in hosted application."})
                 return
@@ -309,6 +361,8 @@ def make_server(
             if content_type.startswith("text/") or content_type in ("application/javascript", "application/json", "image/svg+xml"):
                 content_type += "; charset=utf-8"
             data = file_path.read_bytes()
+            if content_type.startswith("text/html"):
+                data = attach_manifest(data, "applications", identifier)
             # No restrictive CSP on hosted personal apps; origin isolation is enforced by port :8447.
             self.send_payload(
                 200,
@@ -353,6 +407,8 @@ def make_server(
                     continue
                 forward_headers[key] = value
             forward_headers["Host"] = f"127.0.0.1:{upstream_port}"
+            if method in ("GET","HEAD"):
+                forward_headers["Accept-Encoding"] = "identity"
             forward_headers["X-Forwarded-Prefix"] = f"/proxy/{identifier}"
 
             connection = http.client.HTTPConnection("127.0.0.1", upstream_port, timeout=15)
@@ -360,10 +416,21 @@ def make_server(
                 connection.request(method, upstream_path, body=body, headers=forward_headers)
                 upstream_response = connection.getresponse()
                 response_bytes = upstream_response.read()
+                mime = upstream_response.getheader("Content-Type", "").split(";")[0].lower()
+                fallback = (upstream_response.status == 404 or upstream_response.status == 200 and mime == "text/html")
+                if rest == "notification-worker.js" and fallback and method in ("GET","HEAD"):
+                    return self.send_payload(200, (ASSETS_DIR / "notification-worker.js").read_bytes(), "text/javascript")
+                if rest == "manifest.webmanifest" and fallback and method in ("GET","HEAD"):
+                    return self._application_manifest(identifier,"proxy",entry)
+                modified = (method == "GET" and upstream_response.status == 200 and mime == "text/html"
+                            and not upstream_response.getheader("Content-Encoding"))
+                if modified:
+                    response_bytes = attach_manifest(response_bytes,"proxy",identifier)
                 self.send_response(upstream_response.status, upstream_response.reason)
                 for key, value in upstream_response.getheaders():
                     lower = key.lower()
-                    if lower in HOP_BY_HOP_HEADERS or lower in ("content-length", "x-frame-options"):
+                    if (lower in HOP_BY_HOP_HEADERS or lower in ("content-length", "x-frame-options")
+                            or modified and lower in ("etag","content-md5","digest")):
                         continue
                     self.send_header(key, value)
                 self.send_header("X-Frame-Options", "SAMEORIGIN")
@@ -409,6 +476,8 @@ def make_server(
             if not self.accepted_host():
                 self.send_payload(403, {"error": "Use the Personal Applications address configured for this workstation."})
                 return
+            if handle_notifications(self, notifications, public):
+                return
             parsed = urlsplit(self.path)
             path = parsed.path
 
@@ -447,10 +516,13 @@ def make_server(
             elif path.startswith("/api/icons/"):
                 self._serve_application_icon(unquote(path[len("/api/icons/"):]))
             elif path.startswith("/open/"):
-                identifier = path[len("/open/"):].strip("/")
+                identifier = unquote(path[len("/open/"):].strip("/"))
                 entry = store.get_registered_application(identifier)
                 if not entry or entry.get("kind") not in ("hosted_static", "proxied_service"):
-                    self.send_payload(404, {"error": "Hosted application not found."})
+                    catalog = store.catalog(base_origin=public[0] if public else "")
+                    target = next((item["url"] for group in ("active","pinned","inactive")
+                                   for item in catalog[group] if item["id"] == identifier), "/")
+                    self.send_payload(302, b"", location=target)
                     return
                 store.record_open(identifier)
                 target = f"/applications/{identifier}/" if entry["kind"] == "hosted_static" else f"/proxy/{identifier}/"
@@ -467,6 +539,8 @@ def make_server(
             if not self.accepted_host():
                 self.send_payload(403, {"error": "Host not allowed."})
                 return
+            if handle_notifications(self, notifications, public):
+                return
             path = urlsplit(self.path).path
             if path.startswith("/api/applications/") and path.endswith("/state"):
                 identifier = path[len("/api/applications/"):-len("/state")]
@@ -479,6 +553,8 @@ def make_server(
         def do_DELETE(self):
             if not self.accepted_host():
                 self.send_payload(403, {"error": "Host not allowed."})
+                return
+            if handle_notifications(self, notifications, public):
                 return
             path = urlsplit(self.path).path
             if path.startswith("/proxy/"):
@@ -500,6 +576,8 @@ def make_server(
             if not self.accepted_host():
                 self.send_payload(403, {"error": "Host not allowed."})
                 return
+            if handle_notifications(self, notifications, public):
+                return
             path = urlsplit(self.path).path
             if path.startswith("/proxy/"):
                 self._serve_proxied_application("OPTIONS")
@@ -509,6 +587,8 @@ def make_server(
         def do_POST(self):
             if not self.accepted_host():
                 self.send_payload(403, {"error": "Host not allowed."})
+                return
+            if handle_notifications(self, notifications, public):
                 return
             path = urlsplit(self.path).path
             if path.startswith("/proxy/"):
@@ -550,7 +630,16 @@ def make_server(
             except OSError:
                 self.send_payload(503, {"error": "Directory storage is unavailable."})
 
-    return ThreadingHTTPServer(("127.0.0.1", port), Handler)
+    class DirectoryServer(ThreadingHTTPServer):
+        def server_close(self):
+            self.stop_delivery.set()
+            super().server_close()
+
+    server = DirectoryServer(("127.0.0.1", port), Handler)
+    if not public:
+        notifications.origin = f"http://127.0.0.1:{server.server_port}"
+    server.stop_delivery = notifications.start_worker()
+    return server
 
 
 def inspect_running_service(root: Path, port: int) -> dict | None:
@@ -587,7 +676,7 @@ def start_detached(root: Path, port: int, public_url: str | None = None) -> dict
     log_dir.mkdir(parents=True, exist_ok=True)
     log_file = log_dir / "service.log"
     command = [
-        sys.executable,
+        install_runtime(),
         "-B",
         str(Path(__file__).resolve()),
         "serve",
@@ -615,7 +704,7 @@ def install_launch_agent(root: Path, port: int, public_url: str | None = None) -
     log_path = log_dir / "service.log"
 
     arguments = [
-        sys.executable,
+        install_runtime(),
         "-B",
         str(Path(__file__).resolve()),
         "serve",

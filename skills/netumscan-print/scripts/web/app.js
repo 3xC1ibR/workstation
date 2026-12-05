@@ -162,6 +162,7 @@ function renderNote(text, options, target) {
   output.fillStyle = "#fff";
   output.fillRect(0, 0, DOTS, rows);
   output.drawImage(large, 0, 0, DOTS, rows);
+  large.width = large.height = 1; // Release the supersampled backing store before dithering.
   quantize(output, DOTS, rows);
   return { rows, mm: rows / 8 };
 }
@@ -187,9 +188,8 @@ function updatePreview() {
 let frame = 0;
 function noteChanged() {
   notice = null;
-  fitNote();
   cancelAnimationFrame(frame);
-  frame = requestAnimationFrame(updatePreview);
+  frame = requestAnimationFrame(() => { fitNote(); updatePreview(); });
 }
 
 // Printer status -------------------------------------------------------------------------------
@@ -234,7 +234,7 @@ function update() {
   if (notice) message = { text: notice.message, tone: notice.tone };
   else if (tooLong) message = { text: `Too long for one print (${describeLength(rendered.mm)})`, tone: "error" };
   else if (rendered && !summary.tone) message.text += ` · ${describeLength(rendered.mm)}`;
-  line.textContent = message.text;
+  line.textContent = message.text === "Ready" && !rendered ? "Printer ready" : message.text;
   line.dataset.tone = message.tone || "";
 }
 
@@ -417,6 +417,6 @@ document.addEventListener("visibilitychange", () => { if (!document.hidden) refr
 setInterval(() => { if (!document.hidden) refreshStatus(); }, STATUS_INTERVAL_MS);
 fitNote();
 updatePreview();
-renderRecent();
 refreshStatus();
 resolvePendingNotes();
+if ("serviceWorker" in navigator) navigator.serviceWorker.register("/service-worker.js").catch(() => {});

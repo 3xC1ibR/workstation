@@ -31,12 +31,12 @@
   --space-6: 32px;
   --radius-s: 9px;
   --radius-m: 12px;
-  --control-height: 36px;
+  --control-height: var(--touch);
   --touch: 44px;
   --button-height: 52px;
   --paper-width: 320px;
   --note-min-height: 104px;
-  --note-max-height: 30vh;
+  --note-max-height: 30dvh;
   --shadow-segment: 0 1px 2px rgb(0 0 0 / 0.14);
   --shadow-paper: 0 1px 2px rgb(0 0 0 / 0.08);
   --duration: 140ms;
@@ -157,3 +157,6 @@ textarea:focus { outline: 2px solid var(--ink); outline-offset: -1px; }
 .print:focus-visible { outline: 2px solid var(--ink); outline-offset: 2px; }
 
 @media (prefers-reduced-motion: reduce) { * { transition: none !important; } }
+
+button, label, input { touch-action: manipulation; }
+.app, .dock { padding-inline: max(var(--space-4), env(safe-area-inset-left)) max(var(--space-4), env(safe-area-inset-right)); }

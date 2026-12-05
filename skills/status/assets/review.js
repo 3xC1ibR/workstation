@@ -1378,6 +1378,7 @@
   matchMedia("(min-width: 1184px)").addEventListener("change", () => { arrangeRegisters(); updateSection(); });
   document.querySelectorAll(".older > summary, .snoozed-disclosure > summary").forEach(summary => summary.append(createChevron()));
   function followFragment() {
+    if (/^#ask-\d+$/.test(location.hash) && mode() !== "all") setMode("all", {sync:false});
     if (mode() === "all" && /^#ask-\d+$/.test(location.hash)) {
       const button = element("asks").querySelector(`[data-key="${location.hash.slice(1)}"] .ask-toggle`);
       if (button) {

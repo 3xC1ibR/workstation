@@ -50,3 +50,7 @@ Tokens are defined in `app.css` `:root`, in a light set and a dark set. Neutrals
   - The Print button was dimmed in dark mode.
   - The caption contrast was raised (`--ink-3` #6b6b6b light, #9a9a9a dark).
   - The note field now grows with its text.
+
+### Installed editor · 2026-12-04
+
+Typeface, size and alignment share the 44-point touch target. The editor shell can reopen offline with the local draft. Readiness and job submission always consult the printer service.

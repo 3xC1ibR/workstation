@@ -238,8 +238,9 @@ def render(document, connection=None, *, page=None, previous=None):
         subject = (f'<details class="subject-details"><summary>{escape(document["subject"][:60])}… (show the full subject)</summary>'
                    f'<p class="subject">{escape(document["subject"])}</p></details><p class="sheet-meta"><span>{assembled}</span></p>')
     if page:
+        from review_pages import pwa_head
         base = escape(page["base"])
-        head = (f'<link rel="stylesheet" href="{base}/tokens.css"><link rel="stylesheet" href="{base}/style.css">'
+        head = (pwa_head(base) + f'<link rel="stylesheet" href="{base}/tokens.css"><link rel="stylesheet" href="{base}/style.css">'
                 f'<link rel="stylesheet" href="{base}/review.css">'
                 + "".join(f'<script src="{base}/{escape(name)}" defer></script>' for name in page["scripts"]))
     else:
@@ -279,7 +280,7 @@ def render(document, connection=None, *, page=None, previous=None):
         assessment_markup = f'<p class="assessment text">{prose(document["summary"])}</p>{stats_html}'
     icon = '<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns=\'http://www.w3.org/2000/svg\' viewBox=\'0 0 32 32\'%3E%3Crect width=\'32\' height=\'32\' rx=\'7\' fill=\'%232c56c4\'/%3E%3Ccircle cx=\'16\' cy=\'16\' r=\'6\' fill=\'%23ffffff\'/%3E%3C/svg%3E">'
     output = [f'<!doctype html><html lang="en"{root}><head><meta charset="utf-8">'
-              f'<meta name="viewport" content="width=device-width, initial-scale=1">'
+              f'<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">'
               f'<title>{escape(document["title"])}</title>{icon}{head}</head><body><main>',
               page["navigation"] if page else "",
               f'<article class="sheet"><header class="sheet-header"><h1>{escape(document["title"])}</h1>{state_markup}{header_meta}</header>',

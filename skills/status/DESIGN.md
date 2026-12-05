@@ -628,3 +628,7 @@ animation.
   material findings beyond configured fields. Generated artifacts are offline
   snapshots with source observation times. (The system-drawings visual language
   adopted on this date was superseded on 2026-11-22.)
+
+### Notifications · 2026-12-04
+
+The header bell controls delivery of reports and asks. Its dialog reuses the review surface, native checkboxes, and the existing touch-height token. Report decisions retain their reading order and stay within thumb reach on mobile.

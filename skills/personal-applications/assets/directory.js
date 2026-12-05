@@ -12,6 +12,7 @@
   const state = {
     token: null,
     catalog: null,
+    notifications: null,
     items: new Map(),
     query: "",
     activeMenuId: null,
@@ -48,6 +49,7 @@
 
   /* Small inline glyphs, drawn on a 16-unit grid. */
   const GLYPHS = {
+    bell: [["path", {d:"M2 11h12l-2-3V6a4 4 0 0 0-8 0v2zM6 14h4"}]],
     more: [["circle", { cx: 3.5, cy: 8, r: 1.4 }], ["circle", { cx: 8, cy: 8, r: 1.4 }], ["circle", { cx: 12.5, cy: 8, r: 1.4 }]],
     pin: [["path", { d: "M6 2.5h4l-.5 4 2.5 2.5H4l2.5-2.5z" }], ["path", { d: "M8 9v4.5" }]],
     unpin: [["path", { d: "M6 2.5h4l-.5 4 2.5 2.5H4l2.5-2.5z" }], ["path", { d: "M8 9v4.5" }], ["path", { d: "M2.5 2.5l11 11" }]],
@@ -214,7 +216,9 @@
         image.remove();
         buildMonogram(item, icon);
       });
-      image.src = item.icon_url;
+      const iconUrl = new URL(item.icon_url, location.href);
+      iconUrl.searchParams.set("fallback", "tile");
+      image.src = iconUrl.href;
       icon.appendChild(image);
     } else {
       buildMonogram(item, icon);
@@ -255,7 +259,6 @@
     els.refreshButton.setAttribute("aria-busy", "true");
     els.refreshButton.setAttribute("aria-label", fresh ? "Refreshing" : "Refresh");
     try {
-      await ensureToken();
       const response = await fetch(fresh ? "/api/catalog?fresh=1" : "/api/catalog", { cache: "no-store" });
       if (!response.ok) throw new Error(`Applications are unavailable (${response.status}).`);
       state.catalog = await response.json();
@@ -304,6 +307,11 @@
 
     link.appendChild(buildIcon(item));
     link.appendChild(label);
+    const badge = document.createElement("span");
+    badge.className = "notification-count";
+    badge.hidden = true;
+    link.append(badge);
+    updateBadge(badge, item.id);
     li.appendChild(link);
 
     const actions = document.createElement("button");
@@ -427,17 +435,22 @@
   }
 
   /* The phone dock floats over the page; keep the last row clear of it. */
+  let observedDock;
   const dockObserver = "ResizeObserver" in window ? new ResizeObserver(() => updateDockClearance()) : null;
   function updateDockClearance() {
     const dock = els.catalogRoot.querySelector(".dock");
-    if (dockObserver) dockObserver.disconnect();
+    if (observedDock !== dock) {
+      dockObserver?.disconnect();
+      if (dock) dockObserver?.observe(dock);
+      observedDock = dock;
+    }
     if (!dock || getComputedStyle(dock).position !== "fixed") {
       document.documentElement.style.removeProperty("--dock-clearance");
     } else {
       const clearance = Math.ceil(window.innerHeight - dock.getBoundingClientRect().top + 16);
       document.documentElement.style.setProperty("--dock-clearance", `${clearance}px`);
     }
-    if (dock && dockObserver) dockObserver.observe(dock);
+
   }
   window.addEventListener("resize", updateDockClearance);
 
@@ -561,6 +574,12 @@
         window.open(item.direct_url, "_blank", "noopener");
       });
     }
+
+    const muted = !!state.notifications?.settings[item.id]?.muted;
+    addMenuItem(muted ? "Unmute notifications" : "Mute notifications", "bell", async () => {
+      await PersonalAppNotifications.setSettings({muted:!muted}, item.id);
+      await refreshNotifications();
+    });
 
     addMenuItem("Rename…", "rename", async () => {
       openRenameDialog(item);
@@ -801,7 +820,7 @@
     // Type anywhere to search, as in Launchpad; "/" also focuses the field.
     const target = event.target;
     const typing = target instanceof HTMLInputElement || target instanceof HTMLTextAreaElement || target?.isContentEditable;
-    if (typing || event.metaKey || event.ctrlKey || event.altKey) return;
+    if (drawer.open || typing || event.metaKey || event.ctrlKey || event.altKey) return;
     if (!els.popover.hidden || !els.renameDialog.hidden) return;
     if (event.key === "/") {
       event.preventDefault();
@@ -817,5 +836,59 @@
     navigator.serviceWorker.register("/service-worker.js").catch(() => {});
   }
 
+  const drawer = document.getElementById("notification-drawer");
+  const bell = document.getElementById("notification-bell");
+  const history = document.getElementById("notification-history");
+  const read = document.getElementById("notifications-read");
+  function updateBadge(badge, id) {
+    const count = state.notifications?.unread_by_application[id] || 0;
+    badge.hidden = !count;
+    badge.textContent = String(count);
+    badge.setAttribute("aria-label", count + " unread");
+  }
+  async function refreshNotifications() {
+    try {
+      const status = await PersonalAppNotifications.getStatus();
+      state.notifications = status;
+      await PersonalAppNotifications.badge(status);
+      bell.setAttribute("aria-label", status.unread_total ? "Notifications, " + status.unread_total + " unread" : "Notifications");
+      bell.toggleAttribute("data-unread", !!status.unread_total);
+      els.catalogRoot.querySelectorAll(".tile").forEach(tile => updateBadge(tile.querySelector(".notification-count"), tile.dataset.appId));
+      read.disabled = !status.unread_total;
+      history.replaceChildren();
+      for (const item of status.items) {
+        const li = document.createElement("li");
+        const link = document.createElement("a");
+        link.href = item.url;
+        link.textContent = item.title;
+        link.addEventListener("click", async event => {
+          if (event.metaKey || event.ctrlKey) return;
+          event.preventDefault();
+          try { await PersonalAppNotifications.markRead([item.id]); } finally { location.assign(link.href); }
+        });
+        const body = document.createElement("p");
+        body.textContent = item.body;
+        li.append(link, body);
+        history.append(li);
+      }
+      if (!status.items.length) history.textContent = "No notifications yet.";
+    } catch (error) {
+      history.textContent = "Notification history unavailable.";
+    }
+  }
+  bell.addEventListener("click", () => {
+    drawer.showModal();
+    PersonalAppNotifications.mountControl(document.getElementById("notification-controls"));
+    refreshNotifications();
+  });
+  read.addEventListener("click", async () => {
+    try { await PersonalAppNotifications.markRead(); await refreshNotifications(); }
+    catch (error) { showToast(error.message); }
+  });
+  document.addEventListener("visibilitychange", () => { if (!document.hidden) refreshNotifications(); });
+  navigator.serviceWorker?.addEventListener("message", event => {
+    if (event.data?.type === "notification-change") refreshNotifications();
+  });
   loadCatalog();
+  refreshNotifications();
 })();

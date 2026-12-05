@@ -415,3 +415,9 @@ user may be on another device; a local file path opens only on this machine. Inc
 information in chat even if it cannot yet be represented well in the artifact.
 Identify stale or unavailable observations. Do not claim that building a status
 page advanced the underlying project.
+
+## Home Screen notifications
+
+Add the review page to the Home Screen, open **Status**, and use the bell in the header to enable or test push. **Reports** includes new deliveries and revisions. **Asks** covers newly opened requests for a decision. The switches apply to Status notifications through both the launcher and standalone installations. Opening Status clears its unread badge.
+
+The Status LaunchAgent observes immutable inbox receipts and Ribbon Field asks while the browser is closed. At first startup it records existing receipts and asks in `~/.local/state/agent-status/notification_ledger.json`. It submits subsequent events to the shared personal applications outbox under `tailnet:status`. A retry reuses the publication or ask key. Install the Status LaunchAgent through `status_server.py install` using Python 3.12 or newer and `uv` on the command path.

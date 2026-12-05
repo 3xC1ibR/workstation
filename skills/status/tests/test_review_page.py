@@ -565,8 +565,8 @@ class InteractiveDocumentTests(Workspace):
                 self.assertNotIn("agent-heading", page)
                 self.assertIn("embedded_host.js", page)
                 policy = response["Content-Security-Policy"]
-                self.assertEqual(policy, "default-src 'none'; script-src 'self'; style-src 'self'; connect-src 'self'; img-src data:; "
-                                         "base-uri 'none'; form-action 'none'; frame-ancestors 'none'; frame-src 'self' https://machine.example.ts.net")
+                self.assertEqual(policy, "default-src 'none'; script-src 'self'; style-src 'self'; connect-src 'self' http://127.0.0.1:8768 https://machine.example.ts.net:8447; img-src 'self' data:; "
+                                         "base-uri 'none'; form-action 'none'; frame-ancestors 'none'; manifest-src 'self'; worker-src 'self'; frame-src 'self' https://machine.example.ts.net")
                 self.assertEqual(response["X-Frame-Options"], "DENY")
                 self.assertEqual(response["Cross-Origin-Resource-Policy"], "same-origin")
         page = self.request(f"/deliveries/{identifier}")[2].decode()
@@ -587,7 +587,9 @@ class InteractiveDocumentTests(Workspace):
 
     def test_without_a_public_address_pages_frame_only_this_origin(self):
         self.serve()
-        self.assertTrue(self.request("/")[1]["Content-Security-Policy"].endswith("frame-ancestors 'none'; frame-src 'self'"))
+        policy = self.request("/")[1]["Content-Security-Policy"].split("; ")
+        self.assertIn("frame-ancestors 'none'", policy)
+        self.assertIn("frame-src 'self'", policy)
 
     def test_an_item_without_an_interactive_document_is_unchanged(self):
         identifier = self.publish(body="# Write-up\n\nDetails.")

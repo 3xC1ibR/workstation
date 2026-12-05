@@ -37,6 +37,9 @@
           enterkeyhint="go"
         >
       </label>
+      <button type="button" class="bar-button bar-button--icon" id="notification-bell" aria-label="Notifications" aria-haspopup="dialog">
+        <svg viewBox="0 0 24 24" class="bell-glyph" aria-hidden="true"><path d="M4 17h16l-2-3V9a6 6 0 0 0-12 0v5l-2 3zM10 20a2.4 2.4 0 0 0 4 0"/></svg>
+      </button>
       <button type="button" class="bar-button bar-button--icon" id="refresh-button" aria-label="Refresh" title="Refresh">
         <svg class="refresh-glyph" viewBox="0 0 16 16" aria-hidden="true" focusable="false">
           <path d="M13.25 8a5.25 5.25 0 1 1-1.54-3.71" />
@@ -82,8 +85,16 @@
     </div>
   </div>
 
+  <dialog class="notification-drawer" id="notification-drawer" aria-labelledby="notifications-title">
+    <header><h2 class="dialog-title" id="notifications-title">Notifications</h2>
+      <form method="dialog"><button class="bar-button" type="submit">Close</button></form></header>
+    <div id="notification-controls"></div>
+    <ul id="notification-history"></ul>
+    <button type="button" class="bar-button" id="notifications-read">Mark all read</button>
+  </dialog>
   <div class="toast" id="toast" role="status" aria-live="polite" hidden></div>
 
+  <script src="/sdk/notifications.js"></script>
   <script src="/directory.js"></script>
 </body>
 </html>
