@@ -560,10 +560,7 @@ function showPicture() {
 const FACE_NAMES = { plain: "Plain", cute: "Cute", typewriter: "Typewriter" };
 function showFormat() {
   const current = settings();
-  const face = document.createElement("span");
-  face.className = `face-${FACE_NAMES[current.face] ? current.face : "plain"}`;
-  face.textContent = FACE_NAMES[current.face] || "Plain";
-  element("format-summary").replaceChildren(face, ` · ${current.size}`);
+  element("format-summary").textContent = `${FACE_NAMES[current.face] || "Plain"} · ${current.size}`;
 }
 
 function saveDraftPicture() {
