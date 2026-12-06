@@ -9,7 +9,7 @@
   },
   "maximum_job_length_mm": 5000,
   "daily_paper_budget_mm": 10000,
-  "quiet_hours": {"start": "22:00", "end": "06:30"},
+  "quiet_hours": {"start": "23:30", "end": "06:30"},
   "time_zone": "America/Chicago",
   "retention_days": 90
 }
