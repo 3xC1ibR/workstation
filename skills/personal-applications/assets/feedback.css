@@ -17,13 +17,13 @@
 @media (prefers-color-scheme: dark) {
   :host { --feedback-canvas: #1c1c1f; --feedback-ink: #c4c4c9; --feedback-border: #55555b; --feedback-accent: #93b2fb; }
 }
-@media (max-width: 640px) { :host { --feedback-clearance: 88px; } }
 .feedback-launcher {
   box-sizing: border-box;
   position: fixed;
   z-index: var(--feedback-layer);
   right: max(var(--feedback-gutter), env(safe-area-inset-right));
-  bottom: calc(var(--feedback-clearance) + env(safe-area-inset-bottom));
+  /* Corner by default; feedback.js measures a fixed or bottom-sticky bar under the corner as --feedback-obstacle. */
+  bottom: max(calc(var(--feedback-clearance) + env(safe-area-inset-bottom)), calc(var(--feedback-obstacle, 0px) + var(--feedback-gutter)));
   min-height: var(--feedback-touch);
   display: inline-flex;
   align-items: center;

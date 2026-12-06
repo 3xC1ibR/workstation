@@ -49,6 +49,59 @@
     }
     shadow.append(tokens, style, link);
     document.body.append(control);
+    observeObstacles(control, link, style);
+  }
+  /* The control sits in the bottom-right corner and rises only above a bar that occupies that corner:
+     a fixed layer or a bottom-sticky element. Taller layers are sheets or overlays, not bars. */
+  const BAR_HEIGHT_LIMIT = 0.5;
+  function anchoredLayer(element) {
+    for (let node = element; node && node !== document.body && node !== document.documentElement;
+         node = node.parentElement || node.getRootNode().host) {
+      const style = getComputedStyle(node);
+      if (style.position === "fixed" || style.position === "sticky" && style.bottom !== "auto") {
+        return style.opacity === "0" ? null : node;
+      }
+    }
+    return null;
+  }
+  function obstacleOffset(control, link) {
+    link.style.removeProperty("--feedback-obstacle");
+    if (getComputedStyle(link).position !== "fixed") return 0;
+    const corner = link.getBoundingClientRect();
+    if (!corner.width || !corner.height) return 0;
+    let top = innerHeight;
+    const checked = new Set();
+    for (const x of [corner.left + 1, (corner.left + corner.right) / 2, corner.right - 1]) {
+      for (const y of [corner.top + 1, (corner.top + corner.bottom) / 2, corner.bottom - 1]) {
+        for (const element of document.elementsFromPoint(x, y)) {
+          if (element === control || checked.has(element)) continue;
+          checked.add(element);
+          const layer = anchoredLayer(element);
+          if (!layer) continue;
+          const box = layer.getBoundingClientRect();
+          if (box.height <= innerHeight * BAR_HEIGHT_LIMIT) top = Math.min(top, box.top);
+        }
+      }
+    }
+    return Math.max(0, Math.ceil(innerHeight - top));
+  }
+  function observeObstacles(control, link, stylesheet) {
+    let frame = 0;
+    const place = () => {
+      frame = 0;
+      const offset = obstacleOffset(control, link);
+      if (offset) link.style.setProperty("--feedback-obstacle", `${offset}px`);
+    };
+    const schedule = () => { if (!frame) frame = requestAnimationFrame(place); };
+    new MutationObserver(schedule).observe(document.body, {
+      childList: true, subtree: true, attributes: true, attributeFilter: ["class", "style", "hidden", "open"],
+    });
+    for (const type of ["resize", "scroll", "transitionend", "animationend"]) {
+      addEventListener(type, schedule, {passive: true, capture: true});
+    }
+    window.visualViewport?.addEventListener("resize", schedule);
+    stylesheet.addEventListener("load", schedule);
+    schedule();
   }
   if (document.readyState === "loading") document.addEventListener("DOMContentLoaded", mount, {once: true});
   else mount();

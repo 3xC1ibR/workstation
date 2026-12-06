@@ -1,0 +1,196 @@
+"""Browser placement tests for the shared Feedback control and the feedback form.
+
+A temporary directory server hosts fixture pages and injects the SDK as it does in production.
+Each page is measured with Playwright in Chromium at a phone viewport (393x749, mobile, touch) and
+a desktop viewport (1280x800). Install the browser with `uv run playwright install chromium`.
+WebKit is not listed because the Playwright WebKit build crashes on page creation on macOS 26.
+"""
+from __future__ import annotations
+
+from pathlib import Path
+import sys
+import tempfile
+import threading
+import unittest
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts"))
+from directory_server import make_server
+from directory_store import DirectoryStore
+
+try:
+    from playwright.sync_api import Error as PlaywrightError, sync_playwright
+except ImportError:  # The service environment is synced without the development group.
+    sync_playwright = None
+
+PHONE = (393, 749)
+DESKTOP = (1280, 800)
+CORNER = 12  # --feedback-gutter
+NAVIGATION_HEIGHT = 64
+
+PAGE = """<!doctype html><html><head><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>{title}</title><style>body {{ margin: 0; font: 16px system-ui; }} main {{ padding: 16px; }}
+{style}</style>{head}</head><body><main>{body}</main>{tail}</body></html>"""
+PARAGRAPHS = "<p>Readable content that scrolls normally beneath the corner control.</p>" * 60
+
+FIXTURES = {
+    # A normal scrolling page has no bottom controls: the control sits in the corner.
+    "plain.html": PAGE.format(title="Plain", style="", head="", body=PARAGRAPHS, tail=""),
+    # A navigation bar that is fixed only on phones.
+    "phone-navigation.html": PAGE.format(
+        title="Phone navigation", head="", body=PARAGRAPHS, tail="",
+        style=f"nav {{ height: {NAVIGATION_HEIGHT}px; background: #ddd; }}"
+              f"@media (max-width: 640px) {{ nav {{ position: fixed; left: 0; right: 0; bottom: 0; }} }}",
+    ).replace("<main>", "<nav>Navigation</nav><main>"),
+    # A bottom bar inserted after the page loads.
+    "late-navigation.html": PAGE.format(
+        title="Late navigation", style="", head="", body=PARAGRAPHS,
+        tail=f"""<script>setTimeout(() => {{ const bar = document.createElement("footer");
+        bar.style.cssText = "position:fixed;left:0;right:0;bottom:0;height:{NAVIGATION_HEIGHT}px;background:#ddd";
+        document.body.append(bar); }}, 300);</script>"""),
+    # A bottom-sticky composer in a full-height application shell.
+    "sticky-composer.html": PAGE.format(
+        title="Sticky composer", head="", body=PARAGRAPHS + "<form class=composer><input aria-label=Message></form>",
+        tail="", style=f".composer {{ position: sticky; bottom: 0; height: {NAVIGATION_HEIGHT}px; background: #ddd; }}"),
+    # A top-sticky header that happens to sit under the corner before scrolling is not a bottom bar.
+    "sticky-header.html": PAGE.format(
+        title="Sticky header", head="", tail="",
+        style=".spacer { height: calc(100vh - 40px); } h2 { position: sticky; top: 0; margin: 0; height: 60px; background: #ddd; }",
+        body='<div class="spacer"></div><h2>Section</h2>' + PARAGRAPHS),
+    # A full-screen scrim is an overlay, not a bar.
+    "scrim.html": PAGE.format(
+        title="Scrim", head="", body=PARAGRAPHS, tail='<div class="scrim"></div>',
+        style=".scrim { position: fixed; inset: 0; background: rgb(0 0 0 / 0.2); }"),
+    # An explicit data-clearance remains a minimum offset.
+    "explicit-clearance.html": PAGE.format(
+        title="Explicit clearance", style="", body=PARAGRAPHS, tail="",
+        head='<script src="/sdk/feedback.js" data-application="placement-fixtures" data-clearance="40px" defer></script>'),
+}
+
+MEASURE = """() => {
+  const link = document.querySelector("personal-app-feedback")?.shadowRoot?.querySelector(".feedback-launcher");
+  const result = {width: innerWidth, height: innerHeight};
+  if (link) {
+    const box = link.getBoundingClientRect();
+    Object.assign(result, {bottom_gap: Math.round(innerHeight - box.bottom), right_gap: Math.round(innerWidth - box.right),
+      control_height: Math.round(box.height)});
+  }
+  const dock = document.querySelector(".dock");
+  if (dock && getComputedStyle(dock).position === "fixed") {
+    result.dock_offset = Math.round(innerHeight - dock.getBoundingClientRect().top);
+  }
+  const fields = [...document.querySelectorAll("textarea, select")];
+  if (fields.length) result.field_font_sizes = fields.map(field => parseFloat(getComputedStyle(field).fontSize));
+  return result;
+}"""
+ENGINES = ("chromium",)
+VIEWPORTS = {"phone": PHONE, "desktop": DESKTOP}
+
+
+@unittest.skipUnless(sync_playwright, "Playwright is required: run the suite with `uv run` (development group)")
+class FeedbackPlacementTests(unittest.TestCase):
+    results: dict
+
+    @classmethod
+    def setUpClass(cls):
+        cls.temporary = tempfile.TemporaryDirectory()
+        cls.addClassCleanup(cls.temporary.cleanup)
+        root = Path(cls.temporary.name)
+        site = root / "source"
+        site.mkdir()
+        for name, document in FIXTURES.items():
+            (site / name).write_text(document, encoding="utf-8")
+        (site / "index.html").write_text(FIXTURES["plain.html"], encoding="utf-8")
+        state = root / "state"
+        DirectoryStore(state, tailscale_reader=lambda: {}).publish_static(
+            "placement-fixtures", site, title="Placement Fixtures", pin=True)
+        server = make_server(DirectoryStore(state, tailscale_reader=lambda: {}), port=0)
+        thread = threading.Thread(target=server.serve_forever, daemon=True)
+        thread.start()
+        base = f"http://127.0.0.1:{server.server_port}"
+        paths = {name: f"/applications/placement-fixtures/{name}" for name in FIXTURES}
+        paths.update({"launcher": "/", "feedback-form": "/feedback?application=placement-fixtures"})
+        cls.results = {}
+        try:
+            with sync_playwright() as playwright:
+                for engine in ENGINES:
+                    try:
+                        browser = getattr(playwright, engine).launch()
+                    except PlaywrightError as error:
+                        raise unittest.SkipTest(f"{engine} is not installed: {error}") from error
+                    for label, (width, height) in VIEWPORTS.items():
+                        phone = label == "phone"
+                        context = browser.new_context(viewport={"width": width, "height": height}, is_mobile=phone,
+                                                      has_touch=phone, device_scale_factor=3 if phone else 1)
+                        for name, path in paths.items():
+                            page = context.new_page()
+                            page.goto(base + path, wait_until="load")
+                            # Allow the SDK stylesheet, late-inserted bars and the measurement frame to settle.
+                            page.wait_for_timeout(800)
+                            cls.results[(engine, name, label)] = page.evaluate(MEASURE)
+                            page.close()
+                        context.close()
+                    browser.close()
+        finally:
+            server.shutdown()
+            server.server_close()
+            thread.join()
+
+    def placements(self, name, viewport):
+        """Bottom gap of the control for each engine, after checking the viewport, corner and target size."""
+        gaps = set()
+        for engine in ENGINES:
+            result = self.results[(engine, name, viewport)]
+            context = f"{name} at {viewport} in {engine}: {result}"
+            self.assertEqual((result["width"], result["height"]), VIEWPORTS[viewport], context)
+            self.assertIn("bottom_gap", result, context)
+            self.assertEqual(result["right_gap"], CORNER, context)
+            self.assertGreaterEqual(result["control_height"], 44, context)
+            gaps.add(result["bottom_gap"])
+        return gaps
+
+    def placement(self, name, viewport):
+        gaps = self.placements(name, viewport)
+        self.assertEqual(len(gaps), 1, f"Engines disagree for {name} at {viewport}: {gaps}")
+        return gaps.pop()
+
+    def test_plain_page_control_sits_in_corner_on_phone_and_desktop(self):
+        self.assertEqual(self.placement("plain.html", "phone"), CORNER)
+        self.assertEqual(self.placement("plain.html", "desktop"), CORNER)
+
+    def test_control_clears_phone_only_navigation_exactly(self):
+        self.assertEqual(self.placement("phone-navigation.html", "phone"), NAVIGATION_HEIGHT + CORNER)
+        self.assertEqual(self.placement("phone-navigation.html", "desktop"), CORNER)
+
+    def test_control_rises_above_navigation_added_after_load(self):
+        self.assertEqual(self.placement("late-navigation.html", "phone"), NAVIGATION_HEIGHT + CORNER)
+
+    def test_control_clears_bottom_sticky_composer(self):
+        self.assertEqual(self.placement("sticky-composer.html", "phone"), NAVIGATION_HEIGHT + CORNER)
+
+    def test_top_sticky_header_and_full_screen_scrim_do_not_lift_control(self):
+        self.assertEqual(self.placement("sticky-header.html", "phone"), CORNER)
+        self.assertEqual(self.placement("scrim.html", "phone"), CORNER)
+
+    def test_explicit_clearance_is_a_minimum(self):
+        self.assertEqual(self.placement("explicit-clearance.html", "phone"), 40)
+        self.assertEqual(self.placement("explicit-clearance.html", "desktop"), 40)
+
+    def test_launcher_control_clears_phone_dock_and_sits_in_desktop_corner(self):
+        for engine in ENGINES:
+            phone = self.results[(engine, "launcher", "phone")]
+            self.assertIn("dock_offset", phone, engine)
+            self.assertEqual(phone["bottom_gap"], phone["dock_offset"] + CORNER, engine)
+            self.assertNotIn("dock_offset", self.results[(engine, "launcher", "desktop")], engine)
+        self.placements("launcher", "phone")
+        self.assertEqual(self.placement("launcher", "desktop"), CORNER)
+
+    def test_feedback_form_fields_do_not_trigger_ios_zoom(self):
+        for engine in ENGINES:
+            for viewport in VIEWPORTS:
+                sizes = self.results[(engine, "feedback-form", viewport)]["field_font_sizes"]
+                self.assertEqual(len(sizes), 2, engine)
+                self.assertTrue(all(size >= 16 for size in sizes), (engine, viewport, sizes))
+
+
+if __name__ == "__main__":
+    unittest.main()
