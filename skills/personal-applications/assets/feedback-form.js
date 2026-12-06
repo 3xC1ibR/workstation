@@ -35,6 +35,8 @@
     if (sending) return;
     if (!message.value.trim()) { message.focus(); return; }
     submit.disabled = true;
+    kind.disabled = true;
+    message.disabled = true;
     sending = true;
     submit.textContent = "Saving…";
     status.textContent = "";
@@ -54,6 +56,8 @@
       status.textContent = "Your report could not be saved. Your draft is still here. Try saving again.";
     } finally {
       sending = false;
+      kind.disabled = false;
+      message.disabled = false;
       submit.disabled = false;
       submit.textContent = "Save feedback";
     }
