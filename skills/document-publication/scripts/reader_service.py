@@ -7,6 +7,7 @@ import traceback
 from urllib.parse import unquote, urlsplit
 
 from publication import DEFAULT_STATE, generate, read_registry
+from reader_presentation import FEEDBACK_ORIGIN
 
 
 class ReaderHandler(SimpleHTTPRequestHandler):
@@ -35,7 +36,7 @@ class ReaderHandler(SimpleHTTPRequestHandler):
     def end_headers(self):
         self.send_header('Cache-Control', 'no-cache')
         self.send_header('X-Content-Type-Options', 'nosniff')
-        self.send_header('Content-Security-Policy', "default-src 'none'; style-src 'unsafe-inline'; img-src https: data:; base-uri 'none'; frame-ancestors 'none'; form-action 'none'")
+        self.send_header('Content-Security-Policy', f"default-src 'none'; script-src {FEEDBACK_ORIGIN}; style-src 'unsafe-inline' {FEEDBACK_ORIGIN}; img-src https: data:; base-uri 'none'; frame-ancestors 'none'; form-action 'none'")
         super().end_headers()
 
     def log_message(self, format, *args):

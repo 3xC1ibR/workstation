@@ -59,6 +59,10 @@ Tokens are defined in `app.css` `:root`, in a light set and a dark set. Neutrals
 
 ## Decision log
 
+- 2026-12-05: The shared Feedback link opens the private application hub's bug
+  and feature form in a separate tab. It stays above the print dock, with 128 px
+  clearance, and introduces no printer API access or inline application code.
+
 - 2026-12-04: First version. It is served by the Pi print server instead of `:8447`, so the phone's own tailnet identity is the sender and the Mac does not need to be awake. It is registered in the personal applications launcher as a link.
 - 2026-12-04: A blind critique scored the first version 6/10, and these changes followed:
   - The zig-zag edge, the placeholder and the header row were removed.

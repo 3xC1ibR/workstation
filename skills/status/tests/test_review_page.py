@@ -26,7 +26,7 @@ import interactive_documents
 import markdown_text
 from register_status import register
 from ribbon_field_asks import AskReader, for_operation, read_asks, title_and_detail
-from status_server import make_server, public_address
+from status_server import FEEDBACK_ORIGIN, make_server, public_address
 from status_store import ResponseConflict, StatusError, StatusReports
 from usage_events import UsageEvents, summarize
 
@@ -565,7 +565,7 @@ class InteractiveDocumentTests(Workspace):
                 self.assertNotIn("agent-heading", page)
                 self.assertIn("embedded_host.js", page)
                 policy = response["Content-Security-Policy"]
-                self.assertEqual(policy, "default-src 'none'; script-src 'self'; style-src 'self'; connect-src 'self' http://127.0.0.1:8768 https://machine.example.ts.net:8447; img-src 'self' data:; "
+                self.assertEqual(policy, f"default-src 'none'; script-src 'self' {FEEDBACK_ORIGIN}; style-src 'self' {FEEDBACK_ORIGIN}; connect-src 'self' http://127.0.0.1:8768 https://machine.example.ts.net:8447; img-src 'self' data:; "
                                          "base-uri 'none'; form-action 'none'; frame-ancestors 'none'; manifest-src 'self'; worker-src 'self'; frame-src 'self' https://machine.example.ts.net")
                 self.assertEqual(response["X-Frame-Options"], "DENY")
                 self.assertEqual(response["Cross-Origin-Resource-Policy"], "same-origin")

@@ -17,7 +17,7 @@ import tempfile
 from urllib.parse import quote, urlsplit
 from urllib.request import urlopen
 
-from reader_presentation import BASE, page, render
+from reader_presentation import BASE, page, render, with_feedback
 
 DEFAULT_STATE = Path.home() / '.local/state/research-reader'
 MAX_SOURCE_BYTES = 8 * 1024 * 1024
@@ -175,7 +175,7 @@ def generate_locked(state, registry):
             body = render(Path(entry['source']), text, available)
             collection_url = BASE + quote(entry['collection']) + '/'
             nav = f'<a href="{collection_url}">{html.escape(entry["collection_title"])}</a>'
-            # The existing presentation is intentionally retained byte for byte.
+            # Every publication uses the shared reader presentation.
             output_html = page(entry['title'], body, nav)
             atomic_write(output, output_html)
             source_hash = digest(data)
@@ -188,9 +188,12 @@ def generate_locked(state, registry):
             if not output.is_file():
                 continue
             saved = output.read_text()
+            refreshed = with_feedback(saved)
             notice = 'Source unavailable; showing the last rendered version. '
-            if notice not in saved:
-                saved = saved.replace('<footer>', '<footer>' + notice)
+            if notice not in refreshed:
+                refreshed = refreshed.replace('<footer>', '<footer>' + notice)
+            if refreshed != saved:
+                saved = refreshed
                 atomic_write(output, saved)
             results[entry['id']]['html_sha256'] = digest(saved.encode())
         expected.add(entry['path'])

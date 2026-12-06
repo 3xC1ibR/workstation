@@ -26,7 +26,7 @@ from zoneinfo import ZoneInfo
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import print_receipt as helper  # noqa: E402
 
-VERSION = "2026-12-05.1"
+VERSION = "2026-12-05.2"
 JOB_ID_PATTERN = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{7,79}$")
 MAXIMUM_BODY_BYTES = 16 * 1024 * 1024
 TAILNET_NETWORKS = (ipaddress.ip_network("100.64.0.0/10"), ipaddress.ip_network("fd7a:115c:a1e0::/48"))
@@ -48,7 +48,8 @@ WEB_FILES = {
     "/manifest.webmanifest": ("manifest.webmanifest", "application/manifest+json"),
     "/apple-touch-icon.png": ("apple-touch-icon.png", "image/png"),
 }
-CONTENT_SECURITY_POLICY = ("default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' blob: data:; "
+FEEDBACK_ORIGIN = "https://rs-macbook-pro.tailffa31c.ts.net:8447"
+CONTENT_SECURITY_POLICY = (f"default-src 'none'; script-src 'self' {FEEDBACK_ORIGIN}; style-src 'self' {FEEDBACK_ORIGIN}; img-src 'self' blob: data:; "
                            "connect-src 'self'; worker-src 'self'; manifest-src 'self'; base-uri 'none'; form-action 'none'; "
                            "frame-ancestors 'none'")
 

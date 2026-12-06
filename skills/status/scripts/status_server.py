@@ -39,7 +39,9 @@ SERVICE = "workstation-status"
 LABEL = "com.workstation.status"
 DEFAULT_PORT = 8766
 VERSION = 7
-PAGE_CSP = ("default-src 'none'; script-src 'self'; style-src 'self'; connect-src 'self'; img-src data:; "
+FEEDBACK_ORIGIN = "https://rs-macbook-pro.tailffa31c.ts.net:8447"
+FEEDBACK_SCRIPT = (f'<script src="{FEEDBACK_ORIGIN}/sdk/feedback.js" data-application="status" defer></script>').encode("utf-8")
+PAGE_CSP = (f"default-src 'none'; script-src 'self' {FEEDBACK_ORIGIN}; style-src 'self' {FEEDBACK_ORIGIN}; connect-src 'self'; img-src data:; "
             "base-uri 'none'; form-action 'none'; frame-ancestors 'none'")
 FILES = {"/tokens.css": "text/css", "/style.css": "text/css", "/review.css": "text/css",
          "/status-notifications.js": "text/javascript", "/service-worker.js": "text/javascript",
@@ -112,6 +114,9 @@ def make_server(root, port=DEFAULT_PORT, *, public_url=None, ask_reader=None, as
             """`framing` and `readers` loosen only for a sandboxed document and for the helper such documents load."""
             if not isinstance(content, bytes):
                 content = json.dumps(content, ensure_ascii=False).encode("utf-8")
+            # Service-generated pages share Feedback. Retained and interactive documents keep their sandbox policies.
+            if content_type == "text/html" and "sandbox" not in policy and FEEDBACK_SCRIPT not in content:
+                content = content.replace(b"</body>", FEEDBACK_SCRIPT + b"</body>", 1)
             self.send_response(status)
             self.send_header("Content-Type", content_type if content_type.startswith("image/") else content_type + "; charset=utf-8")
             self.send_header("Content-Length", str(len(content)))

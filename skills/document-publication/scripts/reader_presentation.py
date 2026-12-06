@@ -5,6 +5,8 @@ from urllib.parse import unquote, urlsplit, urlunsplit
 from markdown_it import MarkdownIt
 
 BASE = "/reader/"
+FEEDBACK_ORIGIN = "https://rs-macbook-pro.tailffa31c.ts.net:8447"
+FEEDBACK_SCRIPT = f'<script src="{FEEDBACK_ORIGIN}/sdk/feedback.js" data-application="research-reader" defer></script>'
 
 MD = MarkdownIt("commonmark", {"html": False}).enable(["table", "strikethrough"])
 
@@ -27,8 +29,15 @@ blockquote{border-left:3px solid var(--line);margin:1rem 0;padding:.1rem 1rem;co
 """
 
 
+def with_feedback(content):
+    """Include Feedback in new pages and retained pages whose source is unavailable."""
+    if FEEDBACK_SCRIPT not in content:
+        content = content.replace("</body>", FEEDBACK_SCRIPT + "</body>", 1)
+    return content
+
+
 def page(title, body, nav="", refresh=False):
-    return ("<!doctype html><html lang=\"en\"><head><meta charset=\"utf-8\">"
+    return with_feedback("<!doctype html><html lang=\"en\"><head><meta charset=\"utf-8\">"
             '<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">'
             + ('<meta http-equiv="refresh" content="60">' if refresh else '')
             + f"<title>{html.escape(title)} · Research reader</title><style>{CSS}</style></head>"

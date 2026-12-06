@@ -19,6 +19,7 @@ import publication
 import publish_document
 from install import install_link, migrate
 from reader_service import ReaderHandler
+from reader_presentation import FEEDBACK_ORIGIN, FEEDBACK_SCRIPT
 
 
 class PublicationTests(unittest.TestCase):
@@ -75,12 +76,17 @@ class PublicationTests(unittest.TestCase):
 
     def test_missing_live_source_retains_page_and_discloses_staleness(self):
         entry = publication.register(self.state, self.source, 'live')
+        output = self.state / 'site' / entry['path']
+        output.write_text(output.read_text().replace(FEEDBACK_SCRIPT, ''))
         self.source.unlink()
         results = publication.generate(self.state)
         self.assertIn('error', results[entry['id']])
         self.assertIn('First revision.', self.html(entry))
         self.assertIn('Source unavailable', self.html(entry))
+        self.assertEqual(self.html(entry).count(FEEDBACK_SCRIPT), 1)
         self.assertIn('Source unavailable', (self.state / 'site/index.html').read_text())
+        publication.generate(self.state)
+        self.assertEqual(self.html(entry).count(FEEDBACK_SCRIPT), 1)
         self.source.write_text('# Restored source\n')
         results = publication.generate(self.state)
         self.assertNotIn('error', results[entry['id']])
@@ -183,6 +189,13 @@ class PublicationTests(unittest.TestCase):
         try:
             base = f'http://127.0.0.1:{server.server_port}/reader/'
             self.assertTrue(publication.verify(base + entry['path'], entry['html_sha256']))
+            with urlopen(base + entry['path'], timeout=5) as response:
+                policy = response.headers['Content-Security-Policy']
+                self.assertIn('script-src ' + FEEDBACK_ORIGIN, policy)
+                self.assertIn("style-src 'unsafe-inline' " + FEEDBACK_ORIGIN, policy)
+                self.assertNotIn('connect-src', policy)
+                self.assertIn("form-action 'none'", policy)
+                self.assertEqual(response.read().decode().count(FEEDBACK_SCRIPT), 1)
             with self.assertRaises(ValueError):
                 publication.verify(base + entry['path'], 'incorrect hash')
             for path in ('registry.json', 'snapshots/' + entry['id'] + '.md', '../registry.json', '%2e%2e/registry.json', 'unpublished/'):

@@ -11,7 +11,7 @@ import unittest
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts"))
 from register_status import register
 from status_store import StatusReports, StatusError
-from status_server import make_server
+from status_server import FEEDBACK_ORIGIN, FEEDBACK_SCRIPT, make_server
 
 def publish(root, identifier="a" * 64, workspace="/project-one", provider="codex"):
     directory = root / "reports" / identifier
@@ -124,8 +124,26 @@ class StatusServerTests(unittest.TestCase):
         self.assertIn(b"Retained report", content)
         self.assertIn("sandbox", headers["Content-Security-Policy"])
         self.assertNotIn("allow-scripts", headers["Content-Security-Policy"])
+        self.assertNotIn(FEEDBACK_SCRIPT, content)
+        self.assertNotIn(FEEDBACK_ORIGIN, headers["Content-Security-Policy"])
         self.assertNotIn("Access-Control-Allow-Origin", headers)
         self.assertEqual(self.request("/../../private")[0], 404)
+
+    def test_feedback_uses_the_hub_only_on_service_generated_pages(self):
+        identifier = register({"title": "Generated report", "subject": "Worker", "summary": "Complete",
+                               "generated_at": "2026-10-30T10:00:00Z"}, "<h1>Saved HTML</h1>",
+                              workspace="/project", agent="owner", provider="codex", root=self.root)
+        for path in ("/", "/reports/" + identifier, "/reports/" + identifier + "?sheet=1"):
+            with self.subTest(path=path):
+                status, headers, content = self.request(path)
+                self.assertEqual(status, 200)
+                self.assertEqual(content.count(FEEDBACK_SCRIPT), 1)
+                self.assertLess(content.index(FEEDBACK_SCRIPT), content.index(b"</body>"))
+                policy = headers["Content-Security-Policy"]
+                self.assertIn("script-src 'self' " + FEEDBACK_ORIGIN, policy)
+                self.assertIn("style-src 'self' " + FEEDBACK_ORIGIN, policy)
+                self.assertNotIn("'unsafe-inline'", policy)
+                self.assertIn("form-action 'none'", policy)
 
     def test_dismissal_requires_local_origin_and_token_and_is_reversible(self):
         body = {"id": self.identifier, "dismissed": True}

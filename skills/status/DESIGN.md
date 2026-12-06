@@ -278,7 +278,9 @@ and their 1184 px breakpoint. Review workspace columns begin at 960 px.
 All style values live in tokens.css. Review overrides are scoped to `.review`
 so report, delivery and embedded report sheets retain their existing grammar.
 Controls have visible focus and phone targets of at least 44 px. Agent-built
-content stays sandboxed without allow-same-origin. Only local assets are used.
+content stays sandboxed without allow-same-origin. Assets are local except the
+shared personal applications Feedback script and its isolated styles, loaded
+from the private application hub on port 8447.
 
 ## Trust and text
 
@@ -329,6 +331,10 @@ Undo or Reopen. Reduced motion removes transitions; no information depends on
 animation.
 
 ## Decision record
+
+- 2026-12-05: Service-generated pages share the quiet Feedback link for bugs and
+  feature requests. It opens the shared form in a separate tab. Sandboxed and
+  retained agent documents keep their existing script restrictions.
 
 - 2026-12-03: Replace "Do it" with `Approve` (listed option) and `Send` (free-text `answered` resolution via `Custom response` or items without options, forwarding to Ribbon Field when linked), and enable text-selection annotations (`Explain` / `Question…`) directly on active Triage cards.
 
