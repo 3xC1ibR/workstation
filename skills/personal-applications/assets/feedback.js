@@ -97,13 +97,15 @@
       const viewport = window.visualViewport;
       const visibleHeight = viewport?.scale === 1 ? viewport.height : innerHeight;
       if (viewport?.scale === 1) {
-        const offset = Math.max(0, bottom - viewport.offsetTop - viewport.height);
+        const visibleBottom = viewport.offsetTop + visibleHeight;
+        // WebKit can report a stale fixed rectangle while the toolbar animates.
+        const offset = Math.max(0, Math.min(bottom, innerHeight) - visibleBottom);
         if (offset > 1) {
           link.style.setProperty("--feedback-viewport-offset", `${offset}px`);
           corner = link.getBoundingClientRect();
         }
       }
-      const obstacle = obstacleOffset(control, corner, bottom, visibleHeight);
+      const obstacle = obstacleOffset(control, corner, Math.min(bottom, innerHeight), visibleHeight);
       if (obstacle) link.style.setProperty("--feedback-obstacle-offset", `${obstacle}px`);
     };
     const schedule = () => { if (!frame) frame = requestAnimationFrame(place); };
