@@ -1,6 +1,6 @@
 "use strict";
 (() => {
-  const {make, time, elapsed, shortDate, listTitle, fitTitles, discussLink, createChoices, createLine, createSnooze, createChevron, createReviewMetadata, reviewAge, inlineText, appendReviewContext, pathTitle,
+  const {make, reviewButton, time, elapsed, shortDate, listTitle, fitTitles, discussLink, createChoices, createLine, createSnooze, createChevron, createReviewMetadata, reviewAge, inlineText, appendReviewContext, pathTitle,
          base, request, measure, sendItemMessage, WORK_TYPES, DOMAINS} = window.StatusControls;
   const element = id => document.getElementById(id);
   const root = element("review-root");
@@ -171,7 +171,7 @@
       ? ` version ${item.response_version_number || "earlier"}` : "";
     if (t.type === "accepted") return flag("Accepted" + given, "outcome-accepted");
     if (t.type === "answered") return flag("Answered" + given, "outcome-accepted");
-    if (t.type === "absorbed") return flag("Absorbed" + given, "outcome-accepted");
+    if (t.type === "absorbed") return flag("Done" + given, "outcome-accepted");
     if (t.type === "waiting") return flag("Waiting on agent", "tone-quiet");
     if (t.type === "later") return flag("Later", "flag-state");
     if (t.type === "snoozed") return flag("Snoozed until " + shortDate(t.snooze_until), "flag-state");
@@ -329,8 +329,7 @@
   }
 
   function makeActionButton(label, handler, className, disabled) {
-    const button = make("button", label, className || "");
-    button.type = "button";
+    const button = reviewButton(label, className);
     button.disabled = disabled;
     button.onclick = event => { event.stopPropagation(); handler(); };
     return button;
@@ -348,12 +347,12 @@
       if (canQuickAccept) {
         nodes.push(makeActionButton("Approve", () => act("accept", {choice: "recommended_default"}), "", disabled));
       }
-      nodes.push(makeActionButton("Absorb", () => act("absorb"), "quiet", disabled));
+      nodes.push(makeActionButton("Mark done", () => act("absorb"), "quiet", disabled));
       nodes.push(makeActionButton("Later", () => act("later"), "quiet", disabled));
       nodes.push(createSnooze(until => act("snooze", {snooze_until: until}), disabled));
       nodes.push(makeActionButton("Dismiss", () => act("dismiss"), "quiet", disabled));
     } else if (bucket === "later" || bucket === "snoozed" || bucket === "waiting") {
-      nodes.push(makeActionButton("Absorb", () => act("absorb"), "quiet", disabled));
+      nodes.push(makeActionButton("Mark done", () => act("absorb"), "quiet", disabled));
       nodes.push(makeActionButton("Reopen", () => act("reopen"), "quiet", disabled));
       nodes.push(makeActionButton("Dismiss", () => act("dismiss"), "quiet", disabled));
     } else {
@@ -382,6 +381,7 @@
       link.setAttribute("aria-label", `${isUnread ? "Unread: " : ""}${item.title} · ${stateWord}`);
       link.title = `${item.title} · ${stateWord}`;
     }
+    window.StatusAsks.appendRelatedLinks(node, item);
     const link = node.querySelector(".row-open");
     const accessible = [link.getAttribute("aria-label") || item.title, callText, item.surprisal_diff ? "Updated" : null].filter(Boolean).join(" · ");
     link.setAttribute("aria-label", accessible); link.title = accessible;
@@ -643,6 +643,7 @@
     titleLink.href = itemHref(active);
     titleEl.append(titleLink);
     header.append(metaLine, titleEl);
+    window.StatusAsks.appendRelatedLinks(header, active);
     card.append(header);
 
     // 2. Structured ~55w Spine (What / Why / Call + optional stats)
@@ -819,11 +820,11 @@
 
     const utilRow = make("div", null, "triage-utility-buttons");
     const addUtil = (label, handler) => {
-      const b = make("button", label, "quiet");
-      b.type = "button"; b.disabled = disabled; b.onclick = handler;
+      const b = reviewButton(label, "quiet");
+      b.disabled = disabled; b.onclick = handler;
       utilRow.append(b);
     };
-    addUtil("Absorb", () => act("absorb"));
+    addUtil("Mark done", () => act("absorb"));
     addUtil("Later", () => act("later"));
     utilRow.append(createSnooze(until => act("snooze", {snooze_until: until}), disabled));
     addUtil("Dismiss", () => act("dismiss"));
@@ -906,7 +907,9 @@
           line.title = preview; line.setAttribute("aria-label", preview); button.append(line);
         }
         button.setAttribute("aria-label", [item.title, meta.textContent, preview].filter(Boolean).join(" · "));
-        entry.append(button); list.append(entry);
+        entry.append(button);
+        window.StatusAsks.appendRelatedLinks(entry, item);
+        list.append(entry);
       }
       section.append(list);
       if (items.length > limit) {
@@ -1162,7 +1165,7 @@
         empty.lastElementChild.textContent = hasFilters ? "Clear active filters or search terms to see more items."
           : show === "waiting" ? "Items where you clicked Send & Hold stay here until the agent publishes an updated version."
           : show === "later" ? "Use Later on prototypes or deep reads to keep them out of your immediate queue."
-          : show === "done" ? "Items you approve, answer, absorb, or dismiss are kept here."
+          : show === "done" ? "Items you approve, answer, mark done, or dismiss are kept here."
           : "";
       }
       const sections = [...element("mode-all").querySelectorAll(".review-section")].filter(section => !section.hidden);
@@ -1258,7 +1261,7 @@
     const message = {
       accept: "Accepted.",
       answer: "Answered.",
-      absorb: "Marked absorbed.",
+      absorb: "Marked done.",
       hold: "Sent to agent & moved to Waiting.",
       later: "Moved to Later.",
       snooze: extra.snooze_until ? `Snoozed until ${shortDate(extra.snooze_until)}.` : "Snoozed.",
@@ -1273,7 +1276,7 @@
     const message = {
       accept: "Decision accepted.",
       answer: "Answered.",
-      absorb: "Marked absorbed.",
+      absorb: "Marked done.",
       hold: "Sent to agent & moved to Waiting.",
       later: "Moved to Later.",
       snooze: extra.snooze_until ? `Snoozed until ${shortDate(extra.snooze_until)}.` : "Snoozed.",
@@ -1374,13 +1377,29 @@
   matchMedia("(max-width: 640px)").addEventListener("change", () => { renderFilters(); if (review && mode() === "triage") render(); });
   matchMedia("(min-width: 1184px)").addEventListener("change", () => { arrangeRegisters(); updateSection(); });
   document.querySelectorAll(".older > summary, .snoozed-disclosure > summary").forEach(summary => summary.append(createChevron()));
-  load().then(() => {
-    if (mode() === "all" && location.hash) {
+  function followFragment() {
+    if (/^#ask-\d+$/.test(location.hash) && mode() !== "all") setMode("all", {sync:false});
+    if (mode() === "all" && /^#ask-\d+$/.test(location.hash)) {
+      const button = element("asks").querySelector(`[data-key="${location.hash.slice(1)}"] .ask-toggle`);
+      if (button) {
+        if (button.getAttribute("aria-expanded") === "false") button.click();
+        button.focus({preventScroll: true});
+        button.scrollIntoView({block: "center"});
+      } else if (review?.asks.available) notice("This ask is no longer open.");
+    } else if (mode() === "all" && location.hash) {
       const section = element(location.hash.slice(1));
       if (section && !section.hidden) section.scrollIntoView({block: "start"});
     }
     updateSection();
+  }
+  // The browser emits no hashchange when a reader follows the same link after collapsing its ask.
+  document.addEventListener("click", event => {
+    const link = event.target.closest?.(".related-links a");
+    if (link?.href === location.href && /^#ask-\d+$/.test(location.hash) &&
+        !event.ctrlKey && !event.metaKey && !event.shiftKey && !event.altKey) followFragment();
   });
+  addEventListener("hashchange", followFragment);
+  load().then(followFragment);
   window.StatusReview = {
     selectionTarget(node) {
       if (!review || mode() !== "triage") return null;

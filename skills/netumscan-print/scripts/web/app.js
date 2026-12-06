@@ -318,6 +318,7 @@ function renderNote(text, options, target) {
     output.imageSmoothingEnabled = true;
     output.imageSmoothingQuality = "high";
     output.drawImage(large, 0, textTop, DOTS, textRows);
+    large.width = large.height = 1; // Release the supersampled backing store before thresholding.
     quantizeText(output, textTop, DOTS, textRows);
   }
   if (picture) output.putImageData(pictureBits(), 0, 0);
@@ -625,9 +626,8 @@ function updatePreview() {
 let frame = 0;
 function noteChanged() {
   notice = null;
-  fitNote();
   cancelAnimationFrame(frame);
-  frame = requestAnimationFrame(updatePreview);
+  frame = requestAnimationFrame(() => { fitNote(); updatePreview(); });
 }
 
 // Turns the selected lines into checklist items, or back into plain lines if they all are.
@@ -994,3 +994,4 @@ printButton.addEventListener("click", submit);
 document.addEventListener("visibilitychange", () => { if (!document.hidden) refreshStatus(); });
 setInterval(() => { if (!document.hidden) refreshStatus(); }, STATUS_INTERVAL_MS);
 start();
+if ("serviceWorker" in navigator) navigator.serviceWorker.register("/service-worker.js").catch(() => {});

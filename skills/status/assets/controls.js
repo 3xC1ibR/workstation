@@ -8,6 +8,13 @@
     if (className) node.className = className;
     return node;
   };
+  function reviewButton(label, className) {
+    const button = make("button", label, className);
+    button.type = "button";
+    if (label === "Mark done") button.title = "Useful or resolved. No further action needed.";
+    if (label === "Dismiss") button.title = "Reject this item or mark it as unhelpful.";
+    return button;
+  }
   const time = value => new Date(value).toLocaleString(undefined, {year: "numeric", month: "short", day: "numeric", hour: "numeric", minute: "2-digit", timeZoneName: "short"});
   function createPicker(select) {
     const wrapper = make("div", null, "picker"), button = make("button", null, "picker-trigger");
@@ -278,7 +285,7 @@
   }
   const WORK_TYPES = {staff_work: "Staff work", prototype: "Prototype", exploratory: "Exploratory", standing: "Standing"};
   const DOMAINS = {income: "Income", infra: "Infra", research: "Research", learning: "Learning", life: "Life", meta: "Meta"};
-  const TRIAGE_WORDS = {accepted: "Accepted", answered: "Answered", absorbed: "Absorbed", later: "Later", snoozed: "Snoozed", dismissed: "Dismissed", waiting: "Waiting on agent"};
+  const TRIAGE_WORDS = {accepted: "Accepted", answered: "Answered", absorbed: "Done", later: "Later", snoozed: "Snoozed", dismissed: "Dismissed", waiting: "Waiting on agent"};
 
   async function sendItemMessage({kind, id, session, label, text, mode = "hold"}) {
     const trimmed = String(text || "").trim();
@@ -392,7 +399,7 @@
       menu.querySelector("summary")?.focus();
     }
   });
-  window.StatusControls = {make, time, moment, elapsed, shortDate, listTitle, fitTitles, discussLink, addressText,
+  window.StatusControls = {make, reviewButton, time, moment, elapsed, shortDate, listTitle, fitTitles, discussLink, addressText,
     createReviewMetadata, reviewAge, inlineText, appendReviewContext, pathTitle, createChoices, createLine, createPicker, createChevron, createSnooze, pickers, base, request, measure, localizeTimes, destination,
     sendItemMessage, WORK_TYPES, DOMAINS, TRIAGE_WORDS};
 })();

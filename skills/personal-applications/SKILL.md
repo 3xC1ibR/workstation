@@ -162,3 +162,61 @@ personal-applications install --public-url https://rs-macbook-pro.tailffa31c.ts.
 Runtime state lives outside Git in `~/.local/state/personal-applications/`
 (overridable via `PERSONAL_APPLICATIONS_HOME`). Never commit runtime state,
 logs, or user data to `workstation`.
+
+## Notifications
+
+Install **Apps** from the launcher URL on an iPhone or iPad, open the installed app, tap the bell, then **Enable on this device**. One launcher subscription receives events from every unmuted application. The drawer lists recent events and clears unread counts. The icon menu controls each application's mute setting. A standalone application can subscribe from its own installation.
+
+Use the catalog identifier, including the `tailnet:` prefix for discovered applications. For a recurring producer, use the same idempotency key on retries and a different key for every distinct event.
+
+```sh
+personal-applications notify tailnet:status --title "Report ready" --body "Review the weekly statement" \
+  --url https://rs-macbook-pro.tailffa31c.ts.net/status/ --idempotency-key weekly-statement-2026-12-04
+personal-applications notifications status
+personal-applications notifications list --application tailnet:status --limit 10
+```
+
+The optional flags are `--url`, `--tag`, `--idempotency-key`, `--urgency low|normal|high`, and `--silent`. A tag replaces an earlier displayed banner with the same application and tag. Silent delivery requests a visible notification without sound. The CLI writes locally even if the HTTP service is restarting.
+
+### HTTP
+
+Use `http://127.0.0.1:8768` from workstation scripts and the launcher's HTTPS origin on port 8447 from browsers. Send JSON objects with `Content-Type: application/json`. The private listener accepts requests through the configured tailnet host and loopback. Browser notification routes accept HTTPS origins on that same hostname across ports and loopback origins.
+
+| Method and path | Request or response |
+| --- | --- |
+| GET /api/notifications/vapid-public-key | Returns `public_key` and `enabled`. |
+| GET /api/notifications/status | Query by `application`, `device_id`, and optional `limit` (1–200). Returns `subscribed`, `unread_total`, `unread_by_application`, `muted`, `settings`, recent `items`, and `outbox` counts. |
+| POST /api/notifications/subscriptions | Supply `subscription` from PushManager, `scope_application` (the identifier or `*`), and optional `device_id` and `label`. |
+| DELETE /api/notifications/subscriptions | Supply `endpoint` from the browser subscription. |
+| PUT /api/applications/{id}/notification-settings | Supply `muted`. Status also supports the boolean fields `reports` and `asks`. Settings apply across devices. |
+| POST /api/applications/{id}/notifications | Supply `title`, `body`, and optional `url`, `tag`, `idempotency_key`, `urgency`, and `silent`. Returns `id` and `created`. |
+| POST /api/notifications/read | Supply `application`, `ids`, both, or an empty object to mark the entire inbox read. |
+
+### Browser integration
+
+Load the classic script from the directory origin. Put the control where people manage this application's notifications.
+
+```html
+<div id="notifications"></div>
+<script src="https://rs-macbook-pro.tailffa31c.ts.net:8447/sdk/notifications.js" defer></script>
+<script src="./application.js" defer></script>
+```
+
+```js
+// application.js
+const notifications = window.PersonalAppNotifications;
+notifications.configure({application: "tailnet:port-8444", serviceWorker: "/service-worker.js"});
+notifications.mountControl(document.getElementById("notifications"));
+```
+
+For a standalone service, add the shared handlers to the application's own classic service worker. Permit the directory origin in the page's script and connection policies and in the worker's script and connection policies. Allow the hub's icon origin where image policy applies.
+
+```js
+importScripts("https://rs-macbook-pro.tailffa31c.ts.net:8447/sdk/notification-worker.js");
+```
+
+The SDK also exposes `getStatus()`, `subscribe()`, `unsubscribe()`, `send({title, body, ...})`, `sendTest()`, and `markRead(ids?)`. Call `subscribe()` from a user gesture. `configure` accepts `hub`, `application`, `serviceWorker`, optional registration `scope`, and an optional stable `deviceId`. Hosted and proxied applications get a manifest and a scoped notification worker when needed. Preserve a supplied worker by specifying its URL and importing the handlers there.
+
+When both subscriptions share a device ID, the hub selects the application's own subscription first. The SDK stores the ID in local storage and a host cookie. WebKit can isolate storage between Home Screen installations. Integrations that pair devices can pass the same `deviceId` to both installations to deduplicate separate endpoints.
+
+The service installs its locked Python environment via `uv sync --locked`. Preserve `notifications.sqlite3` in the state directory, including its SQLite WAL when making a running backup. It holds the VAPID identity, subscriptions, inbox and delivery records. The worker retries temporary provider failures, respects Retry-After, and prunes expired endpoints. A provider acceptance records delivery to the push service. On-device presentation is controlled by the browser and OS.

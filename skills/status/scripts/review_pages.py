@@ -99,8 +99,17 @@ def moment_tag(value):
     return f'<time datetime="{escape(value)}">{escape(value[:16].replace("T", " "))} UTC</time>'
 
 
+def pwa_head(base, *, overview=False):
+    asset_prefix = "./" if overview and not base else base + "/"
+    return (f'<link rel="manifest" href="{base}/manifest.webmanifest"><link rel="apple-touch-icon" href="{asset_prefix}icon-180.png">'
+            '<meta name="apple-mobile-web-app-capable" content="yes">'
+            '<meta name="theme-color" content="#f6f5f1" media="(prefers-color-scheme: light)">'
+            '<meta name="theme-color" content="#141416" media="(prefers-color-scheme: dark)">'
+            f'<script src="{base}/notifications.js" defer></script><script src="{base}/status-notifications.js" defer></script>')
+
+
 def review_page(base):
-    return (ASSETS / "review.html").read_text(encoding="utf-8").replace("{{base}}", escape(base))
+    return (ASSETS / "review.html").read_text(encoding="utf-8").replace("{{base}}", escape(base)).replace("{{pwa}}",pwa_head(escape(base), overview=True))
 
 
 def document(title, base, body, scripts, configuration=None, *, sheet=False):
@@ -108,7 +117,7 @@ def document(title, base, body, scripts, configuration=None, *, sheet=False):
     sheet_attr = ' data-sheet="true"' if sheet else ""
     icon = '<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns=\'http://www.w3.org/2000/svg\' viewBox=\'0 0 32 32\'%3E%3Crect width=\'32\' height=\'32\' rx=\'7\' fill=\'%232c56c4\'/%3E%3Ccircle cx=\'16\' cy=\'16\' r=\'6\' fill=\'%23ffffff\'/%3E%3C/svg%3E">'
     return (f'<!doctype html><html lang="en" data-base="{escape(base)}"{sheet_attr}><head><meta charset="utf-8">'
-            f'<meta name="viewport" content="width=device-width, initial-scale=1"><title>{escape(title)}</title>{icon}'
+            f'<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">{pwa_head(escape(base))}<title>{escape(title)}</title>{icon}'
             f'<link rel="stylesheet" href="{escape(base)}/tokens.css"><link rel="stylesheet" href="{escape(base)}/style.css">'
             f'<link rel="stylesheet" href="{escape(base)}/review.css">'
             f'{tags}</head><body><main>{body}{data_block(configuration) if configuration is not None else ""}</main></body></html>')
@@ -262,7 +271,20 @@ def render_surprisal_diff(surprisal):
     return "".join(parts)
 
 
-def delivery_page(addresses, delivery, body, embedded="", public_url=None, *, sheet=False):
+def related_ask_links(base, asks, *, legacy=False):
+    if not asks:
+        return ""
+    rows = []
+    for ask in asks:
+        status = ask.get("status", "open")
+        href = (f'{base}/?mode=all#ask-{ask["id"]}' if status == "open" else ask["thread_link"])
+        target = "_blank" if legacy else "_top"
+        rows.append(f'<li>{escape(status.capitalize())} · <a href="{escape(href)}" target="{target}" '
+                    f'rel="noopener">{escape(ask["title"])}</a></li>')
+    return '<section class="context-asks"><h2>Related asks</h2><ul class="link-list">' + "".join(rows) + '</ul></section>'
+
+
+def delivery_page(addresses, delivery, body, embedded="", public_url=None, *, sheet=False, ask_links=""):
     """One version of a delivery. `embedded` is the markup of its interactive document, placed under the response panel."""
     base = addresses.base
     body = without_repeated_title(body) if body else body
@@ -310,7 +332,7 @@ def delivery_page(addresses, delivery, body, embedded="", public_url=None, *, sh
         f'<article class="sheet delivery"><header class="sheet-header"><h1>{escape(delivery["title"])}</h1>'
         f'<p class="sheet-meta">{"".join(header_parts)}{jump}</p>'
         f'</header>'
-        f'{assessment_html}'
+        f'{assessment_html}{ask_links}'
         f'<section id="delivery-decision" class="response-panel" aria-label="Your response">{question}{decision_meta}{recommendation}'
         f'<div id="delivery-response"><noscript><p class="note">Enable JavaScript to respond to this delivery.</p></noscript></div></section>'
         + surprisal_html

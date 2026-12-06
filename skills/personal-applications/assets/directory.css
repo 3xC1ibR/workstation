@@ -878,3 +878,23 @@ svg {
     margin-inline: 0;
   }
 }
+
+.bell-glyph { width: var(--text-heading); fill: none; stroke: currentColor; stroke-width: 1.7; stroke-linejoin: round; }
+#notification-bell[data-unread]::after { content: ""; position: absolute; top: var(--space-2); right: var(--space-2); width: var(--marker); height: var(--marker); border-radius: 50%; background: var(--accent); }
+.tile-link { position: relative; }
+.notification-count { position: absolute; top: 0; left: calc(50% + var(--icon-size)/2 - var(--badge-size)/2); color: var(--action-ink); background: var(--action); border-radius: var(--radius-round); min-width: var(--text-heading); padding: 0 var(--space-1); font: var(--weight-strong) var(--text-meta)/var(--line-normal) var(--sans); }
+.notification-drawer, .notification-installation { border: var(--stroke) solid var(--rule); border-radius: var(--dialog-radius); padding: var(--space-5); width: min(var(--dialog-width), calc(100% - var(--space-5))); max-height: calc(100dvh - env(safe-area-inset-top) - env(safe-area-inset-bottom) - var(--space-5)); color: var(--ink); background: var(--surface); box-shadow: var(--shadow-popover); }
+.notification-drawer::backdrop, .notification-installation::backdrop { background: var(--scrim); }
+.notification-drawer header, #notification-controls { display: flex; gap: var(--space-2); align-items: center; flex-wrap: wrap; }
+.notification-drawer header { justify-content: space-between; }
+.notification-drawer h2 { margin: 0; }
+.notification-drawer button, .notification-installation button { min-height: var(--touch-height); padding: var(--space-2); border: 0; border-radius: var(--radius-control); color: var(--ink); background: var(--surface-quiet); font: inherit; }
+#notification-history { list-style: none; padding: 0; overflow-wrap: anywhere; }
+#notification-history li { padding-block: var(--space-2); border-top: var(--stroke) solid var(--rule); }
+#notification-history p { margin: var(--space-1) 0; color: var(--ink-secondary); }
+#notification-history a { color: var(--ink); font-weight: var(--weight-strong); }
+@media (pointer: coarse) {
+  .launcher-bar button, .search-field { min-height: var(--touch-height); min-width: var(--touch-height); }
+  .field-input, .search-input { font-size: var(--text-row); }
+  button, a { touch-action: manipulation; }
+}

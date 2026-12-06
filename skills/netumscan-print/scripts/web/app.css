@@ -233,3 +233,11 @@ svg { width: var(--symbol); height: var(--symbol); fill: none; stroke: currentCo
     grid-template-columns: minmax(0, 3fr) minmax(0, 2fr); column-gap: calc(2 * var(--gutter)); }
   .dock-inner > * { grid-column: 1; }
 }
+
+button, label, input { touch-action: manipulation; }
+.app, .dock { padding-inline: max(var(--gutter), env(safe-area-inset-left)) max(var(--gutter), env(safe-area-inset-right)); }
+@media (min-width: 720px) {
+  .app, .dock { padding-inline: max(var(--section), env(safe-area-inset-left)) max(var(--section), env(safe-area-inset-right)); }
+}
+
+@media (prefers-reduced-motion: reduce) { * { transition: none !important; } }

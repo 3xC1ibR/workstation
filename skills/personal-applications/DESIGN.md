@@ -153,3 +153,7 @@ disables transitions.
   an option; fallback tiles stay neutral until the user chooses otherwise.
   Search stays at the top on phone; a bottom search bar above the dock (thumb
   reach) is an open option pending a real-device keyboard test.
+
+### Notifications · 2026-12-04
+
+Unread count is an attribute of the application icon. The trailing bell opens the notification drawer for the whole directory. Mute belongs in the existing individual icon menu. The drawer uses the dialog surface, existing control sizes and system color scheme.

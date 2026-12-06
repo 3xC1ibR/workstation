@@ -15,6 +15,7 @@ import urllib.error
 import urllib.request
 from urllib.parse import parse_qs, urlsplit
 
+from ask_relations import asks_by_item, link_asks
 from delivery_store import Deliveries
 from document_state import DocumentStates
 import interactive_documents
@@ -22,7 +23,14 @@ import lifecycle_sync
 from register_status import inbox_directory
 from response_access import response_key
 import review_pages
-from ribbon_field_asks import AskReader, for_operation, queue_message, reply_to_ask, resolve_ask, shared_workspaces
+from status_notifications import StatusNotificationMonitor
+
+DIRECTORY_SKILL = Path(__file__).resolve().parents[2] / "personal-applications"
+sys.path.insert(0, str(DIRECTORY_SKILL / "scripts"))
+from application_notifications import NotificationStore
+from directory_store import default_state_home
+from notification_runtime import install_runtime
+from ribbon_field_asks import AskReader, queue_message, reply_to_ask, resolve_ask
 from status_store import REPORT_CSP, ResponseConflict, StatusError, StatusReports
 from usage_events import INTERACTIVE_OPEN, UsageEvents
 
@@ -33,7 +41,9 @@ DEFAULT_PORT = 8766
 VERSION = 7
 PAGE_CSP = ("default-src 'none'; script-src 'self'; style-src 'self'; connect-src 'self'; img-src data:; "
             "base-uri 'none'; form-action 'none'; frame-ancestors 'none'")
-FILES = {"/tokens.css": "text/css", "/style.css": "text/css", "/review.css": "text/css", "/controls.js": "text/javascript",
+FILES = {"/tokens.css": "text/css", "/style.css": "text/css", "/review.css": "text/css",
+         "/status-notifications.js": "text/javascript", "/service-worker.js": "text/javascript",
+         "/icon-180.png":"image/png", "/icon-512.png":"image/png", "/controls.js": "text/javascript",
          "/responses.js": "text/javascript", "/report.js": "text/javascript", "/review.js": "text/javascript",
          "/report_page.js": "text/javascript", "/delivery.js": "text/javascript", "/asks.js": "text/javascript",
          "/embedded_host.js": "text/javascript", "/document_bridge.js": "text/javascript", "/selection_messages.js": "text/javascript"}
@@ -51,7 +61,10 @@ POSTS = {"/api/dismiss": ({"id", "dismissed"}, set(), 4096),
 
 def page_policy(public):
     """The policy of the service's own pages: they may frame this origin and the public one, and nothing else loosens."""
-    return PAGE_CSP + "; frame-src 'self'" + (" " + public[0] if public else "")
+    hub = ("https://" + urlsplit(public[0]).hostname + ":8447") if public else ""
+    additions = " http://127.0.0.1:8768" + (" " + hub if hub else "")
+    policy = PAGE_CSP.replace("connect-src 'self'", "connect-src 'self'" + additions).replace("img-src data:", "img-src 'self' data:")
+    return policy + "; manifest-src 'self'; worker-src 'self'; frame-src 'self'" + (" " + public[0] if public else "")
 
 
 def sheet_policy(base_policy, public):
@@ -100,7 +113,7 @@ def make_server(root, port=DEFAULT_PORT, *, public_url=None, ask_reader=None, as
             if not isinstance(content, bytes):
                 content = json.dumps(content, ensure_ascii=False).encode("utf-8")
             self.send_response(status)
-            self.send_header("Content-Type", content_type + "; charset=utf-8")
+            self.send_header("Content-Type", content_type if content_type.startswith("image/") else content_type + "; charset=utf-8")
             self.send_header("Content-Length", str(len(content)))
             self.send_header("Cache-Control", "no-store")
             self.send_header("Content-Security-Policy", policy)
@@ -189,20 +202,41 @@ def make_server(root, port=DEFAULT_PORT, *, public_url=None, ask_reader=None, as
                     replied[str(event.get("item"))] = event["at"]
             return {**listing, "asks": [{**ask, "replied_at": replied.get(str(ask["id"]))} for ask in listing["asks"]]}
 
+        def related_listing(self, operations, delivered, *, history=False):
+            listing = dict(self.with_replies(asks.current()))
+            other = listing.pop("history", [])
+            listing["asks"] = link_asks(listing["asks"] + (other if history else []),
+                                        operations, delivered, self.addresses())
+            return listing, asks_by_item(listing["asks"])
+
+        def operation_asks(self, identifier):
+            operations = reports.operations()["operations"]
+            operation = next((item for item in operations if item["id"] == identifier), None)
+            if operation is None:
+                raise StatusError("This operation has no retained reports.")
+            listing, related = self.related_listing(operations, deliveries.list()["deliveries"], history=True)
+            matches = related["/operations/" + identifier]
+            listing["asks"] = [ask for ask in matches if ask.get("status", "open") == "open"]
+            listing["history"] = [ask for ask in matches if ask.get("status", "open") != "open"]
+            return operation, listing
+
         def review(self):
             if live_coord_db is not None:
                 try:
                     lifecycle_sync.reconcile_inbox(root, db_path=live_coord_db, apply=True)
                 except Exception:
                     pass
-            operations, delivered, listing = reports.operations(), deliveries.list(), self.with_replies(asks.current())
+            operations, delivered = reports.operations(), deliveries.list()
+            listing, related = self.related_listing(operations["operations"], delivered["deliveries"])
             if live_coord_db is not None:
                 lifecycle_sync.attach_thread_lifecycle(operations["operations"], delivered["deliveries"], db_path=live_coord_db)
+            for item in [*operations["operations"], *delivered["deliveries"]]:
+                path = "/deliveries/" + item["series"] if "series" in item else "/operations/" + item["id"]
+                item["open_asks"] = [{"id": ask["id"], "title": ask["title"]} for ask in related[path]]
+                item["ask_count"] = len(item["open_asks"]) if listing["available"] else None
             for delivery in delivered["deliveries"]:
                 delivery.pop("document_state")       # the list needs no document data; agents read it with read_responses.py
-            shared = shared_workspaces(operations["operations"])
             for operation in operations["operations"]:
-                operation["ask_count"] = len(for_operation(listing["asks"], operation, shared)) if listing["available"] else None
                 if operation["ask_count"] and operation.get("impact") == "medium":
                     operation["impact"] = "high"
                 operation["version_count"] = len(operation.pop("versions"))
@@ -228,7 +262,9 @@ def make_server(root, port=DEFAULT_PORT, *, public_url=None, ask_reader=None, as
             manifest = reports._manifest(identifier)
             document = reports.document(identifier)
             if document is None:
-                return reports.content(identifier), REPORT_CSP          # retained HTML only: never run its scripts
+                _, listing = self.operation_asks(manifest["operation_id"])
+                links = review_pages.related_ask_links(self.base(), listing["asks"] + listing["history"], legacy=sheet)
+                return reports.content(identifier) + links, REPORT_CSP          # retained HTML only: never run its scripts
             from build_status import render
             base, operation = self.base(), reports.operation(manifest["operation_id"])
             fields, interactive = document.get("response_fields"), manifest["interactive"]
@@ -276,7 +312,10 @@ def make_server(root, port=DEFAULT_PORT, *, public_url=None, ask_reader=None, as
                     interactive, self.frame_source(interactive, "/reports/" + record["id"] if False else "/deliveries/" + record["id"]), record["title"],
                     self.public_url() + review_pages.delivery_route(record["series"], record["id"], record["latest"]) if public else None,
                     "delivery")
-            return review_pages.delivery_page(self.addresses(), record, deliveries.document(record["id"]), embedded, self.public_url(), sheet=sheet)
+            _, related = self.related_listing([], [record], history=True)
+            links = review_pages.related_ask_links(self.base(), related["/deliveries/" + record["series"]])
+            return review_pages.delivery_page(self.addresses(), record, deliveries.document(record["id"]), embedded,
+                                              self.public_url(), sheet=sheet, ask_links=links)
 
         def delivery_version(self, identifier):
             """The version a delivery address shows: the latest of the series it names, or the one ?version= names.
@@ -363,6 +402,13 @@ def make_server(root, port=DEFAULT_PORT, *, public_url=None, ask_reader=None, as
                         self.send(308, b"", "text/plain", location=base + "/")
                         return
                     self.send(200, review_pages.review_page(base).encode("utf-8"), "text/html")
+                elif path == "/manifest.webmanifest":
+                    self.send(200, {"id":base+"/","name":"Status","short_name":"Status","start_url":base+"/",
+                                   "scope":base+"/","display":"standalone","background_color":"#f6f5f1","theme_color":"#f6f5f1",
+                                   "icons":[{"src":f"{base}/icon-{size}.png","sizes":f"{size}x{size}","type":"image/png"}
+                                            for size in (180,512)]}, "application/manifest+json")
+                elif path in ("/notifications.js","/notification-worker.js"):
+                    self.send(200,(DIRECTORY_SKILL / "assets" / path[1:]).read_bytes(),"text/javascript")
                 elif path in FILES:
                     self.send(200, (ASSETS / path[1:]).read_bytes(), FILES[path],
                               readers="cross-origin" if path == DOCUMENT_HELPER else "same-origin")
@@ -383,10 +429,8 @@ def make_server(root, port=DEFAULT_PORT, *, public_url=None, ask_reader=None, as
                 elif path.startswith("/api/operations/"):
                     if "fresh=asks" in urlsplit(self.path).query:
                         asks.invalidate()
-                    operation, listing = reports.operation(path.removeprefix("/api/operations/")), self.with_replies(asks.current())
-                    shared = shared_workspaces(reports.operations()["operations"])
-                    self.send(200, {"operation": operation, "asks": {**listing, "asks": for_operation(listing["asks"], operation, shared)},
-                                    "public_url": self.public_url()})
+                    operation, listing = self.operation_asks(path.removeprefix("/api/operations/"))
+                    self.send(200, {"operation": operation, "asks": listing, "public_url": self.public_url()})
                 elif path.startswith("/api/document-state/"):
                     kind, _, identifier = path.removeprefix("/api/document-state/").partition("/")
                     self.send(200, states.read(self.document_state_item(kind, identifier)[0]))
@@ -400,6 +444,10 @@ def make_server(root, port=DEFAULT_PORT, *, public_url=None, ask_reader=None, as
                     self.send(200, reports.responses(identifier), cors=True)
                 elif path.startswith("/reports/"):
                     identifier, _, rest = path.removeprefix("/reports/").partition("/")
+                    if (not rest and not (root/"reports"/identifier).is_dir() and
+                            (root/"deliveries"/identifier).is_dir() and deliveries.manifest(identifier)):
+                        self.send(302,b"","text/plain",location=base+"/deliveries/"+identifier)
+                        return
                     if rest == "interactive":
                         self.send_interactive_document(reports.interactive_document(identifier))
                     elif rest:
@@ -522,7 +570,9 @@ def make_server(root, port=DEFAULT_PORT, *, public_url=None, ask_reader=None, as
             except OSError:
                 self.send(503, {"error": "The change could not be saved. Try again."}, cors=cors)
 
-    return ThreadingHTTPServer(("127.0.0.1", port), Handler)
+    server = ThreadingHTTPServer(("127.0.0.1", port), Handler)
+    server.ask_reader = asks
+    return server
 
 
 def inspect_service(root, port):
@@ -593,7 +643,9 @@ def install(root, port, public_url=None):
     runtime = root / "viewer"
     runtime.mkdir(parents=True, exist_ok=True)
     destination = Path.home() / "Library/LaunchAgents" / (LABEL + ".plist")
-    configuration = {"Label": LABEL, "ProgramArguments": service_arguments(root, port, public_url),
+    arguments = service_arguments(root, port, public_url)
+    arguments[0] = install_runtime()
+    configuration = {"Label": LABEL, "ProgramArguments": arguments,
                      "RunAtLoad": True, "KeepAlive": True, "WorkingDirectory": str(root),
                      "StandardOutPath": str(runtime / "service.log"), "StandardErrorPath": str(runtime / "service.log")}
     service = f"gui/{os.getuid()}/{LABEL}"
@@ -667,7 +719,16 @@ def main():
         if arguments.command == "serve":
             with make_server(root, arguments.port, public_url=public_url) as server:
                 print(f"http://127.0.0.1:{server.server_port}/", flush=True)
-                server.serve_forever()
+                stop = None
+                if public_url and root == inbox_directory().resolve():
+                    store = NotificationStore(default_state_home(), "https://" + urlsplit(public_url).hostname + ":8447")
+                    monitor = StatusNotificationMonitor(root, public_url, server.ask_reader, store.record)
+                    stop = monitor.start()
+                try:
+                    server.serve_forever()
+                finally:
+                    if stop:
+                        stop.set()
         else:
             public_url = public_url or (saved_public_url(root) if arguments.command == "install" else None)
             (install if arguments.command == "install" else start)(root, arguments.port, public_url)

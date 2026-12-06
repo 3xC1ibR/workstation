@@ -2,7 +2,7 @@
 // Asks belong to Ribbon Field. This component shows one ask in full and, when this browser is paired with
 // Ribbon Field on the same address, sends the user's resolution straight to Ribbon Field. Nothing is stored here.
 (() => {
-  const {make, elapsed, listTitle, fitTitles, addressText, createChoices, createLine, createChevron, createReviewMetadata, reviewAge, appendReviewContext, request, measure, destination} = window.StatusControls;
+  const {base, make, elapsed, listTitle, fitTitles, addressText, createChoices, createLine, createChevron, createReviewMetadata, reviewAge, appendReviewContext, request, measure, destination} = window.StatusControls;
   const LABELS = {answered: "Send", done: "Done", not_done: "Not done", approved: "Approve", declined: "Decline",
                   accepted: "Accept", changes_requested: "Request changes", granted: "Grant", dismissed: "Dismiss"};
   const OUTCOMES = {answered: "Answered", done: "Marked done", not_done: "Marked not done", approved: "Approved", declined: "Declined",
@@ -49,23 +49,32 @@
     else { link.href = address; link.target = "_blank"; link.rel = "noreferrer noopener"; }
     return link;
   }
-  function linked(node, text, publicUrl) {
+  function linked(node, text, publicUrl, references = {}) {
     text.split(LINK).forEach((part, index) => {
       if (index % 2 === 0) { node.append(part); return; }
       const address = part.replace(/[.,;:]+$/, "");
+      if (Object.hasOwn(references, address)) {
+        const route = references[address];
+        if (route) {
+          const link = addressText(make("a"), address);
+          link.href = base + route; link.target = "_top";
+          node.append(link, part.slice(address.length));
+        } else node.append(part);
+        return;
+      }
       node.append(linkTo(addressText(make("a"), address), address, publicUrl), part.slice(address.length));
     });
     return node;
   }
   // The agent's text, with web addresses linked. A line that begins with a number becomes a step with a hanging indent.
-  function prose(text, className, publicUrl) {
+  function prose(text, className, publicUrl, references) {
     const block = make("div", null, className);
     for (const paragraph of text.split(/\n{2,}/)) {
       let plain = [];
-      const flush = () => { if (plain.length) block.append(linked(make("p"), plain.join("\n"), publicUrl)); plain = []; };
+      const flush = () => { if (plain.length) block.append(linked(make("p"), plain.join("\n"), publicUrl, references)); plain = []; };
       for (const line of paragraph.split("\n")) {
         const step = line.match(/^\s*(\d{1,2}[.)])\s+(.*)$/);
-        if (step) { flush(); const node = make("p", null, "step"); node.append(make("span", step[1]), linked(make("span"), step[2], publicUrl)); block.append(node); }
+        if (step) { flush(); const node = make("p", null, "step"); node.append(make("span", step[1]), linked(make("span"), step[2], publicUrl, references)); block.append(node); }
         else plain.push(line);
       }
       flush();
@@ -81,8 +90,35 @@
             ["For a week", Date.now() + 7 * 86400e3]];
   };
 
+  function appendRelatedLinks(parent, item) {
+    const links = [];
+    for (const report of item.related_items || []) {
+      const verb = report.path.startsWith("/deliveries/") ? "Read delivery" : "Read report";
+      const link = make("a", item.related_items.length === 1 ? verb : report.title);
+      link.href = base + report.path;
+      link.title = report.title;
+      link.setAttribute("aria-label", verb + ": " + report.title);
+      links.push(link);
+    }
+    for (const ask of item.open_asks || []) {
+      const link = make("a", item.open_asks.length === 1 ? "Open ask" : ask.title);
+      link.href = base + "/?mode=all#ask-" + ask.id;
+      link.title = ask.title;
+      link.setAttribute("aria-label", "Open ask: " + ask.title);
+      links.push(link);
+    }
+    if (!links.length) return;
+    const line = make("p", null, "related-links");
+    for (const link of links) {
+      link.target = "_top";
+      if (line.childNodes.length) line.append(" · ");
+      line.append(link);
+    }
+    parent.append(line);
+  }
+
   // Build one ask row. `changed(message)` is called after Ribbon Field accepts a resolution or a snooze.
-  function createAskRow(ask, {changed, publicUrl, within, defaultOpen = false}) {
+  function createAskRow(ask, {changed, publicUrl, within, currentPath, defaultOpen = false}) {
     const state = draft(ask.id), item = make("li", null, "row ask");
     if (defaultOpen && !state.open) state.open = true;
     item.dataset.key = "ask-" + ask.id; item.dataset.kind = "ask"; item.dataset.state = ask.blocking ? "blocking" : "waiting";
@@ -98,8 +134,17 @@
     // The age stays beside the first title line; metadata has the full row width.
     const body = make("div", null, "ask-detail"); body.id = `ask-${ask.id}-detail`;
     toggle.setAttribute("aria-controls", body.id);
-    main.append(toggle, meta, aside, body);
+    main.append(toggle, meta, aside);
     item.append(marker, main);
+    if (within === "operation") {
+      const jump = make("a", "Open ask");
+      jump.href = base + "/?mode=all#ask-" + ask.id;
+      jump.target = "_top";
+      meta.prepend(jump, " · ");
+    }
+    appendRelatedLinks(main, {...ask, related_items: ask.related_items?.filter(item => item.path !== currentPath)});
+    main.append(body);
+
 
     async function resolve(payload, action) {
       if (state.busy) return;
@@ -191,10 +236,11 @@
     }
     // What answering enables, and the place where the work is done, stay beside the controls.
     function lead() {
-      if (!ask.unblocks && !/^https?:\/\//.test(ask.link || "")) return null;
+      const externalLink = /^https?:\/\//.test(ask.link || "") && !Object.hasOwn(ask.references || {}, ask.link);
+      if (!ask.unblocks && !externalLink) return null;
       const line = make("p", null, "ask-lead");
       if (ask.unblocks) linked(line, "Unblocks: " + ask.unblocks, publicUrl);
-      if (/^https?:\/\//.test(ask.link || "")) {
+      if (externalLink) {
         const where = linkTo(make("a", ask.link), ask.link, publicUrl); where.title = ask.link;
         if (ask.unblocks) line.append(" ");
         line.append(where);
@@ -234,7 +280,7 @@
       // Show the entire question and context before asking the owner to respond.
       const content = [lead()].filter(Boolean);
       if (ask.detail) content.push(prose(ask.detail, "ask-text", publicUrl));
-      if (ask.context) content.push(prose(ask.context, "ask-text ask-context", publicUrl));
+      if (ask.context) content.push(prose(ask.context, "ask-text ask-context", publicUrl, ask.references));
       content.push(!connection ? make("p", "Checking Ribbon Field…", "note") : ["ready", "local"].includes(connection.state) ? controls() : unavailable());
       if (state.error) { const alert = make("p", state.error, "failure"); alert.setAttribute("role", "alert"); content.push(alert); }
       if (ask.replied_at) content.push(make("p", `You replied in the conversation ${elapsed(ask.replied_at)}. The ask stays open until the agent acts.`, "note ask-replied"));
@@ -253,5 +299,5 @@
   // True while the user is part-way through an answer, so a list refresh must not disturb it.
   const editing = () => [...drafts.values()].some(state => state.busy) || Boolean(document.activeElement?.closest?.(".ask-detail"));
   // The same way to Ribbon Field serves messages about a selection (selection_messages.js).
-  window.StatusAsks = {createAskRow, editing, ribbonField: {connect, send, local: LOCAL}};
+  window.StatusAsks = {appendRelatedLinks, createAskRow, editing, ribbonField: {connect, send, local: LOCAL}};
 })();

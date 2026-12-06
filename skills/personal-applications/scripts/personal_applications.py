@@ -71,6 +71,18 @@ def build_parser() -> argparse.ArgumentParser:
         sub = subparsers.add_parser(action, help=f"{action.capitalize()} an application by identifier.")
         sub.add_argument("identifier", help="Application identifier (for example 'mandarin' or 'tailnet:films').")
 
+    notify = subparsers.add_parser("notify", help="Record a notification and queue push delivery.")
+    notify.add_argument("identifier")
+    for name in ("title", "body", "url", "tag", "idempotency-key"):
+        notify.add_argument("--" + name, required=name in ("title","body"))
+    notify.add_argument("--urgency", choices=("low","normal","high"), default="normal")
+    notify.add_argument("--silent", action="store_true")
+    history = subparsers.add_parser("notifications").add_subparsers(dest="operation", required=True)
+    history.add_parser("status")
+    listing = history.add_parser("list")
+    listing.add_argument("--application")
+    listing.add_argument("--limit", type=int, default=30)
+
     for svc in ("serve", "start", "install", "status"):
         sub = subparsers.add_parser(svc, help=f"{svc.capitalize()} the personal applications HTTP service.")
         sub.add_argument("--port", type=int, default=DEFAULT_PORT)
@@ -121,6 +133,19 @@ def main(argv: list[str] | None = None) -> int:
     store = DirectoryStore(root, self_port=DEFAULT_PORT)
 
     try:
+        if args.command in ("notify", "notifications"):
+            from application_notifications import NotificationStore
+            notifications = NotificationStore(root, store.saved_public_url())
+            if args.command == "notify":
+                result = notifications.record(args.identifier, args.title, args.body, args.url, args.tag,
+                                              args.idempotency_key, args.urgency, args.silent)
+            elif args.operation == "list":
+                result = notifications.status(args.application, limit=args.limit)["items"]
+            else:
+                result = notifications.status()
+                result.pop("items")
+            print(json.dumps(result, indent=2, ensure_ascii=False))
+            return 0
         if args.command == "publish":
             entry = store.publish_static(
                 args.identifier,

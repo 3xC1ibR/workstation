@@ -565,8 +565,8 @@ class InteractiveDocumentTests(Workspace):
                 self.assertNotIn("agent-heading", page)
                 self.assertIn("embedded_host.js", page)
                 policy = response["Content-Security-Policy"]
-                self.assertEqual(policy, "default-src 'none'; script-src 'self'; style-src 'self'; connect-src 'self'; img-src data:; "
-                                         "base-uri 'none'; form-action 'none'; frame-ancestors 'none'; frame-src 'self' https://machine.example.ts.net")
+                self.assertEqual(policy, "default-src 'none'; script-src 'self'; style-src 'self'; connect-src 'self' http://127.0.0.1:8768 https://machine.example.ts.net:8447; img-src 'self' data:; "
+                                         "base-uri 'none'; form-action 'none'; frame-ancestors 'none'; manifest-src 'self'; worker-src 'self'; frame-src 'self' https://machine.example.ts.net")
                 self.assertEqual(response["X-Frame-Options"], "DENY")
                 self.assertEqual(response["Cross-Origin-Resource-Policy"], "same-origin")
         page = self.request(f"/deliveries/{identifier}")[2].decode()
@@ -587,7 +587,9 @@ class InteractiveDocumentTests(Workspace):
 
     def test_without_a_public_address_pages_frame_only_this_origin(self):
         self.serve()
-        self.assertTrue(self.request("/")[1]["Content-Security-Policy"].endswith("frame-ancestors 'none'; frame-src 'self'"))
+        policy = self.request("/")[1]["Content-Security-Policy"].split("; ")
+        self.assertIn("frame-ancestors 'none'", policy)
+        self.assertIn("frame-src 'self'", policy)
 
     def test_an_item_without_an_interactive_document_is_unchanged(self):
         identifier = self.publish(body="# Write-up\n\nDetails.")
@@ -939,7 +941,7 @@ class AskTests(Workspace):
                     "context": None, "unblocks": "Pricing for 18 actors.", "effort_minutes": 5, "link": None, "due_at": None, "status": "open",
                     "created_at": "2026-11-22T09:00:00+00:00", "thread_title": "HoldCo operator", "project_label": "HoldCo",
                     "cwd": "/work/holdco", "stale": False, "overdue": False, "snoozed": False, "thread_closed": False},
-                   {"id": 8, "session_id": "thread-z", "kind": "decision", "question": "Snoozed", "blocking": False, "status": "open",
+                   {"id": 8, "thread_id": "thread-z", "kind": "decision", "question": "Snoozed", "blocking": False, "status": "open",
                     "created_at": "2026-11-22T09:00:00+00:00", "snoozed": True, "cwd": "/elsewhere"},
                    {"id": 9, "session_id": "thread-z", "kind": "decision", "question": "Elsewhere", "blocking": False, "status": "open",
                     "created_at": "2026-11-22T09:00:00+00:00", "snoozed": False, "cwd": "/elsewhere"}]
@@ -948,6 +950,7 @@ class AskTests(Workspace):
         result = read_asks(self.command(f'[ "$1 $2 $3" = "ask --list --all-sessions" ] || exit 2\ncat "{listing}"\n'))
         self.assertTrue(result["available"])
         self.assertEqual([ask["id"] for ask in result["asks"]], [7, 9])
+        self.assertEqual([(ask["id"], ask["status"]) for ask in result["history"]], [(8, "snoozed")])
         self.assertEqual((result["asks"][0]["title"], result["asks"][0]["detail"]), ("Approve the payout", "Details follow."))
         self.assertEqual(result["asks"][0]["thread_link"], "agentcoord://thread/thread-a")
         self.register(report("Operation"), agent="operator", thread_id="thread-a")
@@ -977,6 +980,72 @@ class AskTests(Workspace):
         operation = json.loads(self.request("/api/operations/" + review["operations"][0]["id"])[2])
         self.assertEqual(len(operation["asks"]["asks"]), 1)
         self.assertEqual(len(calls), 1)                              # one recent listing serves both requests
+
+    def test_ask_relations_across_threads_versions_and_public_prefix(self):
+        previous = self.register(report("Earlier"), operation="ledger", thread_id="first-publisher")
+        latest = self.register(report("Current"), operation="ledger", thread_id="next-publisher")
+        first = self.publish(delivery(thread="agentcoord://thread/support"), thread_id="first-publisher")
+        second = self.publish(delivery(title="Latest delivery"), replaces=first, thread_id="next-delivery")
+        operation = self.reports.operations()["operations"][0]["id"]
+        missing = "0" * 64
+        def ask(number, **fields):
+            return {"id": number, "session_id": "elsewhere", "title": f"Question {number}",
+                    "thread_link": "agentcoord://thread/elsewhere", **fields}
+        listing = {"available": True, "reason": None, "asks": [
+            ask(1, session_id="first-publisher"), ask(2, thread_id="support"),
+            ask(3, link=f"{PUBLIC}/reports/{previous}",
+                context=f"See [earlier delivery]({PUBLIC}/deliveries/{first}?version={first})."),
+            ask(4, link=f"https://unrelated.example/deliveries/{first}", context=f"/reports/{missing}"),
+            ask(5, context=f"See /status/operations/{operation} and /reports/{latest}."),
+        ], "history": [ask(6, session_id="first-publisher", status="resolved")]}
+        self.serve(public_url=PUBLIC, ask_reader=AskReader(lambda: listing))
+        review = json.loads(self.request("/status/api/review", headers=RELAY)[2])
+        paths = [[item["path"] for item in entry["related_items"]] for entry in review["asks"]["asks"]]
+        report_path, delivery_path = "/operations/" + operation, "/deliveries/" + first
+        self.assertEqual(paths, [[report_path, delivery_path], [delivery_path], [report_path, delivery_path], [], [report_path]])
+        self.assertEqual(review["operations"][0]["ask_count"], 3)
+        self.assertEqual(review["deliveries"][0]["ask_count"], 3)
+        self.assertEqual(review["operations"][0]["latest"], latest)
+        self.assertEqual(review["deliveries"][0]["id"], second)
+        self.assertEqual(self.request("/status" + report_path, headers=RELAY)[1]["Location"], "/status/reports/" + latest)
+        op = json.loads(self.request("/api/operations/" + operation)[2])
+        self.assertEqual([a["id"] for a in op["asks"]["asks"]], [1, 3, 5])
+        self.assertEqual([a["status"] for a in op["asks"]["history"]], ["resolved"])
+        for suffix in ("", "?version=" + first):
+            html = self.request("/status" + delivery_path + suffix, headers=RELAY)[2].decode()
+            for number in (1, 2, 3):
+                self.assertIn(f'href="/status/?mode=all#ask-{number}"', html)
+            self.assertIn("Resolved ·", html)
+            self.assertNotIn("#ask-6", html)
+        self.assertNotIn("related_items", listing["asks"][0])  # the shared AskReader cache stays address-independent
+
+    def test_separate_keyed_deliveries_in_one_thread_keep_their_own_latest_version(self):
+        first = self.publish(delivery(), key="release-review", thread_id="publisher")
+        current = self.publish(delivery(title="Release review updated"), key="release-review", thread_id="replacement")
+        other = self.publish(delivery(title="Ledger review"), key="ledger-review", thread_id="publisher")
+        release, ledger = self.deliveries.record(current)["series"], self.deliveries.record(other)["series"]
+        listing = {"available": True, "reason": None, "asks": [{
+            "id": 12, "title": "Which release?", "session_id": "publisher",
+            "link": f"/deliveries/{first}", "context": f"Also see /deliveries/{release}?version={first}"}]}
+        self.serve(ask_reader=AskReader(lambda: listing))
+        review = json.loads(self.request("/api/review")[2])
+        self.assertEqual(review["asks"]["asks"][0]["related_items"], [
+            {"title": "Release review updated", "path": "/deliveries/" + release},
+            {"title": "Ledger review", "path": "/deliveries/" + ledger}])
+        for series in (release, ledger):
+            self.assertIn(b'href="/?mode=all#ask-12"', self.request("/deliveries/" + series)[2])
+
+    def test_retained_html_report_exposes_related_ask_under_original_policy(self):
+        version = self.register(report(), thread_id="publisher")
+        (self.root / "reports" / version / "report.json").unlink()
+        listing = {"available": True, "reason": None, "asks": [
+            {"id": 37, "session_id": "publisher", "title": "<Review>", "thread_link": "agentcoord://thread/publisher"}]}
+        self.serve(ask_reader=AskReader(lambda: listing))
+        status, headers, body = self.request("/reports/" + version)
+        self.assertEqual(status, 200)
+        self.assertIn(b'href="/?mode=all#ask-37"', body)
+        self.assertIn(b"&lt;Review&gt;", body)
+        self.assertNotIn("allow-scripts", headers["Content-Security-Policy"])
 
     def test_title_is_one_line_and_the_whole_question_is_kept(self):
         self.assertEqual(title_and_detail("Short question?"), ("Short question?", None))

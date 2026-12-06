@@ -1,6 +1,6 @@
 "use strict";
 (() => {
-  const {make, time, moment, shortDate, discussLink, createChoices, createLine, createSnooze, request, measure, localizeTimes, sendItemMessage} = window.StatusControls;
+  const {make, reviewButton, time, moment, shortDate, discussLink, createChoices, createLine, createSnooze, request, measure, localizeTimes, sendItemMessage} = window.StatusControls;
   const configuration = JSON.parse(document.getElementById("status-configuration").textContent);
   localizeTimes();
   for (const button of document.querySelectorAll(".copy-path")) button.onclick = async () => {
@@ -136,7 +136,7 @@
   function outcomeMeta(response) {
     if (response.type === "accepted") return {label: "Accepted", className: "outcome-accepted", verb: "accepted"};
     if (response.type === "answered") return {label: "Answered", className: "outcome-accepted", verb: "answered"};
-    if (response.type === "absorbed") return {label: "Absorbed", className: "outcome-accepted", verb: "marked absorbed"};
+    if (response.type === "absorbed") return {label: "Done", className: "outcome-accepted", verb: "completed"};
     if (response.type === "waiting") return {label: "Waiting on agent", className: "outcome-quiet", verb: "sent back for changes on"};
     if (response.type === "later") return {label: "Saved for later", className: "outcome-quiet", verb: "moved to Later"};
     if (response.type === "snoozed") return {label: `Snoozed until ${shortDate(response.snooze_until)}`, className: "outcome-quiet", verb: "snoozed"};
@@ -145,7 +145,7 @@
 
   function render() {
     const response = delivery.response, content = [], quiet = make("div", null, "response-quiet");
-    const add = (parent, label, handler, className) => { const button = make("button", label, className || ""); button.type = "button"; button.disabled = busy; button.onclick = handler; parent.append(button); };
+    const add = (parent, label, handler, className) => { const button = reviewButton(label, className); button.disabled = busy; button.onclick = handler; parent.append(button); };
     const typing = panel.contains(document.activeElement) && document.activeElement.classList.contains("response-note");
     const recommendation = document.querySelector(".recommendation");            // shown as the first choice while the delivery is open
     const acceptedDefault = response && response.type === "accepted" && response.choice === RECOMMENDED && response.version === delivery.id;
@@ -163,7 +163,7 @@
         outcome.append(make("p", `You ${meta.verb} ${given}; this is version ${delivery.number}.`, "response-version"));
       }
       if (delivery.latest) {
-        if (response.type === "later" || response.type === "snoozed" || response.type === "waiting") add(quiet, "Absorb", () => respond("absorb"), "quiet");
+        if (response.type === "later" || response.type === "snoozed" || response.type === "waiting") add(quiet, "Mark done", () => respond("absorb"), "quiet");
         add(quiet, "Reopen", () => respond("reopen"), "quiet");
       }
       outcome.append(quiet); content.push(outcome);
@@ -218,7 +218,7 @@
         holdBtn.onclick = sendAndHold;
         buttons.append(holdBtn);
       }
-      add(quiet, "Absorb", () => respond("absorb"), "quiet");
+      add(quiet, "Mark done", () => respond("absorb"), "quiet");
       add(quiet, "Later", () => respond("later"), "quiet");
       quiet.append(createSnooze(until => respond("snooze", undefined, undefined, until), busy));
       add(quiet, "Dismiss", () => respond("dismiss"), "quiet");

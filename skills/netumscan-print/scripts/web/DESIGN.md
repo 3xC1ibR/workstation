@@ -64,3 +64,7 @@ Tokens are defined in `app.css` `:root`, in a light set and a dark set. Neutrals
 - 2026-12-04: Pictures and lists. Ronnie wants to print "anything", and a phone screenshot is the universal way to capture anything; at 576 dots an iPhone screenshot's body text stays readable. The note field became a composer with two tools (Checklist and Picture); picture settings appear only while a picture is attached.
 
 - 2026-12-04: The phone follows the physical sequence of writing, proofing on paper and printing. A sheet contains the field and tools. Paper appears immediately below and collapses completely when empty. Its picture controls show the style and signed brightness offset. Recent uses unboxed rows aligned to one leading edge. At tablet width history sits beside the working column. A persistent dock carries the outcome and Print. Dark mode distinguishes armed and disabled fills, with a lighter boundary for the armed state.
+
+### Installed editor · 2026-12-04
+
+Typeface, size and alignment share the 44-point touch target. The editor shell can reopen offline with the local draft. Readiness and job submission always consult the printer service.

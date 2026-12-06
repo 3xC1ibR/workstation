@@ -167,7 +167,7 @@ accepted.
 | Read | Opening the delivery | `read_at` (first opening only) |
 | Approve | **Approve** accepts `recommended_default` or a chosen listed option, with an optional note | `response.type` `accepted`, `response.choice` `recommended_default` or the option text |
 | Send | Choosing **Custom response** (or unchecking options) and clicking **Send** resolves with written direction | `response.type` `answered`, direction in `response.note` (forwarded to `thread` when linked) |
-| Absorb | **Absorb** marks useful work done with no further action (clears queue without a negative signal) | `response.type` `absorbed`, optional `response.note` |
+| Done | **Mark done** closes useful or resolved work that needs no further action | `response.type` `absorbed`, optional `response.note` |
 | Later | **Later** moves an interesting prototype or deep read to the Later reading list | `response.type` `later`, optional `response.note` |
 | Snooze | **Snooze** hides the item in a collapsed Snoozed group until `snooze_until`, then wakes it automatically | `response.type` `snoozed`, `response.snooze_until` |
 | Dismiss | **Dismiss** rejects or flags unhelpful work (explicit negative signal for proactive agents) | `response.type` `dismissed`, reason in `response.note` |

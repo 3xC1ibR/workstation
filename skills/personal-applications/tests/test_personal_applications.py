@@ -9,6 +9,7 @@ import subprocess
 import sys
 import tempfile
 import threading
+import time
 import unittest
 from unittest import mock
 import urllib.error
@@ -19,6 +20,7 @@ if str(SCRIPTS_DIR) not in sys.path:
     sys.path.insert(0, str(SCRIPTS_DIR))
 
 from directory_icons import choose_icon_href, decode_data_uri, extract_icon_links, sniff_image_type
+import directory_server
 from directory_server import make_server, render_pwa_icon_png
 from directory_store import DirectoryError, DirectoryStore, read_tailscale_serve_config
 import personal_applications
@@ -355,6 +357,8 @@ class DirectoryServerTests(unittest.TestCase):
                 pass
 
             def do_GET(self):
+                if self.path == "/slow":
+                    time.sleep(1.5)
                 body = f"upstream:{self.path}".encode("utf-8")
                 self.send_response(200)
                 self.send_header("Content-Type", "text/plain")
@@ -469,6 +473,22 @@ class DirectoryServerTests(unittest.TestCase):
         )
         self.assertEqual(exit_code, 0)
         self.assertIsNotNone(self.store.resolve_site_file("cli-app", "index.html"))
+
+    def test_reverse_proxy_reports_slow_upstream_as_timeout(self):
+        original = directory_server.UPSTREAM_TIMEOUT_SECONDS
+        directory_server.UPSTREAM_TIMEOUT_SECONDS = 0.5
+        try:
+            status, body, _ = http_request(f"{self.base}/proxy/backend-tool/slow")
+        finally:
+            directory_server.UPSTREAM_TIMEOUT_SECONDS = original
+        self.assertEqual(status, 504)
+        self.assertIn(b"did not respond within", body)
+
+        self.upstream.shutdown()
+        self.upstream.server_close()
+        status, body, _ = http_request(f"{self.base}/proxy/backend-tool/hello")
+        self.assertEqual(status, 502)
+        self.assertIn(b"unreachable", body)
 
 
 if __name__ == "__main__":

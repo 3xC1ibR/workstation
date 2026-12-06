@@ -1,7 +1,7 @@
 "use strict";
 // Navigation for a report served by the Status service: version history, unified triage, and the operation's asks.
 (() => {
-  const {make, shortDate, discussLink, createChoices, createLine, createSnooze, request, measure, localizeTimes, sendItemMessage} = window.StatusControls;
+  const {make, reviewButton, shortDate, discussLink, createChoices, createLine, createSnooze, request, measure, localizeTimes, sendItemMessage} = window.StatusControls;
   const configuration = JSON.parse(document.getElementById("status-configuration").textContent);
   localizeTimes();
   measure({type: "item_open", view: "operation", item_kind: "operation", item: configuration.report});
@@ -19,7 +19,7 @@
       return "Accepted" + detail;
     }
     if (record.type === "answered") return "Answered";
-    if (record.type === "absorbed") return "Absorbed";
+    if (record.type === "absorbed") return "Done";
     if (record.type === "waiting") return "Waiting on agent";
     if (record.type === "later") return "Saved for later";
     if (record.type === "snoozed") return `Snoozed until ${shortDate(record.snooze_until)}`;
@@ -151,8 +151,9 @@
       if (triage.note) outcome.append(make("p", (triage.type === "answered" ? "Your response: " : "Your note: ") + triage.note, "note text"));
       const quiet = make("div", null, "response-quiet");
       if (["later", "snoozed", "waiting"].includes(triage.type)) {
-        const abs = make("button", "Absorb", "quiet"); abs.type = "button"; abs.disabled = busy; abs.onclick = () => applyTriage("absorb");
-        quiet.append(abs);
+        const done = reviewButton("Mark done", "quiet");
+        done.disabled = busy; done.onclick = () => applyTriage("absorb");
+        quiet.append(done);
       }
       const reop = make("button", "Reopen", "quiet"); reop.type = "button"; reop.disabled = busy; reop.onclick = () => applyTriage("reopen");
       quiet.append(reop);
@@ -213,8 +214,8 @@
         holdBtn.onclick = sendAndHoldOperation;
         buttons.append(holdBtn);
       }
-      const addQuiet = (label, fn) => { const b = make("button", label, "quiet"); b.type = "button"; b.disabled = busy; b.onclick = fn; quiet.append(b); };
-      addQuiet("Absorb", () => applyTriage("absorb"));
+      const addQuiet = (label, fn) => { const b = reviewButton(label, "quiet"); b.disabled = busy; b.onclick = fn; quiet.append(b); };
+      addQuiet("Mark done", () => applyTriage("absorb"));
       addQuiet("Later", () => applyTriage("later"));
       quiet.append(createSnooze(until => applyTriage("snooze", {snooze_until: until}), busy));
       addQuiet("Dismiss", () => applyTriage("dismiss"));
@@ -236,8 +237,8 @@
     triageBar.hidden = false;
     const nodes = [];
     const add = (label, handler, title) => {
-      const button = make("button", label, "quiet");
-      button.type = "button"; button.disabled = busy;
+      const button = reviewButton(label, "quiet");
+      button.disabled = busy;
       if (title) button.title = title;
       button.onclick = handler;
       nodes.push(button);
@@ -247,14 +248,14 @@
       const status = make("span", triageLabel(triage), cls);
       nodes.push(status);
       if (triage.type === "later" || triage.type === "snoozed" || triage.type === "waiting") {
-        add("Absorb", () => applyTriage("absorb"), "Mark useful work done without negative signal");
+        add("Mark done", () => applyTriage("absorb"));
       }
       add("Reopen", () => applyTriage("reopen"), "Return this operation to Open");
     } else {
-      add("Absorb", () => applyTriage("absorb"), "Mark useful work done without negative signal");
+      add("Mark done", () => applyTriage("absorb"));
       add("Later", () => applyTriage("later"), "Move to Later reading list");
       nodes.push(createSnooze(until => applyTriage("snooze", {snooze_until: until}), busy));
-      add("Dismiss", () => applyTriage("dismiss"), "Hide from Open until next version (negative signal)");
+      add("Dismiss", () => applyTriage("dismiss"));
     }
     if (triageError && !primaryDecision) nodes.push(make("span", triageError, "failure-text"));
     triageBar.replaceChildren(...nodes);
@@ -268,11 +269,22 @@
   const section = document.getElementById("operation-asks");
   function showAsks(fresh = false) {
     return request("/api/operations/" + configuration.operation + (fresh ? "?fresh=asks" : "")).then(({asks, public_url}) => {
-      section.hidden = !asks.available || !asks.asks.length;
+      const related = [...asks.asks, ...(asks.history || [])];
+      section.hidden = !asks.available || !related.length;
       if (section.hidden) return;
       const list = make("ol", null, "rows");
-      for (const ask of asks.asks) list.append(window.StatusAsks.createAskRow(ask, {changed: () => showAsks(true), publicUrl: public_url, within: "operation"}));
-      const heading = make("h2", "Needs you "); heading.append(make("span", String(asks.asks.length), "count"));
+      for (const ask of related) {
+        if (!ask.status || ask.status === "open") {
+          list.append(window.StatusAsks.createAskRow(ask, {changed: () => showAsks(true), publicUrl: public_url, within: "operation",
+                                                     currentPath: "/operations/" + configuration.operation}));
+        } else {
+          const row = make("li"), link = make("a", ask.title);
+          link.href = ask.thread_link;
+          row.append(ask.status[0].toUpperCase() + ask.status.slice(1) + " · ", link);
+          list.append(row);
+        }
+      }
+      const heading = make("h2", "Related asks "); heading.append(make("span", String(related.length), "count"));
       section.replaceChildren(heading, list);
       window.StatusControls.fitTitles(section);
     }).catch(() => {});
