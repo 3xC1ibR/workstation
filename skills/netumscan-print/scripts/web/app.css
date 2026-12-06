@@ -15,7 +15,7 @@
   --button-edge: #242424;
   --button-ink: #ffffff;
   --disabled: #e2e2e2;
-  --disabled-ink: #686868;
+  --disabled-ink: #a3a3a3;
   --ui: -apple-system, system-ui, "Helvetica Neue", sans-serif;
   --cute: "Chalkboard SE", "Comic Sans MS", "Marker Felt", cursive;
   --typewriter: "American Typewriter", "Courier New", Courier, monospace;
@@ -40,7 +40,7 @@
   --paper-width: 320px;
   --thumbnail: 28px;
   --dot: 6px;
-  --note-min: max(4.2em, 18vh);
+  --note-min: 4.2em;
   --picture-button: 124px;
   --dock-thumbnail: 24px;
   --dot-ring: 1.5px;
@@ -61,10 +61,10 @@
     --paper-edge: #d1d1d1;
     --danger: #f2aaa4;
     --button: #545454;
-    --button-edge: #545454;
+    --button-edge: #808080;
     --button-ink: #fafafa;
     --disabled: #262626;
-    --disabled-ink: #959595;
+    --disabled-ink: #6a6a6a;
   }
 }
 * { box-sizing: border-box; }
@@ -172,7 +172,6 @@ svg { width: var(--symbol); height: var(--symbol); fill: none; stroke: currentCo
   display: flex; align-items: center; gap: var(--related); width: 100%; min-height: var(--row); text-align: start;
 }
 .snippet { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.snippet.untitled { color: var(--ink-2); }
 .recent-picture { display: inline-flex; align-items: center; justify-content: center; flex: none; margin-inline-start: auto;
   width: var(--thumbnail); height: var(--thumbnail); color: var(--ink-3); }
 .recent-picture svg { width: var(--inset); height: var(--inset); }
