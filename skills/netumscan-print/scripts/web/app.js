@@ -52,8 +52,6 @@ const pictureInput = element("picture-input");
 const pictureSettings = element("picture-settings");
 const thumbnail = element("thumbnail");
 const removePictureButton = element("remove-picture");
-const pictureButton = element("picture-button");
-const pictureMenu = element("picture-menu");
 const darkerButton = element("darker");
 const lighterButton = element("lighter");
 const checklistButton = element("checklist");
@@ -543,12 +541,9 @@ function showPicture() {
   pictureSettings.hidden = !picture;
   thumbnail.hidden = !picture;
   composer.classList.toggle("with-picture", Boolean(picture));
-  setPictureMenu(false);
-  pictureButton.setAttribute("aria-label", picture ? "Picture options" : "Add a picture");
-  if (picture) pictureButton.setAttribute("aria-haspopup", "menu");
-  else { pictureButton.removeAttribute("aria-haspopup"); pictureButton.removeAttribute("aria-expanded"); }
+  pictureInput.setAttribute("aria-label", picture ? "Replace picture" : "Add a picture");
+  element("attachment-label").textContent = picture ? "Replace" : "Picture";
   note.placeholder = picture ? "Add a caption…" : "Write a note…";
-  fitNote(); // a caption field starts at one line; a note field at three
   if (!picture) { thumbnail.removeAttribute("src"); return; }
   const step = BRIGHTNESS_LEVELS.indexOf(picture.brightness);
   element("brightness-value").textContent = `${step + 1} of ${BRIGHTNESS_LEVELS.length}`;
@@ -693,7 +688,7 @@ function update() {
   let message = { text: summary.text, tone: summary.tone };
   if (notice) message = { text: notice.message, tone: notice.state === "printed" ? "printed" : notice.tone };
   else if (tooLong) message = { text: `Too long for one print (${describeLength(rendered.mm)})`, tone: "error" };
-  else if (!rendered && summary.text === "Ready") message.text = "Ready · add a note or picture";
+  else if (!rendered && summary.text === "Ready") message.text = "Printer ready";
   else if (rendered && !summary.tone) message.text += ` · ${describeLength(rendered.mm)}`;
   line.textContent = message.text;
   line.dataset.tone = message.tone || "";
@@ -867,6 +862,7 @@ function renderRecent() {
     const snippet = document.createElement("span");
     snippet.className = "snippet";
     snippet.textContent = snippetOf(entry);
+    if (entry.picture && !entry.text.trim()) snippet.classList.add("untitled");
     button.append(snippet);
     if (entry.picture) {
       const holder = document.createElement("span");
@@ -976,24 +972,7 @@ pictureInput.addEventListener("change", () => {
   pictureInput.value = "";
   attachPicture(file);
 });
-// With no picture, the dock button opens the picker. With one, it opens a menu: Replace or Remove.
-function setPictureMenu(open) {
-  pictureMenu.hidden = !open;
-  if (picture) pictureButton.setAttribute("aria-expanded", String(open));
-}
-pictureButton.addEventListener("click", () => {
-  if (!picture) { pictureInput.click(); return; }
-  setPictureMenu(pictureMenu.hidden);
-  if (!pictureMenu.hidden) pictureMenu.querySelector("button").focus();
-});
-element("replace-picture").addEventListener("click", () => { setPictureMenu(false); pictureInput.click(); });
-removePictureButton.addEventListener("click", () => { setPictureMenu(false); removePicture(); pictureButton.focus(); });
-element("picture-control").addEventListener("keydown", (event) => {
-  if (event.key === "Escape" && !pictureMenu.hidden) { setPictureMenu(false); pictureButton.focus(); }
-});
-document.addEventListener("click", (event) => {
-  if (!pictureMenu.hidden && !element("picture-control").contains(event.target)) setPictureMenu(false);
-});
+removePictureButton.addEventListener("click", removePicture);
 darkerButton.addEventListener("click", () => changePicture({ brightness: Math.max(BRIGHTNESS_LEVELS[0], picture.brightness - 1) }));
 lighterButton.addEventListener("click", () => changePicture({ brightness: Math.min(BRIGHTNESS_LEVELS.at(-1), picture.brightness + 1) }));
 checklistButton.addEventListener("click", toggleChecklist);

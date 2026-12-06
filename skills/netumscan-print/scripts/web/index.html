@@ -75,6 +75,9 @@
               <button type="button" id="lighter" aria-label="Lighter"><svg viewBox="0 0 20 20" aria-hidden="true"><path d="M5 10h10M10 5v10"/></svg></button>
             </div>
           </div>
+          <button class="remove-picture" id="remove-picture" type="button">
+            <svg viewBox="0 0 20 20" aria-hidden="true"><path d="M4 5.5h12M8 5.5V3.8h4v1.7M5.7 6l.6 10h7.4l.6-10M8.5 8.5v5M11.5 8.5v5"/></svg>Remove picture
+          </button>
         </div>
       </section>
     </form>
@@ -89,18 +92,12 @@
     <div class="dock-inner">
       <p class="line" id="line" role="status" aria-live="polite">Checking the printer…</p>
       <div class="dock-actions">
-        <input class="visually-hidden" id="picture-input" type="file" accept="image/*" tabindex="-1" aria-hidden="true">
-        <div class="picture-control" id="picture-control">
-          <button class="picture-button" id="picture-button" type="button" aria-label="Add a picture">
-            <svg viewBox="0 0 20 20" aria-hidden="true"><rect x="2.5" y="4" width="15" height="12" rx="2"/><circle cx="7" cy="8.5" r="1.4"/><path d="M2.5 14l4-3.8 3.4 3 2.6-2.2 5 4.3"/></svg>
-            <img class="thumbnail" id="thumbnail" alt="" hidden>
-            <span aria-hidden="true">Picture</span>
-          </button>
-          <div class="picture-menu" id="picture-menu" role="menu" aria-label="Picture" hidden>
-            <button type="button" role="menuitem" id="replace-picture">Replace picture</button>
-            <button type="button" role="menuitem" id="remove-picture">Remove picture</button>
-          </div>
-        </div>
+        <label class="picture-button" id="picture-button">
+          <input class="file-input" id="picture-input" type="file" accept="image/*" aria-label="Add a picture">
+          <svg viewBox="0 0 20 20" aria-hidden="true"><rect x="2.5" y="4" width="15" height="12" rx="2"/><circle cx="7" cy="8.5" r="1.4"/><path d="M2.5 14l4-3.8 3.4 3 2.6-2.2 5 4.3"/></svg>
+          <img class="thumbnail" id="thumbnail" alt="" hidden>
+          <span id="attachment-label" aria-hidden="true">Picture</span>
+        </label>
         <button class="print" id="print" type="button" disabled><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M7 8V3.5h10V8M7 17H4.5A1.5 1.5 0 0 1 3 15.5v-6A1.5 1.5 0 0 1 4.5 8h15A1.5 1.5 0 0 1 21 9.5v6a1.5 1.5 0 0 1-1.5 1.5H17"/><path d="M7 14h10v6.5H7zM17.5 11h.5"/></svg><span id="print-label">Print</span></button>
       </div>
     </div>
