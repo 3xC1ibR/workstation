@@ -73,6 +73,22 @@ class ApplicationCheckTests(unittest.TestCase):
         application_check.check_runtime(report, state, self.app, [], [])
         self.assertEqual(report.status, "PASS")
 
+    def test_feedback_inheritance_does_not_mask_missing_direct_integration(self):
+        state = machine({}, {})
+        state.registry["applications"] = {"example": {"kind": "hosted_static"}, "direct": {"kind": "external_service"}}
+        self.git("init", "-q")
+        report = ApplicationReport("example", str(self.app), launcher_ids=["example"])
+        application_check.check_feedback(report, state, self.app)
+        self.assertEqual(report.status, "PASS")
+        report = ApplicationReport("example", str(self.app), launcher_ids=["example", "direct"])
+        application_check.check_feedback(report, state, self.app)
+        self.assertEqual(report.status, "FAIL")
+        self.write("index.html", '<script src="https://hub.test/sdk/feedback.js" data-application="example"></script>')
+        self.git("add", "index.html")
+        report = ApplicationReport("example", str(self.app), launcher_ids=["example", "direct"])
+        application_check.check_feedback(report, state, self.app)
+        self.assertEqual(report.status, "PASS")
+
     def test_runtime_rejects_built_in_python(self):
         state = machine({}, {})
         job = {"label": "com.example.server", "program": "/usr/bin/python3"}

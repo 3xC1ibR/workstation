@@ -17,7 +17,9 @@ def handle_feedback(handler, store, public):
     origin = handler.headers.get("Origin")
     # Local agent reads use the CLI. Browser writes require an approved app origin.
     local = not origin and handler.headers.get("Host") in handler.local_hosts()
-    if not local and (not origin or not trusted_notification_origin(origin, public)):
+    same_origin_read = (not origin and handler.command in ("GET", "HEAD")
+                        and handler.headers.get("Sec-Fetch-Site") == "same-origin")
+    if not local and not same_origin_read and (not origin or not trusted_notification_origin(origin, public)):
         handler.close_connection = True
         handler.send_payload(403, {"error": "Open feedback from one of your applications."})
         return True

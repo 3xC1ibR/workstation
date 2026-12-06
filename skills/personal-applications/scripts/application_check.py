@@ -507,7 +507,10 @@ def check_feedback(report: ApplicationReport, state: MachineState, directory: Pa
     # Search tracked source only: a built artifact or copied SDK is not an integration.
     code, matches = run("git", "-C", str(directory), "grep", "-l", "-E",
                         r"sdk/feedback\.js|/feedback\?application=", "--", "*.html", "*.py", "*.swift", "*.js", "*.mjs", "*.ts", "*.tsx")
-    if code == 0 and matches:
+    sources = [path for path in matches.splitlines() if not any(
+        part in ("tests", "test", "fixtures", "__tests__") or part.startswith("test_")
+        for part in Path(path).parts)]
+    if code == 0 and sources:
         report.add("feedback", "PASS", "shared feedback entry in application source")
     elif automatic and not direct:
         report.add("feedback", "PASS", "shared feedback is attached by the application host")

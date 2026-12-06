@@ -43,7 +43,10 @@
     link.rel = "noopener";
     link.setAttribute("aria-label", "Report a bug or request a feature");
     link.title = "Report a bug or request a feature";
-    link.addEventListener("click", () => { link.href = feedbackURL(); });
+    link.addEventListener("click", (event) => { event.stopPropagation(); link.href = feedbackURL(); });
+    for (const type of ["pointerdown", "pointerup", "touchstart", "touchend"]) {
+      link.addEventListener(type, event => event.stopPropagation(), {passive: true});
+    }
     shadow.append(tokens, style, link);
     document.body.append(control);
   }

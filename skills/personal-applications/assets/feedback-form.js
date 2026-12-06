@@ -13,7 +13,9 @@
   let sending = false;
   let context = {page_url: params.get("page") || "", page_title: (params.get("title") || "").slice(0, 300),
     user_agent: navigator.userAgent, viewport: params.get("viewport") || `${innerWidth}×${innerHeight}`};
-  document.getElementById("feedback-application").textContent = application;
+  const applicationNames = {launcher: "Applications", "personal-applications": "Applications", ramble: "Ramble", "touch-puck": "TouchPuck"};
+  document.getElementById("feedback-application").textContent = params.get("title") || applicationNames[application] ||
+    application.replace(/^tailnet:/, "").split("-").map(word => word.charAt(0).toUpperCase() + word.slice(1)).join(" ");
   function saveDraft() {
     try { localStorage.setItem(key, JSON.stringify({id: identifier, kind: kind.value, message: message.value, context, pending})); } catch {}
   }
