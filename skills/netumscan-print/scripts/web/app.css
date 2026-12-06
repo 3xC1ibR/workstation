@@ -40,7 +40,10 @@
   --paper-width: 320px;
   --thumbnail: 28px;
   --dot: 6px;
-  --note-min: 4.2em;
+  --note-min: max(4.2em, 18vh);
+  --picture-button: 124px;
+  --dock-thumbnail: 24px;
+  --dot-ring: 1.5px;
   --column: 440px;
   --spread: 880px;
   --dock-space: 120px;
@@ -58,7 +61,7 @@
     --paper-edge: #d1d1d1;
     --danger: #f2aaa4;
     --button: #545454;
-    --button-edge: #808080;
+    --button-edge: #545454;
     --button-ink: #fafafa;
     --disabled: #262626;
     --disabled-ink: #959595;
@@ -106,11 +109,11 @@ textarea:focus { outline: none; }
   min-width: var(--touch); min-height: var(--touch); border-radius: var(--small-radius); color: var(--ink-2);
 }
 .format-tool { padding-inline: var(--related) var(--unit); gap: var(--unit); }
-.format-glyph { font-size: var(--editor-type); font-weight: 500; letter-spacing: -.055em; color: var(--ink); }
-.format-summary, .labelled-tool span { font-size: var(--small-type); font-weight: 500; }
+.format-glyph { font-size: var(--action-type); font-weight: 600; letter-spacing: -.04em; }
+.format-summary, .labelled-tool span { font-size: var(--body-type); font-weight: 500; }
 .chevron { width: var(--inset); height: var(--inset); transition: transform .15s; }
 .format-tool[aria-expanded="true"] .chevron { transform: rotate(180deg); }
-.labelled-tool { padding-inline: var(--related); }
+.labelled-tool { padding-inline: var(--related); margin-inline-start: var(--related); }
 .tool:active, .format-tool[aria-expanded="true"], .recent button:active { background: var(--control); }
 svg { width: var(--symbol); height: var(--symbol); fill: none; stroke: currentColor; stroke-width: 1.55; stroke-linejoin: round; stroke-linecap: round; }
 .file-input { position: absolute; inset: 0; width: 100%; height: 100%; opacity: 0; cursor: pointer; }
@@ -151,12 +154,12 @@ svg { width: var(--symbol); height: var(--symbol); fill: none; stroke: currentCo
 .stepper button:active { background: var(--selected); }
 .stepper button:disabled { color: var(--ink-3); opacity: .45; }
 .level { display: flex; gap: var(--unit); }
-.level span { flex: none; width: var(--dot); height: var(--dot); border-radius: 50%; background: var(--ink-3); opacity: .35; }
-.level span.on { background: var(--ink); opacity: 1; }
+.level span { flex: none; width: var(--dot); height: var(--dot); border-radius: 50%; border: var(--dot-ring) solid var(--ink-3); }
+.level span.on { background: var(--ink); border-color: var(--ink); }
 .remove-picture {
-  grid-column: 1 / -1; justify-self: center; display: inline-flex; align-items: center; gap: var(--related);
-  min-height: var(--touch); padding-inline: var(--inset); border-radius: var(--small-radius);
-  color: var(--ink-2); font-size: var(--small-type); font-weight: 500;
+  grid-column: 1 / -1; justify-self: start; display: inline-flex; align-items: center; gap: var(--related);
+  min-height: var(--touch); padding-inline: 0 var(--related); border-radius: var(--small-radius);
+  color: var(--ink-2); font-size: var(--body-type); font-weight: 500;
 }
 .remove-picture:active { background: var(--control); }
 .remove-picture svg { width: var(--inset); height: var(--inset); }
@@ -197,13 +200,13 @@ svg { width: var(--symbol); height: var(--symbol); fill: none; stroke: currentCo
 }
 .dock-actions { display: flex; gap: var(--related); }
 .picture-button {
-  position: relative; flex: none; display: inline-flex; align-items: center; justify-content: center; gap: var(--related);
-  min-height: var(--action-height); padding-inline: var(--inset); border-radius: var(--radius);
+  position: relative; flex: none; width: var(--picture-button); display: inline-flex; align-items: center; justify-content: center; gap: var(--related);
+  min-height: var(--action-height); padding-inline: var(--related); border-radius: var(--radius);
   background: var(--control); color: var(--ink); font-size: var(--body-type); font-weight: 600; cursor: pointer;
 }
 .picture-button:active { background: var(--selected); }
 .picture-button:has(input:focus-visible) { outline: var(--focus) solid var(--ink); outline-offset: var(--focus); }
-.thumbnail { width: var(--thumbnail); height: var(--thumbnail); border-radius: var(--unit); object-fit: cover; filter: grayscale(1); }
+.thumbnail { width: var(--dock-thumbnail); height: var(--dock-thumbnail); border-radius: var(--unit); object-fit: cover; filter: grayscale(1); }
 .picture-button:has(.thumbnail:not([hidden])) svg { display: none; }
 .print {
   flex: 1; min-width: 0;
@@ -212,7 +215,7 @@ svg { width: var(--symbol); height: var(--symbol); fill: none; stroke: currentCo
   background: var(--button); color: var(--button-ink); border: var(--hairline) solid var(--button-edge);
   font-size: var(--action-type); font-weight: 600;
 }
-.print:disabled { border-color: var(--disabled); background: var(--disabled); color: var(--disabled-ink); }
+.print:disabled { border-color: var(--rule); background: none; color: var(--disabled-ink); }
 .print:not(:disabled):active { opacity: .85; }
 .print:focus-visible { outline-offset: var(--focus); }
 @media (min-width: 720px) {

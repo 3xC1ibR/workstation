@@ -544,6 +544,7 @@ function showPicture() {
   pictureInput.setAttribute("aria-label", picture ? "Replace picture" : "Add a picture");
   element("attachment-label").textContent = picture ? "Replace" : "Picture";
   note.placeholder = picture ? "Add a caption…" : "Write a note…";
+  fitNote(); // a caption starts at one line; a note starts taller
   if (!picture) { thumbnail.removeAttribute("src"); return; }
   const step = BRIGHTNESS_LEVELS.indexOf(picture.brightness);
   element("brightness-value").textContent = `${step + 1} of ${BRIGHTNESS_LEVELS.length}`;
@@ -688,7 +689,7 @@ function update() {
   let message = { text: summary.text, tone: summary.tone };
   if (notice) message = { text: notice.message, tone: notice.state === "printed" ? "printed" : notice.tone };
   else if (tooLong) message = { text: `Too long for one print (${describeLength(rendered.mm)})`, tone: "error" };
-  else if (!rendered && summary.text === "Ready") message.text = "Printer ready";
+  else if (!rendered && summary.text === "Ready") message.text = "Ready · add a note or picture";
   else if (rendered && !summary.tone) message.text += ` · ${describeLength(rendered.mm)}`;
   line.textContent = message.text;
   line.dataset.tone = message.tone || "";
