@@ -1,6 +1,5 @@
 /* Feedback uses the directory's ivory-and-graphite tokens, isolated in a shadow root. */
 :host {
-  --feedback-clearance: 12px;
   --feedback-layer: 1000;
   --feedback-gutter: 12px;
   --feedback-touch: 44px;
@@ -17,13 +16,15 @@
 @media (prefers-color-scheme: dark) {
   :host { --feedback-canvas: #1c1c1f; --feedback-ink: #c4c4c9; --feedback-border: #55555b; --feedback-accent: #93b2fb; }
 }
-@media (max-width: 640px) { :host { --feedback-clearance: 88px; } }
 .feedback-launcher {
   box-sizing: border-box;
   position: fixed;
   z-index: var(--feedback-layer);
   right: max(var(--feedback-gutter), env(safe-area-inset-right));
-  bottom: calc(var(--feedback-clearance) + env(safe-area-inset-bottom));
+  bottom: max(
+    calc(var(--feedback-clearance, var(--feedback-gutter)) + env(safe-area-inset-bottom) + var(--feedback-viewport-offset, 0px)),
+    calc(var(--feedback-obstacle-offset, 0px) + var(--feedback-gutter))
+  );
   min-height: var(--feedback-touch);
   display: inline-flex;
   align-items: center;

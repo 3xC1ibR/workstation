@@ -60,7 +60,10 @@ Standalone web apps must include:
 
 Allow that origin in `script-src` and `style-src` when the app has a CSP. The SDK
 loads external styles in a shadow root and opens the shared form in a separate tab.
-Place it above any bottom navigation with `data-clearance="128px"` when needed.
+The control sits 12 px from the bottom-right corner (plus safe-area insets) and rises
+automatically above a fixed or bottom-sticky bar that occupies that corner, such as a
+phone tab bar, dock or composer. `data-clearance="40px"` sets a minimum bottom offset
+for the rare layout the measurement cannot see; it is not needed for bottom navigation.
 It supplies a 44 px target, safe-area spacing and Cmd/Ctrl+Shift+Period shortcut.
 To put feedback in an existing menu, use a normal link to
 `https://rs-macbook-pro.tailffa31c.ts.net:8447/feedback?application=your-app-slug`,

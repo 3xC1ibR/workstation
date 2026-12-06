@@ -6,3 +6,8 @@ dependencies = ["pywebpush>=2.2,<3", "cryptography>=45"]
 
 [tool.uv]
 package = false
+
+[dependency-groups]
+dev = [
+    "playwright>=1.65,<2",
+]

@@ -207,8 +207,8 @@ def attach_feedback(document, identifier):
     """Attach shared feedback at response time, including nested HTML pages."""
     if re.search(br"<script\b[^>]*\bsrc\s*=\s*[\"'][^\"']*/sdk/feedback\.js", document, re.I):
         return document
-    clearance = ' data-clearance="128px"' if identifier == "personal-applications" else ""
-    script = f'<script src="/sdk/feedback.js" data-application="{html.escape(identifier, quote=True)}"{clearance} defer></script>'.encode()
+    # The SDK measures fixed bottom bars (such as the launcher's phone dock) itself; no per-application offset.
+    script = f'<script src="/sdk/feedback.js" data-application="{html.escape(identifier, quote=True)}" defer></script>'.encode()
     end = re.search(br"</body\s*>", document, re.I)
     position = end.start() if end else len(document)
     return document[:position] + script + document[position:]

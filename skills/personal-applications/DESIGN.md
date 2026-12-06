@@ -164,9 +164,21 @@ Every application has a quiet Feedback action. Hosted and proxied documents inhe
 isolated link; standalone web apps use the same SDK and native apps use an existing menu.
 The launcher also offers Send feedback in each application's existing action menu, including
 offline applications. Feedback opens a separate page so the current work stays in place.
-Use a 44 px target, safe-area clearance and additional bottom-navigation clearance on phones;
-services with a taller dock set `data-clearance`. Nested drawing documents defer to the
+Use a 44 px target anchored 12 px from the bottom-right corner plus safe-area insets. The SDK
+rises above a fixed or bottom-sticky bar under that corner, 12 px clear of it; `data-clearance`
+sets a minimum offset. On mobile the SDK tracks the visible edge when browser controls reduce
+the space available to a fixed element. Nested drawing documents defer to the
 surrounding application's link. The shared form uses the existing directory tokens, one type
 selector and one 16 px note field. It retains drafts and retry IDs, shows saving/error/saved
 states, and confirms success only after durable acknowledgement. No counters or badges are
 added to the application chrome.
+
+### Feedback placement · 2026-12-06
+
+A fixed 88 px phone offset made the Feedback control float above the corner on every app
+without a bottom bar (user report from iPhone Safari: "it doesn't sit in the bottom corner,
+it like floats"). The control now sits in the corner by default on every viewport. The SDK
+measures what occupies the corner (`elementsFromPoint` over the control's corner box) and
+rises 12 px above a fixed or bottom-sticky layer no taller than half the viewport. Top-sticky
+headers, full-screen scrims and sheets do not move it. This replaces per-app offsets,
+including the launcher's 128 px, which also floated on desktop where the dock is a top shelf.
