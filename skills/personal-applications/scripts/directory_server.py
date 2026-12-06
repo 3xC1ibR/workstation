@@ -39,6 +39,9 @@ SERVICE_NAME = "workstation-personal-applications"
 LAUNCHD_LABEL = "com.workstation.personal-applications"
 DEFAULT_PORT = 8768
 DEFAULT_PUBLIC_PORT = 8447
+# Longest wait for a proxied application to respond. Applications whose work takes
+# longer should accept the request and let the client poll for the result.
+UPSTREAM_TIMEOUT_SECONDS = 15
 VERSION = 1
 
 DIRECTORY_CSP = (
@@ -411,7 +414,9 @@ def make_server(
                 forward_headers["Accept-Encoding"] = "identity"
             forward_headers["X-Forwarded-Prefix"] = f"/proxy/{identifier}"
 
-            connection = http.client.HTTPConnection("127.0.0.1", upstream_port, timeout=15)
+            connection = http.client.HTTPConnection(
+                "127.0.0.1", upstream_port, timeout=UPSTREAM_TIMEOUT_SECONDS
+            )
             try:
                 connection.request(method, upstream_path, body=body, headers=forward_headers)
                 upstream_response = connection.getresponse()
@@ -438,6 +443,9 @@ def make_server(
                 self.end_headers()
                 if method != "HEAD":
                     self.wfile.write(response_bytes)
+            except TimeoutError:
+                # A slow application is running; reporting it as unreachable misdirects diagnosis.
+                self.send_payload(504, {"error": f"Upstream service for '{identifier}' on port {upstream_port} did not respond within {UPSTREAM_TIMEOUT_SECONDS} seconds."})
             except (OSError, http.client.HTTPException):
                 self.send_payload(502, {"error": f"Upstream service for '{identifier}' on port {upstream_port} is unreachable."})
             finally:
