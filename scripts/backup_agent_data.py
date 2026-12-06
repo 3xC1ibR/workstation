@@ -178,16 +178,19 @@ class ExclusionPattern:
         if not base.is_absolute():
             raise ValueError(f"Exclusion base must be absolute: {base}")
         self.base, self.pattern, self.reason = base, pattern, reason
-        self.literal = base.parts
+        self.prefix = str(base).rstrip("/") + "/"
         self.globs = tuple(pattern.split("/"))
 
     def restic(self):
         return escape_glob(str(self.base)) + "/" + self.pattern
 
     def matches(self, path):
-        parts = Path(path).parts
-        count = len(self.literal)
-        return parts[:count] == self.literal and self._match_prefix(self.globs, parts[count:])
+        # A string prefix test rejects almost every path before any splitting;
+        # this runs once per file in every source tree.
+        text = os.fspath(path)
+        if not text.startswith(self.prefix):
+            return False
+        return self._match_prefix(self.globs, text[len(self.prefix):].split("/"))
 
     @classmethod
     def _match_prefix(cls, globs, parts):
@@ -266,11 +269,11 @@ def regular_files(roots, excluded=None):
             for directory, directories, files in os.walk(root, onerror=handle_walk_error, followlinks=False):
                 if excluded:
                     # Prune in place so excluded scratch trees are never traversed.
-                    directories[:] = [name for name in directories if not excluded(Path(directory) / name)]
+                    directories[:] = [name for name in directories if not excluded(os.path.join(directory, name))]
                 for name in files:
-                    path = Path(directory) / name
-                    if excluded and excluded(path):
+                    if excluded and excluded(os.path.join(directory, name)):
                         continue
+                    path = Path(directory) / name
                     try:
                         if stat.S_ISREG(path.lstat().st_mode):
                             yield path
