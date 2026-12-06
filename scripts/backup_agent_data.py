@@ -140,9 +140,12 @@ def regular_files(roots):
         if root.is_file() and not root.is_symlink():
             yield root
         elif root.is_dir() and not root.is_symlink():
-            def fail(error):
+            def handle_walk_error(error):
+                # Application workers may finish and remove a scratch directory during traversal.
+                if isinstance(error, FileNotFoundError) and Path(error.filename) != root:
+                    return
                 raise error
-            for directory, _, files in os.walk(root, onerror=fail, followlinks=False):
+            for directory, _, files in os.walk(root, onerror=handle_walk_error, followlinks=False):
                 for name in files:
                     path = Path(directory) / name
                     try:

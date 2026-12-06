@@ -52,6 +52,23 @@ class AgentDataBackupTests(unittest.TestCase):
             backup.prepare([self.source], self.state)
         self.assertFalse((self.state / "manifest.json").exists())
 
+    def test_only_disappearing_child_directories_are_skipped(self):
+        scratch = self.source / "scratch"
+        for error, fatal in (
+            (FileNotFoundError(2, "directory removed", str(scratch)), False),
+            (FileNotFoundError(2, "root removed", str(self.source)), True),
+            (PermissionError(13, "permission denied", str(scratch)), True),
+        ):
+            def walk(root, onerror, followlinks):
+                onerror(error)
+                return []
+            with self.subTest(error=error), patch.object(backup.os, "walk", walk):
+                if fatal:
+                    with self.assertRaises(type(error)):
+                        list(backup.regular_files([self.source]))
+                else:
+                    self.assertEqual(list(backup.regular_files([self.source])), [])
+
     def test_staging_inside_source_is_rejected(self):
         with self.assertRaisesRegex(RuntimeError, "outside"):
             backup.prepare([self.root], self.state)
@@ -96,7 +113,8 @@ class AgentDataBackupTests(unittest.TestCase):
         self.assertEqual(retention.configure(home, self.state), [])
 
     @unittest.skipUnless(shutil.which("restic"), "Restic is required for restore verification")
-    def test_real_restic_restore_and_previous_snapshot_survive_source_deletion(self):
+    @patch.object(backup, "application_state_roots", return_value=[])
+    def test_real_restic_restore_and_previous_snapshot_survive_source_deletion(self, _roots):
         transcript = self.source / "session.jsonl"
         transcript.write_text('{"body":"original transcript"}\n')
         (self.source / ".hidden-blob").write_bytes(b"large tool result" * 1000)
