@@ -26,7 +26,7 @@ from zoneinfo import ZoneInfo
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import print_receipt as helper  # noqa: E402
 
-VERSION = "2026-12-04.2"
+VERSION = "2026-12-05.1"
 JOB_ID_PATTERN = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{7,79}$")
 MAXIMUM_BODY_BYTES = 16 * 1024 * 1024
 TAILNET_NETWORKS = (ipaddress.ip_network("100.64.0.0/10"), ipaddress.ip_network("fd7a:115c:a1e0::/48"))

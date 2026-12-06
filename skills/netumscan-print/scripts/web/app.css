@@ -14,7 +14,6 @@
   --button: #242424;
   --button-edge: #242424;
   --button-ink: #ffffff;
-  --disabled: #e2e2e2;
   --disabled-ink: #686868;
   --ui: -apple-system, system-ui, "Helvetica Neue", sans-serif;
   --cute: "Chalkboard SE", "Comic Sans MS", "Marker Felt", cursive;
@@ -63,7 +62,6 @@
     --button: #545454;
     --button-edge: #545454;
     --button-ink: #fafafa;
-    --disabled: #262626;
     --disabled-ink: #959595;
   }
 }

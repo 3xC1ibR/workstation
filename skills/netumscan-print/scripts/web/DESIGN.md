@@ -22,17 +22,18 @@ This is a transient, single-purpose phone tool. You open it from the iPhone home
 - **Printer status:** ready, quiet hours, busy, a fault, unreachable, or this device not allowed.
 - **The line:** one line of text above the Print button, which carries every state, in this order:
   1. The last print's outcome. It stays until the note changes.
-  2. A reason the note can't print. An empty editor with a ready printer asks for a note or picture.
+  2. A reason the note can't print. An empty editor with a ready printer reads "Ready · add a note or picture".
   3. The printer status followed by the note's length, as in "Ready · 31 mm".
-  The page has no header, status dot or separate caption.
+  A successful print reads "Printed · 27 mm" in primary ink and semibold, after a check mark. Errors use `--danger`. The page has no header, status dot or separate caption.
 - **Recent:** the last 15 notes sent from this device, stored in its `localStorage` (their pictures in IndexedDB). Tapping one loads it, picture included, into the editor. It never prints directly.
 
 ## Tokens
 
 Tokens are defined in `app.css` `:root`, in a light set and a dark set. Neutrals are hue-free greys; Ronnie rejected tinted palettes. The only hue is `--danger`, used for errors only. The UI uses the system sans-serif. The typeface labels on the segmented control are set in their own faces.
 
-- `--page` is the work surface (#f2f2f2 light, #141414 dark). The composer and phone dock use `--surface` (#ffffff / #202020). Recent sits directly on the page. Paper uses `--paper` (#ffffff) with a `--paper-edge` hairline and a maximum display width of 304 px.
-- `--button`, `--button-edge` and `--button-ink` define the armed action. At night these are #545454, #808080 and #fafafa. `--disabled` is #262626 at night. Print has a 54 px minimum height.
+- `--page` is the work surface (#f2f2f2 light, #141414 dark). The composer and phone dock use `--surface` (#ffffff / #202020). Recent sits directly on the page. Paper uses `--paper` (#ffffff) with a `--paper-edge` hairline and a maximum display width of `--paper-width` (320 px).
+- `--button`, `--button-edge` and `--button-ink` define the armed action. At night these are #545454, #545454 and #fafafa: a dim fill with no bright ring, so the paper stays the only bright area. Disabled Print is an outline in `--rule` with `--disabled-ink` (#686868 light, #959595 dark), so it does not match the filled Picture button. Print and the Picture button are 54 px tall.
+- The Picture button has a fixed width (`--picture-button`, 124 px) whether it reads Picture or Replace, so Print never moves.
 - `--related`, `--inset` and `--section` define 8, 16 and 24 px spacing. The phone gutter is 20 px. The composer has a 16 px radius, the segmented controls 8 px and the paper square corners.
 - Text sizes follow the device's root size. The editor uses 1.125 rem, Print and the Recent heading 1.0625 rem, controls and history .9375 rem, and metadata .8125 rem.
 - At 720 px the workspace and history occupy separate columns in a 3:2 ratio. The dock stays aligned with the workspace. Long history titles can wrap in the side column.
@@ -42,7 +43,11 @@ Tokens are defined in `app.css` `:root`, in a light set and a dark set. Neutrals
 - The preview is the printed strip itself: a 1-bit canvas on white with straight edges, because the printer's auto-cutter makes a straight cut. It has a hairline edge, and stays white in dark mode because it is paper.
 - Labels for the typeface choices are set in that typeface.
 - In dark mode the Print button is a dark grey fill with a light label, so the paper stays the only bright area at the bedside.
-- The note field grows from one line to 30% of the viewport. A compact tool row holds text formatting, Checklist and the picture attachment. Formatting is available while editing and can be opened independently with Aa.
+- The empty note field reserves `--note-min` (the larger of 4.2 em and 18% of the viewport) and grows to 30% of the viewport. With a picture attached it shrinks to a caption line.
+- The composer's tool row holds two labelled tools: the Aa formatting disclosure, whose summary names the typeface and size ("Plain · M"), and Checklist. Typeface, size and alignment open beneath it.
+- The dock holds the line, the Picture button and Print, so the two actions that start and finish a job sit in the thumb zone. An attached picture shows as a thumbnail in the Picture button, which then reads Replace.
+- Picture settings sit under the paper they change: Style (Photo or Text) and a Brightness stepper (Darker, five marks, Lighter; the current mark is filled and the others are rings), then Remove picture, aligned left.
+- Recent rows are unboxed and share one leading edge. A picture note shows a trailing 28 px thumbnail before its time.
 
 ## Never
 
@@ -63,8 +68,5 @@ Tokens are defined in `app.css` `:root`, in a light set and a dark set. Neutrals
   - The note field now grows with its text.
 - 2026-12-04: Pictures and lists. Ronnie wants to print "anything", and a phone screenshot is the universal way to capture anything; at 576 dots an iPhone screenshot's body text stays readable. The note field became a composer with two tools (Checklist and Picture); picture settings appear only while a picture is attached.
 
-- 2026-12-04: The phone follows the physical sequence of writing, proofing on paper and printing. A sheet contains the field and tools. Paper appears immediately below and collapses completely when empty. Its picture controls show the style and signed brightness offset. Recent uses unboxed rows aligned to one leading edge. At tablet width history sits beside the working column. A persistent dock carries the outcome and Print. Dark mode distinguishes armed and disabled fills, with a lighter boundary for the armed state.
-
-### Installed editor · 2026-12-04
-
-Typeface, size and alignment share the 44-point touch target. The editor shell can reopen offline with the local draft. Readiness and job submission always consult the printer service.
+- 2026-12-04: Installed editor. Typeface, size and alignment share the 44-point touch target. The editor shell can reopen offline with the local draft. Readiness and job submission always consult the printer service.
+- 2026-12-05: Design hill climb (blind two-critic scoring, Codex and Claude; record in `/opt/projects/out/bedside-printer-climb-2026-12-04/.design/hill-climb/`). The phone now follows the physical sequence of writing, proofing on paper and printing: a composer sheet, paper immediately below that collapses completely when empty, then Recent; at tablet width Recent sits beside the working column. Formatting moved behind the Aa disclosure. Picture and Print share the dock, and picture settings sit under the paper. A round that hid Replace and Remove in a menu lost clarity and was reverted; picture actions stay in view. Scores: 7.15 at the start, 7.90 after the three-way tournament, 7.95, then 8.15. The last refinement round (shorter empty note, #808080 dark Print edge) was reverted: the critics split on both changes, which marked a plateau.
