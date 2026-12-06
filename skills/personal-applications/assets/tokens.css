@@ -54,6 +54,8 @@
   --radius-round: 999px;
 
   --page-width: 840px;
+  --feedback-width: 520px;
+  --feedback-disabled: 0.6;
   --page-inset: 32px;
   --page-top: 28px;
   --control-height: 34px;

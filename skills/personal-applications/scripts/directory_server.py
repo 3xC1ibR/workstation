@@ -23,6 +23,8 @@ from urllib.parse import parse_qs, unquote, urlsplit
 import zlib
 
 from application_notifications import NotificationStore
+from application_feedback import FeedbackStore
+from feedback_http import handle_feedback
 from notification_http import handle_notifications, trusted_notification_origin
 from notification_runtime import install_runtime
 from directory_icons import ICON_RESPONSE_CSP
@@ -55,6 +57,9 @@ VIEWER_CSP = (
 )
 
 STATIC_ASSETS = {
+    "/sdk/feedback.js": ("feedback.js", "text/javascript; charset=utf-8"),
+    "/sdk/feedback.css": ("feedback.css", "text/css; charset=utf-8"),
+    "/feedback-form.js": ("feedback-form.js", "text/javascript; charset=utf-8"),
     "/sdk/notifications.js": ("notifications.js", "text/javascript; charset=utf-8"),
     "/sdk/notification-worker.js": ("notification-worker.js", "text/javascript; charset=utf-8"),
     "/tokens.css": ("tokens.css", "text/css; charset=utf-8"),
@@ -198,6 +203,16 @@ def attach_manifest(document, prefix, identifier):
     return document[:end] + link + document[end:]
 
 
+def attach_feedback(document, identifier):
+    """Attach shared feedback at response time, including nested HTML pages."""
+    if re.search(br"<script\b[^>]*\bsrc\s*=\s*[\"'][^\"']*/sdk/feedback\.js", document, re.I):
+        return document
+    script = f'<script src="/sdk/feedback.js" data-application="{html.escape(identifier, quote=True)}" defer></script>'.encode()
+    end = re.search(br"</body\s*>", document, re.I)
+    position = end.start() if end else len(document)
+    return document[:position] + script + document[position:]
+
+
 def manifest_bytes() -> bytes:
     payload = {
         "name": "Applications",
@@ -231,6 +246,7 @@ def make_server(
     token = secrets.token_urlsafe(32)
 
     notifications = NotificationStore(store.root, public[0] if public else f"http://127.0.0.1:{port}")
+    feedback = FeedbackStore(store.root)
 
     class Handler(BaseHTTPRequestHandler):
         protocol_version = "HTTP/1.1"
@@ -284,12 +300,12 @@ def make_server(
             self.send_header("X-Content-Type-Options", "nosniff")
             self.send_header("Referrer-Policy", "no-referrer")
             resource = urlsplit(self.path).path
-            if resource.startswith(("/api/notifications/", "/sdk/")) or resource.endswith(("/notification-settings","/notifications")):
+            if resource.startswith(("/api/notifications/", "/api/feedback", "/sdk/")) or resource.endswith(("/notification-settings","/notifications", "/feedback")):
                 origin = self.headers.get("Origin", "")
                 self.send_header("Vary", "Origin")
                 if origin and trusted_notification_origin(origin, public):
                     self.send_header("Access-Control-Allow-Origin", origin)
-                    self.send_header("Access-Control-Allow-Methods", "GET, POST, PUT, DELETE, OPTIONS")
+                    self.send_header("Access-Control-Allow-Methods", "GET, POST, PUT, PATCH, DELETE, OPTIONS")
                     self.send_header("Access-Control-Allow-Headers", "Content-Type")
             if csp:
                 self.send_header("Content-Security-Policy", csp)
@@ -366,6 +382,7 @@ def make_server(
             data = file_path.read_bytes()
             if content_type.startswith("text/html"):
                 data = attach_manifest(data, "applications", identifier)
+                data = attach_feedback(data, identifier)
             # No restrictive CSP on hosted personal apps; origin isolation is enforced by port :8447.
             self.send_payload(
                 200,
@@ -431,6 +448,7 @@ def make_server(
                             and not upstream_response.getheader("Content-Encoding"))
                 if modified:
                     response_bytes = attach_manifest(response_bytes,"proxy",identifier)
+                    response_bytes = attach_feedback(response_bytes, identifier)
                 self.send_response(upstream_response.status, upstream_response.reason)
                 for key, value in upstream_response.getheaders():
                     lower = key.lower()
@@ -486,12 +504,17 @@ def make_server(
                 return
             if handle_notifications(self, notifications, public):
                 return
+            if handle_feedback(self, feedback, public):
+                return
             parsed = urlsplit(self.path)
             path = parsed.path
 
             if path == "/":
                 html_bytes = (ASSETS_DIR / "directory.html").read_bytes()
+                html_bytes = attach_feedback(html_bytes, "personal-applications")
                 self.send_payload(200, html_bytes, "text/html; charset=utf-8")
+            elif path == "/feedback":
+                self.send_payload(200, (ASSETS_DIR / "feedback.html").read_bytes(), "text/html; charset=utf-8")
             elif path in STATIC_ASSETS:
                 filename, content_type = STATIC_ASSETS[path]
                 self.send_payload(200, (ASSETS_DIR / filename).read_bytes(), content_type, cache_control="no-cache")
@@ -574,6 +597,8 @@ def make_server(
             if not self.accepted_host():
                 self.send_payload(403, {"error": "Host not allowed."})
                 return
+            if handle_feedback(self, feedback, public):
+                return
             path = urlsplit(self.path).path
             if path.startswith("/proxy/"):
                 self._serve_proxied_application("PATCH")
@@ -586,6 +611,8 @@ def make_server(
                 return
             if handle_notifications(self, notifications, public):
                 return
+            if handle_feedback(self, feedback, public):
+                return
             path = urlsplit(self.path).path
             if path.startswith("/proxy/"):
                 self._serve_proxied_application("OPTIONS")
@@ -597,6 +624,8 @@ def make_server(
                 self.send_payload(403, {"error": "Host not allowed."})
                 return
             if handle_notifications(self, notifications, public):
+                return
+            if handle_feedback(self, feedback, public):
                 return
             path = urlsplit(self.path).path
             if path.startswith("/proxy/"):

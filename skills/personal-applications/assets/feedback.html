@@ -1,0 +1,38 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="color-scheme" content="light dark">
+  <title>Send feedback</title>
+  <link rel="icon" href="/favicon.svg">
+  <link rel="stylesheet" href="/tokens.css">
+  <link rel="stylesheet" href="/sdk/feedback.css">
+  <script src="/feedback-form.js" defer></script>
+</head>
+<body class="feedback-page">
+  <main class="feedback-sheet">
+    <a class="feedback-back" href="/">Applications</a>
+    <h1>Send feedback</h1>
+    <p id="feedback-application"></p>
+    <form id="feedback-form">
+      <label for="feedback-kind">Type</label>
+      <select id="feedback-kind" name="kind">
+        <option value="bug">Bug report</option>
+        <option value="feature">Feature request</option>
+      </select>
+      <label for="feedback-message">What happened, or what would you like?</label>
+      <textarea id="feedback-message" name="message" rows="7" maxlength="12000" required></textarea>
+      <p class="feedback-hint">Your app and page address are included. Saved reports are kept for an agent to review.</p>
+      <p id="feedback-status" role="status" aria-live="polite"></p>
+      <button type="submit" id="feedback-submit">Save feedback</button>
+    </form>
+    <section id="feedback-success" hidden tabindex="-1">
+      <h2>Feedback saved</h2>
+      <p>It’s ready for an agent to review. You can close this tab and return to your app.</p>
+      <p id="feedback-reference" class="feedback-hint"></p>
+      <button type="button" id="feedback-another">Send another</button>
+    </section>
+  </main>
+</body>
+</html>

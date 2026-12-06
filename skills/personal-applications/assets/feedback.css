@@ -1,0 +1,54 @@
+/* Feedback uses the directory's ivory-and-graphite tokens, isolated in a shadow root. */
+:host {
+  --feedback-clearance: 12px;
+  --feedback-layer: 1000;
+  --feedback-gutter: 12px;
+  --feedback-touch: 44px;
+  --feedback-font: 13px;
+  --feedback-radius: 6px;
+  --feedback-rule: 1px;
+  --feedback-focus: 2px;
+  --feedback-canvas: #f6f5f1;
+  --feedback-ink: #4a4a50;
+  --feedback-border: #b4b3ad;
+  --feedback-accent: #2c56c4;
+  --feedback-family: -apple-system, BlinkMacSystemFont, "Segoe UI", system-ui, sans-serif;
+}
+@media (prefers-color-scheme: dark) {
+  :host { --feedback-canvas: #1c1c1f; --feedback-ink: #c4c4c9; --feedback-border: #55555b; --feedback-accent: #93b2fb; }
+}
+@media (max-width: 640px) { :host { --feedback-clearance: 88px; } }
+.feedback-launcher {
+  box-sizing: border-box;
+  position: fixed;
+  z-index: var(--feedback-layer);
+  right: max(var(--feedback-gutter), env(safe-area-inset-right));
+  bottom: calc(var(--feedback-clearance) + env(safe-area-inset-bottom));
+  min-height: var(--feedback-touch);
+  display: inline-flex;
+  align-items: center;
+  padding: 0 var(--feedback-gutter);
+  border: var(--feedback-rule) solid var(--feedback-border);
+  border-radius: var(--feedback-radius);
+  background: var(--feedback-canvas);
+  color: var(--feedback-ink);
+  font: var(--feedback-font) var(--feedback-family);
+  text-decoration: none;
+}
+.feedback-launcher:hover { text-decoration: underline; }
+.feedback-launcher:focus-visible { outline: var(--feedback-focus) solid var(--feedback-accent); outline-offset: var(--feedback-focus); }
+.feedback-page { margin: 0; background: var(--canvas); color: var(--ink); font: var(--text-row)/var(--line-normal) var(--sans); }
+.feedback-sheet { max-width: var(--feedback-width); margin: auto; padding: var(--space-6) var(--space-5); }
+.feedback-sheet h1 { font-size: var(--text-title); line-height: var(--line-tight); margin: var(--space-5) 0 var(--space-2); }
+.feedback-sheet h2 { font-size: var(--text-heading); }
+.feedback-back { color: var(--ink-secondary); display: inline-flex; align-items: center; min-height: var(--touch-height); }
+#feedback-application { color: var(--ink-secondary); margin: 0 0 var(--space-5); overflow-wrap: anywhere; }
+.feedback-sheet label { display: block; font-weight: var(--weight-medium); margin: var(--space-5) 0 var(--space-2); }
+.feedback-sheet select, .feedback-sheet textarea { box-sizing: border-box; width: 100%; min-height: var(--touch-height); border: var(--stroke) solid var(--rule-strong); border-radius: var(--radius-control); padding: var(--space-3); background: var(--surface); color: var(--ink); font: inherit; }
+.feedback-sheet textarea { resize: vertical; }
+.feedback-sheet button { min-height: var(--touch-height); padding: var(--space-2) var(--space-4); border: 0; border-radius: var(--radius-control); background: var(--action); color: var(--action-ink); font: inherit; cursor: pointer; }
+.feedback-sheet button:disabled { opacity: var(--feedback-disabled); cursor: wait; }
+.feedback-sheet :focus-visible { outline: var(--focus) solid var(--accent); outline-offset: var(--focus); }
+.feedback-hint { font-size: var(--text-meta); color: var(--ink-secondary); }
+#feedback-status { color: var(--critical); }
+[hidden] { display: none !important; }

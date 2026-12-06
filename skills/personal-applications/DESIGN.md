@@ -157,3 +157,16 @@ disables transitions.
 ### Notifications · 2026-12-04
 
 Unread count is an attribute of the application icon. The trailing bell opens the notification drawer for the whole directory. Mute belongs in the existing individual icon menu. The drawer uses the dialog surface, existing control sizes and system color scheme.
+
+### Feedback · 2026-12-05
+
+Every application has a quiet Feedback action. Hosted and proxied documents inherit a shared,
+isolated link; standalone web apps use the same SDK and native apps use an existing menu.
+The launcher also offers Send feedback in each application's existing action menu, including
+offline applications. Feedback opens a separate page so the current work stays in place.
+Use a 44 px target, safe-area clearance and additional bottom-navigation clearance on phones;
+services with a taller dock set `data-clearance`. Nested drawing documents defer to the
+surrounding application's link. The shared form uses the existing directory tokens, one type
+selector and one 16 px note field. It retains drafts and retry IDs, shows saving/error/saved
+states, and confirms success only after durable acknowledgement. No counters or badges are
+added to the application chrome.

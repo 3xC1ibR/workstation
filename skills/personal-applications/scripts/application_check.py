@@ -60,7 +60,7 @@ DATA_SUFFIXES = (
     ".wav", ".mp3", ".m4a", ".flac", ".ogg", ".opus", ".npz", ".npy", ".pkl", ".pickle",
 )
 EXCEPTIONS_FILE = "application.toml"
-CHECK_NAMES = ("repository", "service", "runtime", "health", "launcher", "data")
+CHECK_NAMES = ("repository", "service", "runtime", "health", "launcher", "feedback", "data")
 AGENT_PROCESS_PATTERN = re.compile(r"\b(codex|claude|kimi|gemini|muse|agent-coord|antigravity)\b", re.IGNORECASE)
 
 
@@ -499,6 +499,22 @@ def runtime_data_in_repository(directory: Path) -> list[str]:
     return found
 
 
+def check_feedback(report: ApplicationReport, state: MachineState, directory: Path) -> None:
+    """Hosted/proxied apps inherit capture; direct/native apps must integrate it."""
+    entries = [state.registry["applications"].get(identifier, {}) for identifier in report.launcher_ids]
+    automatic = any(entry.get("kind") in ("hosted_static", "proxied_service") for entry in entries)
+    direct = any(entry.get("kind") not in ("hosted_static", "proxied_service") for entry in entries)
+    # Search tracked source only: a built artifact or copied SDK is not an integration.
+    code, matches = run("git", "-C", str(directory), "grep", "-l", "-E",
+                        r"sdk/feedback\.js|/feedback\?application=", "--", "*.html", "*.py", "*.swift", "*.js", "*.mjs", "*.ts", "*.tsx")
+    if code == 0 and matches:
+        report.add("feedback", "PASS", "shared feedback entry in application source")
+    elif automatic and not direct:
+        report.add("feedback", "PASS", "shared feedback is attached by the application host")
+    else:
+        report.add("feedback", "FAIL", "add the shared Feedback entry (web SDK or native menu link); see personal-applications skill")
+
+
 def contains_data(path: Path, limit: int = 2000) -> bool:
     for count, file in enumerate(walk(path, depth=6)):
         if count >= limit:
@@ -541,6 +557,7 @@ def check_application(directory: Path, state: MachineState) -> ApplicationReport
     check_runtime(report, state, directory, jobs, listeners)
     check_health(report, listeners)
     check_launcher(report, state, directory, listeners)
+    check_feedback(report, state, directory)
     check_data(report, state, directory)
     exceptions, problem = recorded_exceptions(directory)
     report.apply_exceptions(exceptions)

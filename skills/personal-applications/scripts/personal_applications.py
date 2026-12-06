@@ -4,8 +4,10 @@ from __future__ import annotations
 
 import argparse
 import json
+import os
 from pathlib import Path
 import sys
+import uuid
 
 SCRIPT_DIR = Path(__file__).resolve().parent
 if str(SCRIPT_DIR) not in sys.path:
@@ -83,6 +85,32 @@ def build_parser() -> argparse.ArgumentParser:
     listing.add_argument("--application")
     listing.add_argument("--limit", type=int, default=30)
 
+    feedback = subparsers.add_parser("feedback", help="Read and process saved bug reports and feature requests.")
+    feedback_commands = feedback.add_subparsers(dest="operation", required=True)
+    feedback_list = feedback_commands.add_parser("list", help="List reports as JSON; defaults to open reports.")
+    feedback_list.add_argument("--application")
+    feedback_list.add_argument("--status", choices=("open", "claimed", "resolved", "dismissed", "all"), default="open")
+    feedback_list.add_argument("--limit", type=int, default=100)
+    feedback_list.add_argument("--json", action="store_true")
+    feedback_submit = feedback_commands.add_parser("submit")
+    feedback_submit.add_argument("application")
+    feedback_submit.add_argument("--kind", required=True, choices=("bug", "feature"))
+    feedback_submit.add_argument("--text", required=True)
+    feedback_submit.add_argument("--url", default="")
+    feedback_submit.add_argument("--idempotency-key", default=None)
+    feedback_submit.add_argument("--json", action="store_true")
+    for operation in ("show", "claim", "resolve", "dismiss"):
+        command = feedback_commands.add_parser(operation)
+        command.add_argument("identifier")
+        command.add_argument("--json", action="store_true")
+        if operation == "claim":
+            command.add_argument("--session-id", default=None)
+        if operation in ("resolve", "dismiss"):
+            command.add_argument("--note", required=True)
+        if operation == "resolve":
+            command.add_argument("--commit", default="")
+            command.add_argument("--notify", action="store_true")
+
     for svc in ("serve", "start", "install", "status"):
         sub = subparsers.add_parser(svc, help=f"{svc.capitalize()} the personal applications HTTP service.")
         sub.add_argument("--port", type=int, default=DEFAULT_PORT)
@@ -133,6 +161,29 @@ def main(argv: list[str] | None = None) -> int:
     store = DirectoryStore(root, self_port=DEFAULT_PORT)
 
     try:
+        if args.command == "feedback":
+            from application_feedback import FeedbackStore
+            feedback = FeedbackStore(root)
+            if args.operation == "list":
+                result = feedback.list(application=args.application, status=args.status, limit=args.limit)
+            elif args.operation == "show":
+                result = feedback.show(args.identifier)
+            elif args.operation == "submit":
+                result = feedback.submit(id=args.idempotency_key or str(uuid.uuid4()), application=args.application,
+                                         kind=args.kind, message=args.text, page_url=args.url)
+            elif args.operation == "claim":
+                owner = args.session_id or os.environ.get("AGENT_COORD_SESSION_ID") or os.environ.get("CODEX_THREAD_ID") or ""
+                result = feedback.update(args.identifier, status="claimed", owner=owner)
+            else:
+                result = feedback.update(args.identifier, status="resolved" if args.operation == "resolve" else "dismissed",
+                                         resolution=args.note, commit=getattr(args, "commit", ""))
+                if getattr(args, "notify", False):
+                    from application_notifications import NotificationStore
+                    NotificationStore(root, store.saved_public_url()).record(result["application_id"],
+                        "Feedback resolved", args.note, store.saved_public_url() or "", None,
+                        "feedback-resolved:" + result["id"], "low", False)
+            print(json.dumps(result, indent=2, ensure_ascii=False))
+            return 0
         if args.command in ("notify", "notifications"):
             from application_notifications import NotificationStore
             notifications = NotificationStore(root, store.saved_public_url())

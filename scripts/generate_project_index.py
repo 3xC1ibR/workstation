@@ -16,6 +16,7 @@ import json
 import os
 import plistlib
 import re
+import sqlite3
 import subprocess
 import sys
 from dataclasses import dataclass, field
@@ -397,6 +398,20 @@ def render(root: Path, entries: list[Entry], extra: dict) -> str:
         "by hand; rerun the script. Placement rules are in `/opt/projects/workstation/instructions/AGENTS.md`.",
         "",
     ]
+    feedback_path = Path(os.environ.get("PERSONAL_APPLICATIONS_HOME", str(HOME / ".local/state/personal-applications"))) / "feedback.sqlite3"
+    if feedback_path.is_file():
+        try:
+            with sqlite3.connect(feedback_path.as_uri() + "?mode=ro", uri=True) as database:
+                count = database.execute("SELECT count(*) FROM feedback_items WHERE status='open'").fetchone()[0]
+                reports = database.execute("SELECT application_id,kind,summary FROM feedback_items WHERE status='open' ORDER BY created_at LIMIT 20").fetchall()
+            lines += ["## Personal application feedback", "", f"{count} open reports. Read and claim them with `personal-applications feedback list --status open --json`.", ""]
+            if reports:
+                lines += ["| Application | Type | Summary |", "|---|---|---|"]
+                for application, kind, summary in reports:
+                    lines.append(f"| {shorten(application)} | {kind} | {shorten(summary)} |")
+                lines.append("")
+        except sqlite3.Error:
+            lines += ["Personal application feedback could not be read; inspect `personal-applications feedback list --json`.", ""]
     order = [
         "Products", "Infrastructure", *[t for _, t, _ in CONTAINERS],
         "Linked git worktrees", "Outside the layout",
