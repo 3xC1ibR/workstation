@@ -614,10 +614,27 @@ def format_human(command: str, data: Any) -> str:
             rec_type = item.get("type", "?")
             rec_id = item.get("id", "?")
             title = item.get("title") or "(untitled)"
+            meta = []
+            if item.get("record_type_key"):
+                meta.append(f"kind={item['record_type_key']}")
+            if item.get("status"):
+                meta.append(f"status={item['status']}")
+            if item.get("role"):
+                meta.append(f"role={item['role']}")
+            if item.get("author"):
+                meta.append(f"author={item['author']}")
+            ag = item.get("agreement")
+            if isinstance(ag, dict):
+                meta.append(
+                    f"agreement={ag.get('state') or 'unknown'}/{ag.get('responsibility') or 'undetermined'}"
+                )
+            if item.get("updated_at"):
+                meta.append(f"updated={str(item['updated_at'])[:10]}")
+            meta_part = f" ({', '.join(meta)})" if meta else ""
             snippet = (item.get("snippet") or "").replace("\n", " ").strip()
             if len(snippet) > 120:
                 snippet = snippet[:117] + "..."
-            line = f"[{rec_type}] {rec_id} — {title}"
+            line = f"[{rec_type}] {rec_id} — {title}{meta_part}"
             if snippet:
                 line = f"{line}\n  {snippet}"
             lines.append(line)
@@ -640,9 +657,18 @@ def format_human(command: str, data: Any) -> str:
             status = item.get("status", "?")
             rec_id = item.get("id", "?")
             title = item.get("title") or "(untitled)"
+            ag = item.get("agreement") if isinstance(item.get("agreement"), dict) else {}
+            ag_state = ag.get("state") or "unknown"
+            ag_resp = ag.get("responsibility") or "undetermined"
+            extras = [f"agreement={ag_state}/{ag_resp}"]
+            if item.get("project_name"):
+                extras.append(f"project={item['project_name']}")
+            if ag.get("source"):
+                extras.append(f"source={str(ag['source'])[:60]}")
             due = item.get("due_date")
-            due_part = f" due={due}" if due else ""
-            lines.append(f"- [{status}] {rec_id} — {title}{due_part}")
+            if due:
+                extras.append(f"due={due}")
+            lines.append(f"- [{status}] {rec_id} — {title} [{' | '.join(extras)}]")
         return "\n".join(lines)
 
     if command in ("save-note", "save-task", "save-bookmark") and isinstance(

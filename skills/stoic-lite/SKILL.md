@@ -29,6 +29,9 @@ $STOIC_IO get <record_type> <id>
 $STOIC_IO list-tasks [--status pending|in_progress|done|wont_do|all] [--project-id ID] [--limit 20]
 ```
 
+- Inspect epistemic status on every read: check `agreement.state` (`confirmed`/`suggested`/`rejected`/`unknown`) and `agreement.responsibility` (`user`/`agent`/`undetermined`) on tasks, and `author` (`user`/`agent`/`unknown`) on notes. Do not treat `suggested` or `unknown` tasks as confirmed user commitments.
+- Note that `get task` / `get note` / `get project` read `/api/search/records/{type}/{id}`, which currently omits task/project `agreement` and note `author`; prefer `list-tasks` JSON when verifying task agreement state.
+
 ### Write
 
 ```sh

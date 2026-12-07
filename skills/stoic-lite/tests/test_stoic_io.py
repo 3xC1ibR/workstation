@@ -306,6 +306,63 @@ class ReadCommandTests(unittest.TestCase):
         self.assertEqual(qs_pending["status"], ["pending"])
         self.assertEqual(qs_pending["project_id"], ["proj9"])
         self.assertIn("[pending] t1 — Ship", stoic_io.format_human(cmd, data))
+        self.assertIn("agreement=unknown/undetermined", stoic_io.format_human(cmd, data))
+
+    def test_format_human_preserves_epistemic_metadata_on_tasks_and_search(self) -> None:
+        task_text = stoic_io.format_human(
+            "list-tasks",
+            {
+                "total": 2,
+                "items": [
+                    {
+                        "id": "t_conf",
+                        "status": "pending",
+                        "title": "Confirm flight",
+                        "project_name": "Personal",
+                        "due_date": "2026-12-10",
+                        "agreement": {
+                            "state": "confirmed",
+                            "responsibility": "user",
+                            "source": "thread://123",
+                        },
+                    },
+                    {
+                        "id": "t_sug",
+                        "status": "pending",
+                        "title": "Draft proposal",
+                        "agreement": {
+                            "state": "suggested",
+                            "responsibility": "agent",
+                        },
+                    },
+                ],
+            },
+        )
+        self.assertIn("agreement=confirmed/user", task_text)
+        self.assertIn("project=Personal", task_text)
+        self.assertIn("agreement=suggested/agent", task_text)
+
+        search_text = stoic_io.format_human(
+            "search",
+            {
+                "items": [
+                    {
+                        "type": "custom_record",
+                        "id": "r1",
+                        "title": "Travel option",
+                        "record_type_key": "proactive_opportunity",
+                        "status": "proposed",
+                        "author": "agent",
+                        "updated_at": "2026-12-07T10:00:00Z",
+                        "snippet": "Conditional option",
+                    }
+                ]
+            },
+        )
+        self.assertIn("kind=proactive_opportunity", search_text)
+        self.assertIn("status=proposed", search_text)
+        self.assertIn("author=agent", search_text)
+        self.assertIn("updated=2026-12-07", search_text)
 
 
 class WriteCommandTests(unittest.TestCase):
