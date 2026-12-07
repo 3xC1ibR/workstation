@@ -1,5 +1,6 @@
 """Operations, proactive deliveries and their versions, interactive documents, links, asks, public address handling, and usage metrics."""
 from datetime import datetime, timedelta, timezone
+from functools import partial
 import hashlib
 import http.client
 import json
@@ -25,7 +26,8 @@ from document_state import DocumentStates
 import interactive_documents
 import markdown_text
 from register_status import register
-from ribbon_field_asks import AskReader, for_operation, read_asks, title_and_detail
+from ribbon_field_queue_fixture import ConversationQueue
+from ribbon_field_asks import AskReader, for_operation, queue_message, read_asks, reply_to_ask, title_and_detail
 from status_server import FEEDBACK_ORIGIN, make_server, public_address
 from status_store import ResponseConflict, StatusError, StatusReports
 from usage_events import UsageEvents, summarize
@@ -908,7 +910,10 @@ class PublicAddressTests(Workspace):
         self.assertEqual(self.request("/api/delivery-response", body, headers={**relay, "Origin": "https://other.example.ts.net"})[0], 403)
         self.assertEqual(self.request("/", headers={"Host": "other.example.ts.net"})[0], 403)
         self.assertTrue(UsageEvents(self.root).read()[0]["remote"])
-        self.assertEqual(json.loads(self.request("/health")[2])["public_url"], PUBLIC)
+        for path in ("/health", "/api/health"):
+            status, _, response = self.request(path)
+            self.assertEqual(status, 200)
+            self.assertEqual(json.loads(response)["public_url"], PUBLIC)
 
     def test_only_installation_records_the_public_address(self):
         import status_server
@@ -1256,6 +1261,30 @@ if __name__ == "__main__":
 
 class SelectionMessageTests(Workspace):
     """Selected text goes to the conversation of the agent behind the item, and an open report follows new versions."""
+
+    def test_local_message_routes_reopen_closed_quiet_conversations(self):
+        session = "review-thread"
+        queue = ConversationQueue(session)
+        ask = {"id": 7, "session_id": session, "title": "Which format?"}
+        report_id = self.register(report(), thread_id=session)
+        delivery_id = self.publish(thread_id=session)
+        transport = {"address": "http://fixture.invalid/", "opener": queue.open}
+        self.serve(ask_reader=AskReader(lambda: {"available": True, "asks": [ask]}),
+                   ask_replier=partial(reply_to_ask, **transport), message_sender=partial(queue_message, **transport))
+        for route, data in [
+            ("/api/item-message", {"kind": "report", "id": report_id, "message": "Explain the report."}),
+            ("/api/item-message", {"kind": "delivery", "id": delivery_id, "message": "Explain the delivery."}),
+            ("/api/ask-reply", {"id": 7, "text": "Use plain text."}),
+        ]:
+            with self.subTest(route=route, data=data):
+                queue.attention, queue.quiet = "archived", True
+                queue.operations.clear()
+                status, _, body = self.request(route, data)
+                self.assertEqual(status, 200, body)
+                self.assertTrue(json.loads(body)["queued"])
+                self.assertEqual(queue.operations, ["reopen", "inspect", "enqueue"])
+                self.assertEqual((queue.attention, queue.quiet), ("now", False))
+                self.assertIn(data.get("message") or data["text"], queue.messages[-1]["message"])
 
     def serve_recording(self):
         self.sent = []

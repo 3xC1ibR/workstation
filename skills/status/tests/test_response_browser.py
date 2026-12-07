@@ -24,6 +24,7 @@ from register_status import register
 from status_server import make_server
 from delivery_store import Deliveries, publish as publish_delivery
 from document_state import DocumentStates
+from ribbon_field_queue_fixture import ConversationQueue
 from ribbon_field_asks import AskReader
 from status_store import StatusError, StatusReports
 from test_responses import document
@@ -797,8 +798,9 @@ document.getElementById("copy").onclick = () => navigator.clipboard.writeText("T
         temporary = tempfile.TemporaryDirectory()
         self.addCleanup(temporary.cleanup)
         self.root, self.ribbon_field_reads, self.unexpected, self.failures = Path(temporary.name), [], [], []
+        self.asks = []
         self.server = self.serve(make_server(self.root, 0, public_url=SHARED + "/status", ask_resolver=self.refuse_resolution, ask_replier=lambda ask, text: self.refuse_resolution(ask["id"], text),
-                                             ask_reader=AskReader(lambda: {"available": True, "reason": None, "asks": []})))
+                                             ask_reader=AskReader(lambda: {"available": True, "reason": None, "asks": self.asks})))
         relay = ThreadingHTTPServer(("127.0.0.1", 0), self.relay_handler())
         encryption = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
         encryption.load_cert_chain(self.certificate, self.key)
@@ -815,6 +817,88 @@ document.getElementById("copy").onclick = () => navigator.clipboard.writeText("T
         self.page = context.new_page()
         self.page.on("pageerror", lambda error: self.failures.append(str(error)))
         self.other = publish_delivery({"title": "Other delivery", "summary": "Linked from the application."}, workspace="/project", root=self.root)
+
+    def paired_queue(self, session, *, paused=()):
+        queue = ConversationQueue(session, paused=paused)
+
+        def respond(route):
+            request = route.request
+            address = urlsplit(request.url)
+            path = address.path + ("?" + address.query if address.query else "")
+            status, result = queue.respond(request.method, path, request.headers, request.post_data_json)
+            route.fulfill(status=status, content_type="application/json", body=json.dumps(result) if result is not None else "")
+
+        self.page.route(SHARED + "/api/browser/**", respond)
+        return queue
+
+    def test_selected_passage_and_custom_responses_reopen_the_publisher(self):
+        session = "publisher"
+        queue = self.paired_queue(session)
+        doc = document()
+        del doc["response_fields"]
+        doc["decisions"] = [{"question": "Release the audit?", "recommendation": "Release", "why": "Review complete."}]
+        report = register(doc, render(doc), workspace="/project", thread_id=session, root=self.root)
+        delivery = publish_delivery({"title": "Audit", "summary": "The discrepancy was resolved."},
+                                    workspace="/project", thread_id=session, root=self.root)
+        page = self.page
+        page.goto(f"{SHARED}/status/deliveries/{delivery}")
+        page.locator("article.sheet h1").evaluate("""element => {
+            const range = document.createRange();
+            range.selectNodeContents(element);
+            getSelection().removeAllRanges();
+            getSelection().addRange(range);
+        }""")
+        panel = page.locator(".selection-panel")
+        panel.get_by_role("button", name="Explain", exact=True).click()
+        expect(panel).to_contain_text("Asked the agent to explain")
+        self.assertIn("Explain this", queue.messages[0]["message"])
+        self.assertIn("> Audit", queue.messages[0]["message"])
+
+        for path, action, outcome in [(f"deliveries/{delivery}", "Send", "Answered"),
+                                      (f"reports/{report}", "Send & Hold", "Waiting on agent")]:
+            with self.subTest(action=action):
+                queue.attention, queue.quiet = "archived", True
+                page.goto(f"{SHARED}/status/{path}")
+                page.locator(".response-note").fill("Check the audit.")
+                page.get_by_role("button", name=action, exact=True).click()
+                expect(page.locator(".response-outcome")).to_contain_text(outcome)
+                self.assertIn("Check the audit.", queue.messages[-1]["message"])
+                self.assertFalse(queue.quiet)
+        self.assertEqual(queue.operations, ["reopen", "inspect", "enqueue"] * 3)
+        self.assertEqual(self.failures, [])
+
+    def test_ask_reply_resumes_closure_and_retries_the_same_submission(self):
+        session = "asking thread/7"
+        queue = self.paired_queue(session, paused=[ConversationQueue.closure])
+        queue.reject_first_submission = True
+        self.asks.append({"id": 7, "session_id": session, "title": "Which format?", "kind": "decision",
+                          "resolutions": ["answered"], "options": [], "created_at": "2026-11-22T09:00:00Z"})
+        page = self.page
+        page.goto(SHARED + "/status/?mode=all")
+        row = page.locator("#asks .row")
+        row.locator(".ask-toggle").click()
+        row.locator(".ask-note").fill("Use plain text.")
+        row.get_by_role("button", name="Reply without resolving").click()
+        expect(page.locator("#review-notice")).to_contain_text("Replied in the conversation")
+        expect(row.locator(".ask-replied")).to_be_visible()
+        self.assertEqual(queue.operations, ["reopen", "inspect", "resume", "enqueue"])
+        self.assertEqual(queue.attempts, queue.messages * 2)
+        self.assertTrue(queue.messages[0]["requestId"].startswith("review-page-reply-"))
+        self.assertIn("Use plain text.", queue.messages[0]["message"])
+        self.assertFalse(queue.quiet)
+        self.assertEqual(self.failures, [])
+
+    def test_queue_errors_reach_the_paired_browser_before_submission(self):
+        queue = self.paired_queue("publisher", paused=[ConversationQueue.closure, "Delivery needs review."])
+        self.page.goto(f"{SHARED}/status/deliveries/{self.other}")
+        for session, reason in [("missing", "Work thread not found"), ("publisher", "Review the paused queue")]:
+            with self.subTest(session=session):
+                message = self.page.evaluate("""async session => {
+                    try { await StatusAsks.ribbonField.queueMessage(session, {message: "Explain.", requestId: "test"}); }
+                    catch (error) { return error.message; }
+                }""", session)
+                self.assertIn(reason, message)
+        self.assertEqual(queue.operations, ["reopen", "inspect"])
 
     def test_agent_content_cannot_reach_ribbon_field_and_applications_stay_inside_the_page(self):
         document = f"""<!doctype html><html><head><meta charset="utf-8"><title>Plan</title>

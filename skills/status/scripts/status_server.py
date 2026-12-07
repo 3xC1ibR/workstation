@@ -417,7 +417,7 @@ def make_server(root, port=DEFAULT_PORT, *, public_url=None, ask_reader=None, as
                 elif path in FILES:
                     self.send(200, (ASSETS / path[1:]).read_bytes(), FILES[path],
                               readers="cross-origin" if path == DOCUMENT_HELPER else "same-origin")
-                elif path == "/health":
+                elif path in {"/health", "/api/health"}:
                     self.send(200, {"service": SERVICE, "version": VERSION, "inbox": str(reports.root), "public_url": self.public_url()})
                 elif path == "/api/config":
                     self.send(200, {"token": token})

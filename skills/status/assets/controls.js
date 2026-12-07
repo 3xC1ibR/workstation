@@ -309,11 +309,7 @@
     if (!rf || rf.local) {
       return request("/api/item-message", {kind, id, message: formatted});
     }
-    if (!session) throw Error("This item has no linked Ribbon Field conversation.");
-    const {state} = await rf.connect();
-    if (state === "unpaired") throw Error("This browser is not paired with Ribbon Field. Pair it in Ribbon Field on your Mac, or send from the Mac.");
-    if (state !== "ready") throw Error("Ribbon Field is not reachable from this address. Send from the Mac.");
-    return rf.send(`/api/browser/sessions/${encodeURIComponent(session)}/queue`, {
+    return rf.queueMessage(session, {
       message: formatted,
       requestId: `review-page-${mode === "answer" ? "answer" : "hold"}-` + crypto.randomUUID(),
     });

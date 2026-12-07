@@ -26,19 +26,38 @@
     } catch { connection = {state: "elsewhere"}; }
     return connection;
   }
-  async function send(path, body, retried = false) {
+  async function ribbonRequest(path, body, headers = {}, retried = false) {
     const {state, token} = await connect();
-    if (state !== "ready") throw Error("Ribbon Field is not reachable from this page.");
+    if (state === "unpaired") throw Error("This browser is not paired with Ribbon Field. Pair it in Ribbon Field on your Mac, or send from the Mac.");
+    if (state !== "ready") throw Error("Ribbon Field is not reachable from this address. Send from the Mac.");
     let response;
     try {
-      response = await fetch(path, {method: "POST", cache: "no-store", credentials: "same-origin",
-        headers: {"Content-Type": "application/json", "X-Agent-Coord-Token": token}, body: JSON.stringify(body)});
+      response = await fetch(path, {method: body === undefined ? "GET" : "POST", cache: "no-store", credentials: "same-origin",
+        headers: {"Content-Type": "application/json", "X-Agent-Coord-Token": token, ...headers}, body: JSON.stringify(body)});
     } catch { throw Error("Could not reach Ribbon Field. Your text is still here; try again."); }
-    if (response.status === 403 && !retried) { await connect(true); return send(path, body, true); }     // Ribbon Field restarted
+    if (response.status === 403 && !retried) { await connect(true); return ribbonRequest(path, body, headers, true); }     // Ribbon Field restarted
     const result = await response.json().catch(() => ({}));
     if (response.status === 401) { connection = {state: "unpaired"}; throw Error("This browser is no longer paired with Ribbon Field."); }
     if (!response.ok) throw Error(result.error || "Ribbon Field did not accept this. Your text is still here.");
     return result;
+  }
+
+  async function queueMessage(sessionId, body) {
+    if (!sessionId) throw Error("This item has no linked Ribbon Field conversation.");
+    const id = encodeURIComponent(sessionId), session = "/api/browser/sessions/" + id;
+    await ribbonRequest("/api/browser/threads/" + id, {attention: "now", quiet: false}, {Prefer: "return=minimal"});
+    const detail = await ribbonRequest(session + "?limit=1", undefined, {"X-Agent-Coord-History-View": "recent"});
+    const rows = detail?.queuedMessages;
+    if (!Array.isArray(rows)) throw Error("Ribbon Field did not return the conversation's queue.");
+    if (rows.some(row => row.state === "paused")) {
+      // Resume affects every row. Leave failures, uncertain sends and active sends for review.
+      const closed = row => row.state === "paused" && row.error === "The thread closed. Reopen it to resume queued messages.";
+      if (!rows.every(row => row.state === "queued" || closed(row))) {
+        throw Error("Review the paused queue in Ribbon Field before sending this message.");
+      }
+      await ribbonRequest(session + "/queue", {action: "resume"});
+    }
+    return ribbonRequest(session + "/queue", body);
   }
 
   const LINK = /(https?:\/\/[^\s<>"')\]]+)/g;
@@ -153,7 +172,7 @@
         if (connection && connection.state === "local") {
           await request("/api/ask-resolution", {id: ask.id, body: payload, snooze: payload.until !== undefined});
         } else {
-          await send(payload.until === undefined ? `/api/browser/asks/${ask.id}` : `/api/browser/asks/${ask.id}/snooze`, payload);
+          await ribbonRequest(payload.until === undefined ? `/api/browser/asks/${ask.id}` : `/api/browser/asks/${ask.id}/snooze`, payload);
         }
         drafts.delete(ask.id);
         measure({type: "ask_resolution", view: "review", item_kind: "ask", item: String(ask.id), action});
@@ -202,7 +221,7 @@
         state.busy = true; state.error = ""; draw();
         try {
           if (connection && connection.state === "local") await request("/api/ask-reply", {id: ask.id, text});
-          else await send(`/api/browser/sessions/${encodeURIComponent(ask.session_id)}/queue`,
+          else await queueMessage(ask.session_id,
             {message: replyMessage(ask, text), requestId: "review-page-reply-" + crypto.randomUUID()});
           state.text = ""; state.option = undefined; state.busy = false;
           await measure({type: "ask_resolution", view: "review", item_kind: "ask", item: String(ask.id), action: "replied"});
@@ -299,5 +318,5 @@
   // True while the user is part-way through an answer, so a list refresh must not disturb it.
   const editing = () => [...drafts.values()].some(state => state.busy) || Boolean(document.activeElement?.closest?.(".ask-detail"));
   // The same way to Ribbon Field serves messages about a selection (selection_messages.js).
-  window.StatusAsks = {appendRelatedLinks, createAskRow, editing, ribbonField: {connect, send, local: LOCAL}};
+  window.StatusAsks = {appendRelatedLinks, createAskRow, editing, ribbonField: {connect, queueMessage, local: LOCAL}};
 })();

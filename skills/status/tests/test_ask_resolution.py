@@ -6,7 +6,8 @@ import urllib.error
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts"))
-from ribbon_field_asks import reply_message, reply_to_ask, resolve_ask  # noqa: E402
+from ribbon_field_queue_fixture import ConversationQueue
+from ribbon_field_asks import queue_message, reply_message, reply_to_ask, resolve_ask  # noqa: E402
 
 ADDRESS = "http://127.0.0.1:57523/"
 
@@ -59,18 +60,29 @@ class AskReplyTests(unittest.TestCase):
     ASK = {"id": 7, "session_id": "thread a/1", "title": "Which export format?"}
 
     def test_reply_is_queued_as_a_user_message_in_the_asking_conversation(self):
-        opener = RecordingOpener()
-        reply_to_ask(self.ASK, "  Neither: use Parquet.  ", address=ADDRESS, opener=opener)
-        request = opener.requests[-1]
-        self.assertTrue(request.full_url.endswith("api/browser/sessions/thread%20a%2F1/queue"))      # the conversation comes from the listing
-        self.assertEqual(request.get_header("X-agent-coord-token"), "csrf-token")
-        body = json.loads(request.data)
+        queue = ConversationQueue(self.ASK["session_id"], paused=[ConversationQueue.closure])
+        reply_to_ask(self.ASK, "  Neither: use Parquet.  ", address=ADDRESS, opener=queue.open)
+        self.assertEqual(queue.operations, ["reopen", "inspect", "resume", "enqueue"])
+        self.assertEqual(queue.rows, [{"state": "queued", "error": None}])
+        body, = queue.messages
         self.assertEqual(body["message"], reply_message(7, "Which export format?", "Neither: use Parquet."))
         self.assertIn("ask #7", body["message"])
         self.assertIn("Which export format?", body["message"])
         self.assertIn("still open", body["message"])
         self.assertTrue(body["requestId"].startswith("review-page-reply-"))
-        self.assertNotIn("asks/7", request.full_url)                 # a reply never resolves the ask
+
+    def test_missing_thread_is_reported_before_queueing(self):
+        queue = ConversationQueue("existing")
+        with self.assertRaisesRegex(ValueError, "Work thread not found"):
+            queue_message("missing", "Explain.", address=ADDRESS, opener=queue.open)
+        self.assertEqual(queue.operations, [])
+
+    def test_a_queue_with_another_pause_requires_review(self):
+        queue = ConversationQueue("existing", paused=[ConversationQueue.closure, "The server restarted."])
+        with self.assertRaisesRegex(ValueError, "Review the paused queue"):
+            queue_message("existing", "Explain.", address=ADDRESS, opener=queue.open)
+        self.assertEqual(queue.operations, ["reopen", "inspect"])
+        self.assertEqual([row["state"] for row in queue.rows], ["paused", "paused"])
 
     def test_empty_or_oversized_replies_are_refused_before_any_request(self):
         for text in ("", "   ", None, "x" * 8001):

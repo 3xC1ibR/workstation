@@ -223,9 +223,15 @@ Ribbon Field and the Status service refuse its requests.
 the words in the ask's text line to the asking conversation as a user message
 that names the ask number and title, and leaves the ask open. On the local
 address the Status service forwards it (`POST /api/ask-reply {id, text}`,
-local address only) to Ribbon Field's loopback interface,
-`POST /api/browser/sessions/<conversation>/queue`; on the tailnet address the
-page's script calls that same Ribbon Field route with the browser's pairing.
+local address only) to Ribbon Field's loopback interface. On the tailnet the
+paired browser calls Ribbon Field directly. Both paths use the same sequence
+for ask replies, selection questions and custom report or delivery responses.
+They first post `{"attention":"now","quiet":false}` to
+`/api/browser/threads/<conversation>` with `Prefer: return=minimal` to reopen
+the conversation and enable reply notifications. They read the session queue,
+resume a queue blocked solely by closure, and post the message and its
+`requestId` to `/api/browser/sessions/<conversation>/queue`. A pause requiring
+review is reported before the new message is submitted.
 Ribbon Field delivers a queued message when the conversation is idle. The ask
 then shows "Replied" until the agent resolves, replaces or withdraws it; that
 mark is read from the usage log (an `ask_resolution` event with action

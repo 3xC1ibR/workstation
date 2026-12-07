@@ -103,13 +103,7 @@
     panel.append(pending);
     try {
       if (ribbonField.local) await request("/api/item-message", {kind: item.kind, id: item.id, message: text});
-      else {
-        const {state} = await ribbonField.connect();
-        if (state === "unpaired") throw Error("This browser is not paired with Ribbon Field. Pair it in Ribbon Field on your Mac, or send from the Mac.");
-        if (state !== "ready") throw Error("Ribbon Field is not reachable from this address. Send from the Mac.");
-        await ribbonField.send(`/api/browser/sessions/${encodeURIComponent(item.session)}/queue`,
-          {message: text, requestId: "review-page-selection-" + crypto.randomUUID()});
-      }
+      else await ribbonField.queueMessage(item.session, {message: text, requestId: "review-page-selection-" + crypto.randomUUID()});
       measure({type: "item_message", view: item.view, item_kind: item.usageKind, item: item.id, action: note.trim() ? "question" : "explain"});
       const sent = status(note.trim() ? "Sent your question to the agent's conversation. " : "Asked the agent to explain. ");
       if (ribbonField.local) { const open = make("a", "Open the conversation"); open.href = item.link; sent.append(open); }

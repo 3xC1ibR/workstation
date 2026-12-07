@@ -207,23 +207,42 @@ def queue_message(session_id, message, prefix="review-page-message-", *, address
         raise ValueError(f"Write a message of at most {MESSAGE_LIMIT} characters.")
     address = address or ribbon_field_address()
     opener = opener or urllib.request.urlopen
+    thread = urllib.parse.quote(session_id, safe="")
+    session_path = "api/browser/sessions/" + thread
     body = {"message": message, "requestId": prefix + uuid.uuid4().hex}
+
+    def request(path, payload=None, *, headers=None, read_json=True):
+        req = urllib.request.Request(address + path, data=json.dumps(payload).encode() if payload is not None else None,
+                                     headers={"Content-Type": "application/json", "X-Agent-Coord-Token": token, **(headers or {})})
+        with opener(req, timeout=15) as response:
+            if read_json:
+                return json.load(response)
+
     try:
         with opener(urllib.request.Request(address + "api/browser/config"), timeout=5) as response:
             token = json.load(response)["token"]
-        request = urllib.request.Request(
-            address + "api/browser/sessions/" + urllib.parse.quote(session_id, safe="") + "/queue",
-            data=json.dumps(body).encode(), method="POST",
-            headers={"Content-Type": "application/json", "X-Agent-Coord-Token": token})
-        with opener(request, timeout=15) as response:
-            return json.load(response)
+        request("api/browser/threads/" + thread, {"attention": "now", "quiet": False},
+                headers={"Prefer": "return=minimal"}, read_json=False)
+        detail = request(session_path + "?limit=1", headers={"X-Agent-Coord-History-View": "recent"})
+        rows = detail.get("queuedMessages") if isinstance(detail, dict) else None
+        if not isinstance(rows, list):
+            raise ValueError("Ribbon Field did not return the conversation's queue.")
+        if any(row["state"] == "paused" for row in rows):
+            # Resume affects the entire queue, including failures that need review.
+            def closed(row):
+                return row["state"] == "paused" and row.get("error") == "The thread closed. Reopen it to resume queued messages."
+
+            if not all(row["state"] == "queued" or closed(row) for row in rows):
+                raise ValueError("Review the paused queue in Ribbon Field before sending this message.")
+            request(session_path + "/queue", {"action": "resume"}, read_json=False)
+        return request(session_path + "/queue", body)
     except urllib.error.HTTPError as error:
         try:
             message = json.load(error).get("error")
         except (ValueError, AttributeError):
             message = None
-        raise ValueError(message or "Ribbon Field cannot deliver a message to that conversation. Use Reply in conversation.") from error
-    except (urllib.error.URLError, TimeoutError, ConnectionError, KeyError, ValueError) as error:
+        raise ValueError(message or f"Ribbon Field cannot deliver to this conversation (HTTP {error.code}). Use Reply in conversation.") from error
+    except (urllib.error.URLError, TimeoutError, ConnectionError, KeyError, json.JSONDecodeError, UnicodeError) as error:
         raise ValueError("Could not reach Ribbon Field on this Mac. Your text is still here; try again.") from error
 
 
