@@ -5,8 +5,12 @@ from pathlib import Path
 import shutil
 import sqlite3
 import subprocess
+import io
+import os
 import sys
 import tempfile
+import textwrap
+import time
 import unittest
 from unittest.mock import patch
 
@@ -20,6 +24,37 @@ def load(name):
 
 backup = load("backup_agent_data")
 retention = load("configure_agent_retention")
+sys.path.insert(0, str(Path(__file__).parents[1] / "skills/personal-applications/scripts"))
+import application_check  # noqa: E402
+
+
+def write_database(path, body="row"):
+    path.parent.mkdir(parents=True, exist_ok=True)
+    with closing(sqlite3.connect(path)) as database:
+        database.execute("CREATE TABLE IF NOT EXISTS events (body TEXT)")
+        database.execute("INSERT INTO events VALUES (?)", (body,))
+        database.commit()
+
+
+def fake_restic(directory, lines, exit_code):
+    """An executable that prints Restic --json lines and exits with exit_code."""
+    script = directory / "fake-restic"
+    script.write_text(f"#!{sys.executable}\nimport sys\n"
+                      f"for line in {lines!r}:\n    print(line)\n"
+                      f"sys.exit({exit_code})\n")
+    script.chmod(0o755)
+    return script
+
+
+def restic_status(percent):
+    return json.dumps({"message_type": "status", "percent_done": percent, "files_done": 1, "total_files": 2})
+
+
+SUMMARY = json.dumps({"message_type": "summary", "files_new": 2, "data_added": 10, "snapshot_id": "abc123"})
+UNREADABLE = json.dumps({"message_type": "error", "error": {"message": "xattr.list: no such file or directory"},
+                         "during": "archival", "item": "/source/transcripts/live.jsonl"})
+EXIT_THREE = json.dumps({"message_type": "exit_error", "code": 3,
+                         "message": "Warning: at least one source file could not be read"})
 
 
 class AgentDataBackupTests(unittest.TestCase):
@@ -90,6 +125,280 @@ class AgentDataBackupTests(unittest.TestCase):
         with closing(sqlite3.connect(destination)) as database:
             self.assertEqual(database.execute("SELECT body FROM events").fetchone(), ("current source",))
             self.assertEqual(database.execute("SELECT count(*) FROM sqlite_master WHERE name='stale'").fetchone(), (0,))
+
+    # Staging cleanup
+
+    def failing_config(self):
+        return {"repository": str(self.root / "repository"), "password_file": str(self.root / "password"),
+                "restic": str(self.root / "missing-restic"), "sources": [str(self.source)]}
+
+    @patch.object(backup, "application_state_roots", return_value=[])
+    def test_failed_run_removes_sqlite_staging(self, _roots):
+        write_database(self.source / "history.sqlite")
+        failure = subprocess.CompletedProcess([], returncode=1)
+        with patch.object(backup.subprocess, "run", return_value=failure):
+            with self.assertRaisesRegex(RuntimeError, "could not be opened"):
+                backup.run(self.failing_config(), self.state)
+        self.assertFalse((self.state / "sqlite").exists())
+
+    @patch.object(backup, "application_state_roots", return_value=[])
+    def test_exception_during_preparation_removes_sqlite_staging(self, _roots):
+        write_database(self.source / "a.sqlite")
+        write_database(self.source / "b.sqlite")
+        original, calls = backup.snapshot_database, []
+        def snapshot_then_fail(source, destination):
+            if calls:
+                raise KeyboardInterrupt
+            calls.append(source)
+            original(source, destination)
+        with patch.object(backup, "snapshot_database", snapshot_then_fail):
+            with self.assertRaises(KeyboardInterrupt):
+                backup.run(self.failing_config(), self.state)
+        self.assertEqual(len(calls), 1)
+        self.assertFalse((self.state / "sqlite").exists())
+
+    @patch.object(backup, "application_state_roots", return_value=[])
+    def test_prepare_only_keeps_staging_and_prepare_removes_stale_staging(self, _roots):
+        stale = self.state / "sqlite/old/abandoned.sqlite"
+        stale.parent.mkdir(parents=True)
+        stale.write_bytes(b"left by a killed run")
+        write_database(self.source / "history.sqlite")
+        manifest = backup.run({"sources": [str(self.source)]}, self.state, prepare_only=True)
+        self.assertFalse(stale.exists())
+        self.assertTrue(Path(manifest["databases"][0]["snapshot"]).is_file())
+
+    # Disappearing and locked sources
+
+    def test_database_removed_before_snapshot_is_recorded_and_skipped(self):
+        kept, removed = self.source / "kept.sqlite", self.source / "scratch.sqlite"
+        write_database(kept)
+        write_database(removed)
+        original = backup.snapshot_database
+        def remove_then_snapshot(source, destination):
+            if source == removed:
+                source.unlink()
+            original(source, destination)
+        with patch.object(backup, "snapshot_database", remove_then_snapshot):
+            _, manifest = backup.prepare([self.source], self.state)
+        self.assertEqual([entry["source"] for entry in manifest["databases"]], [str(kept)])
+        self.assertEqual(manifest["vanished_databases"], [str(removed)])
+        self.assertNotIn(str(removed), (self.state / "exclusions.txt").read_text())
+
+    def test_database_removed_during_connect_is_skipped(self):
+        removed = self.source / "scratch.sqlite"
+        write_database(removed)
+        def vanish(*args, **kwargs):
+            removed.unlink()
+            raise sqlite3.OperationalError("unable to open database file")
+        with patch.object(backup.sqlite3, "connect", vanish):
+            _, manifest = backup.prepare([self.source], self.state)
+        self.assertEqual(manifest["vanished_databases"], [str(removed)])
+
+    def test_existing_database_error_still_fails(self):
+        path = self.source / "present.sqlite"
+        write_database(path)
+        with patch.object(backup.sqlite3, "connect", side_effect=sqlite3.OperationalError("disk I/O error")):
+            with self.assertRaises(sqlite3.OperationalError):
+                backup.prepare([self.source], self.state)
+
+    def test_exclusively_locked_database_is_left_to_restic(self):
+        locked, normal = self.source / "Default/DIPS", self.source / "normal.sqlite"
+        write_database(locked)
+        write_database(normal)
+        holder = subprocess.Popen([sys.executable, "-c", textwrap.dedent("""
+            import sqlite3, sys, time
+            database = sqlite3.connect(sys.argv[1], isolation_level=None)
+            database.execute("PRAGMA locking_mode=EXCLUSIVE")
+            database.execute("BEGIN EXCLUSIVE")
+            database.execute("INSERT INTO events VALUES ('held')")
+            print("locked", flush=True)
+            time.sleep(60)
+            """), str(locked)], stdout=subprocess.PIPE, text=True)
+        self.addCleanup(holder.stdout.close)
+        self.addCleanup(holder.wait)
+        self.addCleanup(holder.kill)
+        self.assertEqual(holder.stdout.readline().strip(), "locked")
+        started = time.monotonic()
+        with patch.object(backup, "SQLITE_BUSY_LIMIT_SECONDS", 1):
+            _, manifest = backup.prepare([self.source], self.state)
+        self.assertLess(time.monotonic() - started, 30)
+        self.assertEqual([entry["source"] for entry in manifest["unsnapshotted_databases"]], [str(locked)])
+        self.assertEqual([entry["source"] for entry in manifest["databases"]], [str(normal)])
+        exclusions = (self.state / "exclusions.txt").read_text().splitlines()
+        self.assertNotIn(str(locked), exclusions)
+        self.assertIn(str(normal), exclusions)
+
+    # Restic output and exit status
+
+    def run_fake_restic(self, lines, exit_code):
+        log, errors = io.StringIO(), io.StringIO()
+        script = fake_restic(self.root, lines, exit_code)
+        result = backup.run_restic_backup([str(script)], os.environ.copy(), log=log, errors=errors)
+        return result, log.getvalue(), errors.getvalue()
+
+    def test_exit_three_with_snapshot_is_completed_with_warnings(self):
+        result, log, errors = self.run_fake_restic([restic_status(0.5), UNREADABLE, SUMMARY, EXIT_THREE], 3)
+        self.assertEqual(result["snapshot_id"], "abc123")
+        self.assertEqual(result["exit_code"], 3)
+        self.assertEqual(result["warning_count"], 1)
+        self.assertEqual(result["warning_sample"], ["/source/transcripts/live.jsonl"])
+        self.assertIn("live.jsonl", errors)
+        self.assertIn('"snapshot_id": "abc123"', log)
+
+    def test_exit_three_without_snapshot_fails(self):
+        with self.assertRaisesRegex(RuntimeError, "status 3 without reporting a snapshot.*live.jsonl"):
+            self.run_fake_restic([UNREADABLE, EXIT_THREE], 3)
+        empty = json.dumps({"message_type": "summary", "snapshot_id": ""})
+        with self.assertRaisesRegex(RuntimeError, "status 3 without"):
+            self.run_fake_restic([UNREADABLE, empty, EXIT_THREE], 3)
+
+    def test_other_nonzero_exit_fails_even_with_snapshot(self):
+        for code in (1, 10, 11, 12, 130):
+            with self.subTest(code=code), self.assertRaisesRegex(RuntimeError, f"status {code}"):
+                self.run_fake_restic([SUMMARY], code)
+
+    def test_progress_records_are_throttled_and_errors_are_bounded(self):
+        lines = [restic_status(index / 1000) for index in range(1000)]
+        lines += [json.dumps({"message_type": "error", "error": {"message": "denied"}, "item": f"/f{index}"})
+                  for index in range(50)]
+        lines += ["plain diagnostic text", SUMMARY]
+        result, log, errors = self.run_fake_restic(lines, 3)
+        self.assertEqual(log.count("Restic progress"), 1)
+        self.assertNotIn('"message_type":"status"', log)
+        self.assertIn("plain diagnostic text", log)
+        self.assertEqual(result["warning_count"], 50)
+        self.assertEqual(len(result["warning_sample"]), backup.RESTIC_WARNING_SAMPLE)
+        self.assertEqual(errors.count('"message_type": "error"') + errors.count('"message_type":"error"'),
+                         backup.RESTIC_WARNING_SAMPLE)
+        self.assertIn("50 errors", errors)
+        self.assertLess(len(log) + len(errors), 6000)
+
+    # Exclusions
+
+    def test_exclusion_pattern_matches_like_restic(self):
+        pattern = backup.ExclusionPattern(self.root, "state/providers/process-*", "test")
+        self.assertTrue(pattern.matches(self.root / "state/providers/process-abc"))
+        self.assertTrue(pattern.matches(self.root / "state/providers/process-abc/pytest/x.db"))
+        self.assertFalse(pattern.matches(self.root / "state/providers/profile/conversations/a.db"))
+        self.assertFalse(pattern.matches(self.root / "state/providers/nested/process-abc"))
+        self.assertFalse(pattern.matches(self.root / "other/state/providers/process-abc"))
+        dependencies = backup.ExclusionPattern(self.root / "app", "**/node_modules", "test")
+        self.assertTrue(dependencies.matches(self.root / "app/node_modules/x.js"))
+        self.assertTrue(dependencies.matches(self.root / "app/release/node_modules/x.js"))
+        self.assertFalse(dependencies.matches(self.root / "app/node_modules_backup"))
+        bracketed = backup.ExclusionPattern(Path("/a [b]"), "scratch", "test")
+        self.assertEqual(bracketed.restic(), "/a \\[b\\]/scratch")
+        self.assertTrue(bracketed.matches(Path("/a [b]/scratch/file")))
+
+    def test_relative_patterns_are_validated(self):
+        for pattern in ["verification/*-state", "verification/*-base.sqlite*", "cache/**/blobs"]:
+            self.assertEqual(backup.validate_relative_pattern(pattern), pattern)
+        for pattern in ["", "/absolute", "*", "**", "*/x", "../outside", "a//b", "a/./b", "a\\b", "a/[!x]", 3]:
+            with self.subTest(pattern=pattern), self.assertRaises(ValueError):
+                backup.validate_relative_pattern(pattern)
+
+    def test_application_declarations_and_malformed_declarations(self):
+        applications, state_home = self.root / "apps", self.root / "home/.local/state"
+        for name, declaration in {
+            "relay": '[exceptions]\nlauncher = "Native"\n[backup]\nexclude = ["verification/*-state"]\n',
+            "broken": '[backup]\nexclude = ["*"]\n',
+            "unparsable": '[backup\n',
+            "plain": None,
+        }.items():
+            (applications / name).mkdir(parents=True)
+            (state_home / name).mkdir(parents=True)
+            if declaration:
+                (applications / name / "application.toml").write_text(declaration)
+        with patch.object(backup.Path, "home", return_value=self.root / "home"):
+            patterns, problems = backup.exclusion_patterns(applications)
+        restic = [pattern.restic() for pattern in patterns]
+        self.assertIn(str(state_home / "relay") + "/verification/*-state", restic)
+        self.assertIn(str(self.root / "home") + "/.local/state/agent-coord/providers/antigravity/process-*", restic)
+        self.assertIn(str(state_home / "plain") + "/**/node_modules", restic)
+        self.assertNotIn(str(state_home / "broken") + "/*", restic)
+        self.assertEqual(len(problems), 2)
+        self.assertTrue(all("Ignored backup exclusions" in problem for problem in problems))
+        # The checker reads only [exceptions]; a [backup] table must not produce a warning.
+        exceptions, problem = application_check.recorded_exceptions(applications / "relay")
+        self.assertEqual((exceptions, problem), ({"launcher": "Native"}, None))
+
+    def test_ephemeral_process_scratch_is_not_staged(self):
+        home = self.root / "home"
+        provider = home / ".local/state/agent-coord/providers/antigravity"
+        write_database(provider / "process-d9fh08hr/pytest-of-walle/test0/state.db")
+        write_database(provider / "process-axluxt_s/chrome-status-audit/Default/DIPS")
+        write_database(provider / "profile/antigravity-acp/conversations/conversation.db")
+        write_database(provider / "profile/antigravity-acp/conversation_summaries.db")
+        with patch.object(backup.Path, "home", return_value=home):
+            patterns, _ = backup.exclusion_patterns(self.root / "no-apps")
+        _, manifest = backup.prepare([home / ".local/state/agent-coord"], self.state, patterns)
+        staged = sorted(Path(entry["source"]).name for entry in manifest["databases"])
+        self.assertEqual(staged, ["conversation.db", "conversation_summaries.db"])
+        exclusions = (self.state / "exclusions.txt").read_text().splitlines()
+        self.assertIn(str(provider) + "/process-*", exclusions)
+        self.assertEqual(manifest["excluded_patterns"][0]["reason"], "ephemeral scratch")
+
+    # Live record compatibility
+
+    @unittest.skipUnless(shutil.which("restic"), "Restic is required for exit status verification")
+    @unittest.skipIf(os.getuid() == 0, "root can read unreadable files")
+    def test_unreadable_file_produces_completed_record_read_by_application_check(self):
+        state = self.root / "backup-state"
+        state.mkdir()
+        (self.source / "notes.txt").write_text("readable")
+        unreadable = self.source / "unreadable.jsonl"
+        unreadable.write_text("private")
+        unreadable.chmod(0)
+        self.addCleanup(unreadable.chmod, 0o600)
+        password = self.root / "password"
+        password.write_text("test encryption password")
+        (state / "config.json").write_text(json.dumps({
+            "repository": str(self.root / "repository"), "password_file": str(password),
+            "restic": shutil.which("restic"), "sources": [str(self.source)]}))
+        output, errors = io.StringIO(), io.StringIO()
+        with patch.object(backup, "application_state_roots", return_value=[]), \
+                patch.object(sys, "argv", ["backup_agent_data.py", "--state", str(state)]), \
+                patch.object(sys, "stdout", output), patch.object(sys, "stderr", errors):
+            exit_status = backup.main()
+        self.assertEqual(exit_status, 0, errors.getvalue())
+        record = json.loads((state / "last-run.json").read_text())
+        self.assertEqual(record["status"], "completed")
+        self.assertEqual(record["restic_exit_code"], 3)
+        self.assertRegex(record["snapshot_id"], "^[0-9a-f]{64}$")
+        self.assertEqual(record["warnings"]["unreadable_source_files"]["sample"], [str(unreadable)])
+        self.assertFalse((state / "sqlite").exists())
+        self.assertIn("completed with warnings", errors.getvalue())
+        with patch.object(application_check, "BACKUP_RECORD", state / "last-run.json"):
+            self.assertEqual(application_check.MachineState._backup_sources(), {str(self.source)})
+
+    @unittest.skipUnless(shutil.which("restic"), "Restic is required for exclusion verification")
+    def test_real_restic_honors_the_same_exclusions(self):
+        provider = self.source / "providers/antigravity"
+        write_database(provider / "process-old/pytest-of-walle/state.db")
+        (provider / "process-old/large.bin").write_bytes(b"scratch")
+        write_database(provider / "profile/conversations/conversation.db")
+        (self.source / "app/node_modules/package").mkdir(parents=True)
+        (self.source / "app/node_modules/package/index.js").write_text("dependency")
+        (self.source / "app/node_modules_notes.txt").write_text("kept")
+        patterns = [backup.ExclusionPattern(self.source, "providers/antigravity/process-*", "test"),
+                    backup.ExclusionPattern(self.source, "**/node_modules", "test")]
+        password = self.root / "password"
+        password.write_text("test encryption password")
+        config = {"repository": str(self.root / "repository"), "password_file": str(password),
+                  "restic": shutil.which("restic"), "sources": [str(self.source)]}
+        with patch.object(backup, "application_state_roots", return_value=[]), \
+                patch.object(backup, "exclusion_patterns", return_value=(patterns, [])):
+            manifest = backup.run(config, self.state)
+        environment = backup.restic_environment(config, self.state)
+        listing = subprocess.run([config["restic"], "ls", "--json", manifest["backup"]["snapshot_id"]],
+                                 env=environment, check=True, capture_output=True, text=True).stdout
+        paths = {json.loads(line).get("path") for line in listing.splitlines() if line.startswith("{")}
+        self.assertNotIn(str(provider / "process-old"), paths)
+        self.assertFalse(any("/process-old/" in path for path in paths if path))
+        self.assertFalse(any("/node_modules/" in path for path in paths if path))
+        self.assertIn(str(self.source / "app/node_modules_notes.txt"), paths)
+        self.assertTrue(any(path.endswith("profile/conversations/conversation.db") for path in paths if path))
+        self.assertEqual([Path(entry["source"]).name for entry in manifest["databases"]], ["conversation.db"])
 
     def test_retention_preserves_unrelated_settings_and_toml_sections(self):
         home = self.root / "home"

@@ -46,6 +46,21 @@ Keys are check names: `repository`, `service`, `runtime`, `health`, `launcher`,
 `data`. Fix the problem instead when the rule's purpose (restart survival,
 backup, findability) still applies.
 
+The nightly backup includes all of `~/.local/state/<name>/` except
+`node_modules` and `.venv`. When the application writes large disposable output
+there, such as benchmark copies of its database, declare it in the same file,
+relative to the state directory, with how to regenerate it:
+
+```toml
+[backup]
+# Frozen benchmark copies of clip_relay.sqlite3; recreate with scripts/verify.py.
+exclude = ["verification/*-base.sqlite"]
+```
+
+Each pattern starts with a literal directory name. Never exclude data that only
+exists there, including experiment results an agent would have to rerun to
+recover. See `/opt/projects/workstation/docs/agent-data-backups.md`.
+
 ## Feedback is required in every application
 
 New and existing personal apps must offer an easy-to-find, quiet **Feedback** action

@@ -41,6 +41,41 @@ not an atomic snapshot across every provider. Files created or deleted during
 the run can require the following run. Arbitrary project directories and files
 outside the listed sources are not included.
 
+A database whose source disappears between discovery and its snapshot (a
+finished worker's scratch file) is recorded in `manifest.json` as
+`vanished_databases` and skipped. A database another process keeps locked for
+120 seconds (Chromium opens its profile databases in exclusive locking mode) is
+recorded as `unsnapshotted_databases`; Restic stores its raw file and sidecars
+instead, and the run continues. Any other snapshot error still fails the run.
+
+## Exclusions
+
+Exclusions are absolute Restic patterns. The same matcher prunes SQLite staging,
+so Restic and staging always skip the same paths. `manifest.json` lists every
+pattern with its reason under `excluded_patterns`.
+
+- `~/.local/state/agent-coord/providers/antigravity/process-*`: Ribbon Field
+  creates one per Antigravity ACP process with
+  `tempfile.mkdtemp(prefix="process-")`, passes it as `TMPDIR`, and removes it
+  when the process ends (`agent_coord/antigravity.py`). Crashed processes leave
+  pytest trees, Chromium profiles and probes behind. Antigravity conversations,
+  `brain/`, skill snapshots and settings live in `providers/antigravity/profile/`
+  and remain fully included.
+- `node_modules` and `.venv` trees inside personal application data.
+- Paths a personal application declares disposable in its repository's
+  `application.toml`, relative to `~/.local/state/<name>/`:
+
+  ```toml
+  [backup]
+  # Benchmark copies of the live database; regenerate with scripts/verify.py.
+  exclude = ["verification/*-base.sqlite"]
+  ```
+
+  Each pattern must start with a literal directory name and may not contain
+  `..`, a leading `/` or a backslash. A malformed declaration is ignored and
+  reported as an `exclusion_problems` warning, so the data is backed up rather
+  than silently dropped. Remove the line to include the data again.
+
 ## Credentials and recovery
 
 Terraform in `/opt/projects/infra/walle-backups/terraform/` owns the backup IAM
@@ -78,13 +113,28 @@ launchctl print gui/$(id -u)/com.rquinonez.agent-data-backup
 ```
 
 Runtime files and private logs are under `~/.local/state/agent-data-backups/`.
-`last-run.json` records failure as failure. A nonzero Restic exit, including an
-incomplete snapshot, is not reported as success. Runs cannot overlap. Local
-SQLite staging and the Restic cache use additional disk space; no copy of the
-entire source tree is staged. SQLite staging is removed after a successful
-upload and retained after a failure for recovery. The initial inventory found
-303 SQLite databases. Historical diagnostic copies can be several gigabytes,
-so daily runs avoid a second full read for structural database audits.
+`last-run.json` records failure as failure. Restic exit status `3` means it
+saved a snapshot but could not read some source files, usually a transcript
+removed during archival. That run is `completed` only when Restic reported the
+snapshot ID; `last-run.json` then records `snapshot_id`, `restic_exit_code: 3`
+and `warnings.unreadable_source_files` with a count and up to 20 paths, and
+stderr says the run completed with warnings. Exit `3` without a snapshot ID and
+every other nonzero exit fail the run. Runs cannot overlap.
+
+Local SQLite staging and the Restic cache use additional disk space; no copy of
+the entire source tree is staged. SQLite staging is removed when the run ends,
+whether it succeeded or failed, and any staging left by a killed run is removed
+before the next one starts. The staged files are copies of live databases, so
+keeping them after a failure only consumed disk; on 2026-12-05 a retained
+9.7 GiB staging tree caused the next run to fail for lack of space.
+`--prepare-only` keeps staging for inspection.
+
+`stdout.log` receives the SQLite snapshot list, Restic's summary record and one
+Restic progress line every five minutes. Restic's per-second `status` records
+are discarded; before this change they grew the log to 49 MB. Restic error
+records go to `stderr.log`, the first 20 per run. Historical diagnostic copies
+can be several gigabytes, so daily runs avoid a second full read for structural
+database audits.
 
 ## Restore
 
