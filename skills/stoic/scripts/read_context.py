@@ -6,8 +6,10 @@ import json
 import os
 import re
 import sys
+from datetime import date
 from pathlib import Path
 from urllib.error import HTTPError, URLError
+from urllib.parse import urlsplit
 from urllib.request import HTTPRedirectHandler, Request, build_opener
 
 
@@ -70,8 +72,8 @@ def agent_token():
     return value
 
 
-def read_api(path, token=None, body=None):
-    request = Request(ORIGIN + path, data=body)
+def read_api(path, token=None, body=None, method=None):
+    request = Request(ORIGIN + path, data=body, method=method)
     if token:
         request.add_header("Authorization", "Bearer " + token)
     if body is not None:
@@ -100,10 +102,21 @@ def select_instructions(document, requested):
         if selected or not body.strip():
             visible.extend(part for part in [heading, *selected] if part)
     if requested - available:
-        visible.append("No separate instructions for " + ", ".join(sorted(requested - available)) + ".")
+        visible.append(
+            "No separate instructions for "
+            + ", ".join(sorted(requested - available))
+            + "."
+        )
     if not requested and available:
-        descriptions = [f"  {name} — {description}" for name, description in TOPICS.items() if name in available]
-        visible.append("Read applicable instructions with topic NAME [NAME ...]\n" + "\n".join(descriptions))
+        descriptions = [
+            f"  {name} — {description}"
+            for name, description in TOPICS.items()
+            if name in available
+        ]
+        visible.append(
+            "Read applicable instructions with topic NAME [NAME ...]\n"
+            + "\n".join(descriptions)
+        )
     return "\n\n".join(visible)
 
 
@@ -112,18 +125,33 @@ def display_context(bundle):
     # before displaying it. Unknown formats and fields pass through intact.
     context = bundle.get("context")
     if isinstance(context, str):
-        match = re.fullmatch(r"<context_sections>\s*(.*?)\s*</context_sections>", context, re.DOTALL)
+        match = re.fullmatch(
+            r"<context_sections>\s*(.*?)\s*</context_sections>", context, re.DOTALL
+        )
         if match:
             try:
                 sections = json.loads(match[1])
             except ValueError:
                 sections = None
             if isinstance(sections, dict):
+                retrieval = sections.get("rag_retrieval")
+                if isinstance(retrieval, str) and retrieval:
+                    try:
+                        sections["rag_retrieval"] = json.loads(retrieval)
+                    except ValueError:
+                        pass
                 memory = bundle.get("long_term_memory")
                 content = memory.get("content") if isinstance(memory, dict) else None
                 rendered = sections.get("long_term_memory")
-                if isinstance(content, str) and content and isinstance(rendered, str) and content in rendered:
-                    sections["long_term_memory"] = rendered.replace(content, "[see long_term_memory.content]", 1)
+                if (
+                    isinstance(content, str)
+                    and content
+                    and isinstance(rendered, str)
+                    and content in rendered
+                ):
+                    sections["long_term_memory"] = rendered.replace(
+                        content, "[see long_term_memory.content]", 1
+                    )
                 bundle = {**bundle, "context": sections}
     return json.dumps(bundle, ensure_ascii=False, indent=2)
 
@@ -135,33 +163,207 @@ def guide_section(guide, query):
         raise ValueError("Guide headings unavailable. Read /llms.txt directly.")
     if not query:
         return "\n".join(titles)
-    exact = [index for index, title in enumerate(titles) if query.casefold() == title.casefold()]
-    matches = exact or [index for index, title in enumerate(titles) if query.casefold() in title.casefold()]
+    exact = [
+        index
+        for index, title in enumerate(titles)
+        if query.casefold() == title.casefold()
+    ]
+    matches = exact or [
+        index
+        for index, title in enumerate(titles)
+        if query.casefold() in title.casefold()
+    ]
+    if not matches:
+        # Match ordinary plural forms and nonadjacent heading terms first.
+        def words(text):
+            return {word.rstrip("s") for word in re.findall(r"\w+", text.casefold())}
+
+        terms = words(query)
+        matches = [
+            index
+            for index, title in enumerate(titles)
+            if terms and terms <= words(title)
+        ]
+    if not matches:
+        matches = [
+            index
+            for index, heading in enumerate(headings)
+            if terms
+            and terms
+            <= words(
+                guide[
+                    heading.end() : headings[index + 1].start()
+                    if index + 1 < len(headings)
+                    else len(guide)
+                ]
+            )
+        ]
     if len(matches) != 1:
-        raise ValueError("Choose one API section:\n" + "\n".join(titles[i] for i in matches or range(len(titles))))
+        raise ValueError(
+            "Choose one API section:\n"
+            + "\n".join(titles[i] for i in matches or range(len(titles)))
+        )
     index = matches[0]
     end = headings[index + 1].start() if index + 1 < len(headings) else len(guide)
-    return guide[headings[index].start():end].strip()
+    return guide[headings[index].start() : end].strip()
+
+
+def search_arguments(command, *, optional_query=False):
+    command.add_argument("query", nargs="?" if optional_query else None)
+    command.add_argument(
+        "--from", dest="start_date", type=iso_date, metavar="YYYY-MM-DD"
+    )
+    command.add_argument("--to", dest="end_date", type=iso_date, metavar="YYYY-MM-DD")
+    command.add_argument("--detail", choices=("summary", "full_narrative"))
+
+
+def iso_date(value):
+    try:
+        if date.fromisoformat(value).isoformat() != value:
+            raise ValueError()
+    except ValueError:
+        raise argparse.ArgumentTypeError("Use a valid YYYY-MM-DD date.") from None
+    return value
+
+
+def retrieval_body(args):
+    query = (args.query or "").strip()
+    if args.command == "search" and not query:
+        raise ValueError("Search query must not be empty.")
+    if args.start_date and args.end_date and args.start_date > args.end_date:
+        raise ValueError("--from must not be after --to.")
+    body = {"query": query} if query else {}
+    if not query and (args.start_date or args.end_date or args.detail):
+        raise ValueError("Search options require a query.")
+    for name, value in (
+        ("start_date", args.start_date),
+        ("end_date", args.end_date),
+        ("detail_level", args.detail),
+    ):
+        if value:
+            if args.command == "search":
+                name = {
+                    "start_date": "time_range_start",
+                    "end_date": "time_range_end",
+                }.get(name, name)
+            body[name] = value
+    return json.dumps(body).encode("utf-8")
+
+
+def request_body(args):
+    value = sys.stdin.read() if args.data_stdin else args.json_body
+    if value is None:
+        return None
+    try:
+
+        def invalid_constant(value):
+            raise ValueError("Non-finite numbers are not valid JSON.")
+
+        json.loads(value, parse_constant=invalid_constant)
+    except ValueError as exc:
+        raise ValueError(f"Invalid JSON body: {exc}") from None
+    return value.encode("utf-8")
+
+
+class AuthenticatedAPI:
+    def __init__(self, token):
+        self.token = token
+        self.verified = False
+
+    def request(self, method, path, body=None):
+        parsed = urlsplit(path)
+        if (
+            not path.startswith("/api/")
+            or parsed.scheme
+            or parsed.netloc
+            or parsed.fragment
+            or any(character.isspace() for character in path)
+            or "\\" in path
+        ):
+            raise ValueError(
+                "Use an absolute /api/... path on Stoic, with an optional query string."
+            )
+        if method in {"POST", "PATCH", "DELETE"} and not self.verified:
+            identity = json.loads(read_api("/api/auth/web/me", self.token))
+            if not isinstance(identity, dict) or identity.get("actor") != "agent":
+                raise ValueError(
+                    "Refusing mutation: /api/auth/web/me must return actor: agent."
+                )
+            self.verified = True
+        return read_api(path, self.token, body, method=method)
+
+
+def display_response(response):
+    if not response:
+        return ""
+    try:
+        return json.dumps(json.loads(response), ensure_ascii=False, indent=2)
+    except ValueError:
+        return response
+
+
+def http_error(error):
+    hint = {
+        401: " Check the credential and sign in again if expired.",
+        403: " Check account permissions.",
+    }
+    with error:
+        body = error.read().decode("utf-8", errors="replace")
+    detail = "\n" + display_response(body) if body else ""
+    return f"Stoic returned HTTP {error.code}.{hint.get(error.code, '')}{detail}"
 
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     commands = parser.add_subparsers(dest="command", required=True)
-    commands.add_parser("start", help="read current instructions and personal context")
+    search_arguments(
+        commands.add_parser(
+            "start", help="read instructions, personal context and optional KES results"
+        ),
+        optional_query=True,
+    )
+    search_arguments(
+        commands.add_parser("search", help="search KES with source provenance")
+    )
     commands.add_parser("topic", help="read instructions for a task").add_argument(
         "topics", nargs="+", choices=TOPICS
     )
-    commands.add_parser("api", help="list or read API guide sections").add_argument("section", nargs="?")
+    commands.add_parser("api", help="list or read API guide sections").add_argument(
+        "section", nargs="?"
+    )
+    for method in ("get", "post", "patch", "delete"):
+        command = commands.add_parser(
+            method, help=f"authenticated HTTP {method.upper()} on /api/..."
+        )
+        command.add_argument("path")
+        body = command.add_mutually_exclusive_group()
+        body.add_argument("--json", dest="json_body", metavar="BODY")
+        body.add_argument("--data-stdin", action="store_true")
     args = parser.parse_args()
     if args.command == "api":
         print(guide_section(read_api("/llms.txt"), args.section))
         return
+    if args.command in {"get", "post", "patch", "delete"}:
+        body = request_body(args)
+        response = AuthenticatedAPI(agent_token()).request(
+            args.command.upper(), args.path, body
+        )
+        if response:
+            print(display_response(response))
+        return
+    if args.command in {"start", "search"}:
+        body = retrieval_body(args)
     token = agent_token()
+    if args.command == "search":
+        print(
+            display_response(read_api("/api/rag/semantic-memory-search", token, body))
+        )
+        return
     instructions = read_api(LOADING_PATH, token)
     if args.command == "topic":
         print(select_instructions(instructions, set(args.topics)))
         return
-    bundle = json.loads(read_api("/api/assistant/context", token, b"{}"))
+    bundle = json.loads(read_api("/api/assistant/context", token, body))
     print(select_instructions(instructions, set()))
     print("\nPersonal context\n" + display_context(bundle))
 
@@ -170,7 +372,6 @@ if __name__ == "__main__":
     try:
         main()
     except HTTPError as error:
-        hint = {401: " Check the credential and sign in again if expired.", 403: " Check account permissions."}
-        sys.exit(f"Stoic returned HTTP {error.code}.{hint.get(error.code, '')}")
+        sys.exit(http_error(error))
     except (OSError, URLError, ValueError) as error:
-        sys.exit(f"Stoic read failed: {error}")
+        sys.exit(f"Stoic request failed: {error}")

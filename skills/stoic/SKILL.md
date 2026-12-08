@@ -12,7 +12,7 @@ manually. Report a missing-token warning.
 Run the installed reader before the first substantive response.
 
 ```sh
-python3 ~/.agents/skills/stoic/scripts/read_context.py start
+python3 ~/.agents/skills/stoic/scripts/read_context.py start "<task or question>"
 ```
 
 Use the live account instructions, directives and personal context it returns.
@@ -21,10 +21,16 @@ identify the missing context and continue work that can proceed independently.
 The output lists topics with additional instructions. Read each applicable topic before doing that work,
 using the same command with `topic NAME [NAME ...]` in place of `start`.
 For example, a sleep retrospective uses `topic evidence sources health`.
-For API details, `api` lists the live guide headings and `api 'Toggl timers'`
-reads just that section. The public API is at https://tryblume.ai.
+`start "<task or question>"` includes KES evidence with source provenance.
+`search "<question>"` searches KES directly; both accept `--from YYYY-MM-DD`,
+`--to YYYY-MM-DD` and `--detail {summary,full_narrative}`. Bare `start` reads baseline context.
+`get|post|patch|delete /api/PATH` makes an authenticated request; use `--json 'BODY'`
+or `--data-stdin` for JSON. Mutating HTTP methods verify `actor: agent` once per invocation;
+HTTP errors include the status and response body. Do not retry an uncertain mutation blindly.
+`api` lists the live guide headings; `api 'Toggl timers'` reads a matching section.
+The public API is at https://tryblume.ai.
 
-Before writing, verify `GET /api/auth/web/me` returns `actor: agent`. Use the
+Before writing outside this CLI, verify `GET /api/auth/web/me` returns `actor: agent`. Use the
 agent Bearer token from `STOIC_API_TOKEN`, then `STOIC_API_TOKEN_FILE`, then
 `~/.config/stoic/codex-token` (0600). Keep it out of prompts, URLs and logs.
 For opt-in, fork behavior, sync status or credential renewal, see [local operations](references/local-operations.md).
