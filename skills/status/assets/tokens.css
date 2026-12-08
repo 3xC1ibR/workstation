@@ -96,3 +96,6 @@
 
 /* Refinement round 5: dense register rhythm and quiet response utilities. */
 :root { --text-gap: 2px; --phone-row-padding: 10px; --phone-ask-title-leading: 20px; --inline-code-text: .92em; }
+
+:root { --field-width: 160px; --field-height: 88px; }
+:root { --ask-number-width: 88px; }

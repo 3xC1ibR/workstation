@@ -7,6 +7,127 @@
                   accepted: "Accept", changes_requested: "Request changes", granted: "Grant", dismissed: "Dismiss"};
   const OUTCOMES = {answered: "Answered", done: "Marked done", not_done: "Marked not done", approved: "Approved", declined: "Declined",
                     accepted: "Accepted", changes_requested: "Changes requested", granted: "Granted", dismissed: "Dismissed", snoozed: "Snoozed"};
+  // The form contract is identical in Ribbon Field and Status; each host owns submission and drafts.
+  function structuredAskForm(document, fields, values = {}, {disabled = false, prefix = "ask"} = {}) {
+    const node = (tag, text, className) => {
+      const item = document.createElement(tag);
+      if (text != null) item.textContent = text;
+      if (className) item.className = className;
+      return item;
+    };
+    const element = node("div", null, "ask-fields"), controls = [], checks = [];
+    for (const [index, field] of fields.entries()) {
+      const key = field.id, kind = field.type === "bool" ? "boolean" : field.type;
+      if (!Object.hasOwn(values, key)) Object.defineProperty(values, key, {value: field.default ?? null, writable: true, enumerable: true, configurable: true});
+      const section = node("div", null, "ask-field"), label = node("label", (field.label || field.name || key) + (field.required ? " *" : ""));
+      const id = `${prefix}-field-${index}`, error = node("p", null, "ask-field-error");
+      error.id = id + "-error"; error.hidden = true; error.setAttribute("role", "alert");
+      section.dataset.fieldId = key;
+      const line = node("div", null, "ask-field-control");
+      section.append(label, line);
+      const interactive = [], refreshers = [];
+      const change = value => {
+        values[key] = value;
+        error.hidden = true;
+        for (const refresh of refreshers) refresh();
+      };
+      const register = input => {
+        input.disabled = disabled;
+        controls.push(input); interactive.push(input);
+        input.setAttribute("aria-describedby", (field.help_text ? id + "-help " : "") + id + "-error");
+        return input;
+      };
+      const button = (text, handler) => {
+        const control = register(node("button", text)); control.type = "button"; control.onclick = handler; return control;
+      };
+      const numeric = kind === "number" || kind === "rating";
+      const min = field.min ?? undefined, max = field.max ?? undefined;
+      const ranged = kind === "rating" && Number.isFinite(min) && Number.isFinite(max) && max >= min;
+      const compact = ranged && Number.isInteger(min) && Number.isInteger(max) && max >= min && max - min <= 12 && (field.step == null || field.step === 1);
+      if (compact || kind === "boolean") {
+        const group = node("div", null, "ask-field-choices"); group.id = id;
+        group.setAttribute("role", "group"); group.setAttribute("aria-label", label.textContent);
+        const options = kind === "boolean" ? [[true, "Yes"], [false, "No"]]
+          : Array.from({length: max - min + 1}, (_, offset) => [min + offset, String(min + offset)]);
+        for (const [value, text] of options) {
+          const choice = button(text, () => change(values[key] === value && !field.required ? null : value));
+          choice.setAttribute("aria-label", (field.label || field.name || key) + ": " + text);
+          refreshers.push(() => choice.setAttribute("aria-pressed", String(values[key] === value)));
+          group.append(choice);
+        }
+        line.append(group);
+      } else {
+        let input;
+        if (kind === "select") {
+          input = register(node("select"));
+          const blank = node("option", "Choose…"); blank.value = ""; input.append(blank);
+          (field.options || []).forEach((raw, position) => {
+            const option = typeof raw === "string" ? {value: raw, label: raw} : raw;
+            const item = node("option", option.label); item.value = String(position); input.append(item);
+          });
+          const optionValues = (field.options || []).map(option => typeof option === "string" ? option : option.value);
+          input.value = values[key] == null ? "" : String(optionValues.findIndex(value => value === values[key]));
+          input.onchange = () => change(input.value === "" ? null : optionValues[Number(input.value)]);
+        } else {
+          input = register(node(kind === "textarea" ? "textarea" : "input"));
+          if (kind !== "textarea") input.type = numeric ? "number" : kind;
+          if (numeric) {
+            if (min != null) input.min = String(min);
+            if (max != null) input.max = String(max);
+            input.step = String(field.step ?? "any"); input.placeholder = "Not set"; input.inputMode = "decimal";
+          }
+          input.value = values[key] == null ? "" : String(values[key]);
+          input.oninput = () => change(input.value === "" ? null : numeric ? Number(input.value) : input.value);
+        }
+        input.id = id; label.htmlFor = id; input.required = Boolean(field.required);
+        input.setAttribute("aria-label", field.label || field.name || key);
+        if (ranged) {
+          const slider = register(node("input")); slider.type = "range"; slider.min = String(min); slider.max = String(max);
+          slider.step = String(field.step ?? 1); slider.setAttribute("aria-label", label.textContent + " slider");
+          slider.oninput = () => change(Number(slider.value));
+          refreshers.push(() => {
+            slider.value = String(values[key] ?? min);
+            slider.setAttribute("aria-valuetext", values[key] == null ? "Not set" : String(values[key]) + (field.unit || ""));
+            input.value = values[key] == null ? "" : String(values[key]);
+          });
+          line.append(slider);
+        }
+        line.append(input);
+      }
+      if (field.unit) line.append(node("span", field.unit, "ask-field-unit"));
+      if (ranged && !compact && !field.required) line.append(button("Clear", () => change(null)));
+      if (field.help_text) { const help = node("p", field.help_text, "ask-field-help"); help.id = id + "-help"; section.append(help); }
+      section.append(error); element.append(section);
+      for (const refresh of refreshers) refresh();
+      checks.push(() => {
+        const value = values[key];
+        let message = field.required && (value == null || typeof value === "string" && !value.trim()) ? "Please fill in this field." : "";
+        if (!message && numeric && value != null && (!Number.isFinite(value) || (min != null && value < min) || (max != null && value > max))) {
+          message = "Enter a number" + (min != null ? " from " + min : "") + (max != null ? " to " + max : "") + ".";
+        }
+        error.textContent = message; error.hidden = !message;
+        for (const input of interactive) input.setAttribute("aria-invalid", String(Boolean(message)));
+        return message ? interactive[0] : null;
+      });
+    }
+    return {element, controls, values, validate() {
+      const failed = checks.map(check => check()).filter(Boolean);
+      failed[0]?.focus(); return !failed.length;
+    }};
+  }
+  function structuredAskValues(document, fields, values) {
+    const list = document.createElement("dl"); list.className = "ask-values";
+    for (const field of fields || []) {
+      const value = values?.[field.id]; if (value == null) continue;
+      const label = document.createElement("dt"), text = document.createElement("dd");
+      label.textContent = field.label || field.name || field.id;
+      const option = (field.options || []).find(option => typeof option === "string" ? option === value : option.value === value);
+      text.textContent = typeof value === "boolean" ? value ? "Yes" : "No" : String(option?.label ?? value) + (field.unit === "%" ? "%" : field.unit ? " " + field.unit : "");
+      list.append(label, text);
+    }
+    return list;
+  }
+
   const drafts = new Map();          // ask id -> {open, text, option, error, busy}; survives list refreshes
   const draft = id => drafts.get(id) || drafts.set(id, {open: false, text: "", option: null, error: "", busy: false}).get(id);
   let stripObserver = null;
@@ -172,6 +293,8 @@
         if (connection && connection.state === "local") {
           await request("/api/ask-resolution", {id: ask.id, body: payload, snooze: payload.until !== undefined});
         } else {
+          if (payload.values) await ribbonRequest("/api/browser/threads/" + encodeURIComponent(ask.session_id),
+            {attention: "now", quiet: false}, {Prefer: "return=minimal"});
           await ribbonRequest(payload.until === undefined ? `/api/browser/asks/${ask.id}` : `/api/browser/asks/${ask.id}/snooze`, payload);
         }
         drafts.delete(ask.id);
@@ -186,22 +309,36 @@
         const button = make("button", label, className || ""); button.type = "button"; button.disabled = state.busy; button.onclick = handler;
         parent.append(button); return button;
       };
+      const structured = ask.fields?.length ? structuredAskForm(document, ask.fields, state.values ||= {}, {disabled: state.busy, prefix: "ask-" + ask.id}) : null;
+      if (structured) panel.append(structured.element);
       let sendButton = null;
       const updateAvailability = () => {
-        if (sendButton) sendButton.disabled = state.busy || (!state.option && !state.text.trim());
+        if (sendButton) sendButton.disabled = state.busy || (!structured && !state.option && !state.text.trim());
       };
       const decision = (ask.resolutions || []).includes("answered"), options = ask.options || [];
       if (decision && options.length) panel.append(createChoices(`ask-${ask.id}-choice`, "Choices", options.map(option => ({value: option, label: option})),
         state.option, state.busy, option => { state.option = option; updateAvailability(); }));
-      const field = createLine("ask-note", state.text, !decision ? "Note for the agent" : options.length ? "Other answer or note" : "Your answer",
-        decision ? "Your answer or a note" : "Note for the agent", 8000, text => { state.text = text; updateAvailability(); });
+      const field = createLine("ask-note", state.text, structured ? "Optional note" : !decision ? "Note for the agent" : options.length ? "Other answer or note" : "Your answer",
+        structured ? "Optional note" : decision ? "Your answer or a note" : "Note for the agent", 8000, text => { state.text = text; updateAvailability(); });
       field.disabled = state.busy;
       const composer = make("div", null, "ask-composer"), footer = make("div", null, "ask-composer-footer");
+      if (structured) {
+        const feedback = make("a", "Feedback", "ask-feedback");
+        feedback.href = window.PersonalAppFeedback?.url?.() || "https://rs-macbook-pro.tailffa31c.ts.net:8447/feedback?application=status";
+        feedback.target = "_blank"; feedback.rel = "noopener";
+        feedback.title = "Report a bug or request a feature";
+        footer.append(feedback);
+      }
       composer.append(field, footer);
       panel.append(composer);
       const buttons = make("div", null, "ask-buttons"), note = () => (state.text.trim() ? {note: state.text.trim()} : {});
       // Send resolves the chosen option or written answer. It is unavailable until one exists.
       const answer = () => {
+        if (structured) {
+          if (!structured.validate()) return;
+          resolve({resolution: "answered", values: {...structured.values}, ...(state.option ? {option: state.option, ...note()} : state.text.trim() ? {answer: state.text.trim()} : {})}, "answered");
+          return;
+        }
         if (state.option) resolve({resolution: "answered", option: state.option, ...note()}, "answered");
         else if (state.text.trim()) resolve({resolution: "answered", answer: state.text.trim()}, "answered");
         else (panel.querySelector(".choice input") || field).focus();
@@ -210,7 +347,7 @@
       for (const resolution of ask.resolutions || []) {
         if (resolution === "dismissed") continue;
         if (resolution === "answered") sendButton = add(buttons, LABELS.answered, answer, primary);
-        else add(buttons, LABELS[resolution] || resolution.replace(/_/g, " "), () => resolve({resolution, ...note()}, resolution), primary);
+        else add(buttons, LABELS[resolution] || resolution.replace(/_/g, " "), () => { if (!structured || structured.validate()) resolve({resolution, ...note(), ...(structured ? {values: {...structured.values}} : {})}, resolution); }, primary);
         primary = "secondary";
       }
       // A reply sends his own words to the asking conversation and leaves the ask open: for when no offered answer fits.
@@ -300,7 +437,11 @@
       const content = [lead()].filter(Boolean);
       if (ask.detail) content.push(prose(ask.detail, "ask-text", publicUrl));
       if (ask.context) content.push(prose(ask.context, "ask-text ask-context", publicUrl, ask.references));
-      content.push(!connection ? make("p", "Checking Ribbon Field…", "note") : ["ready", "local"].includes(connection.state) ? controls() : unavailable());
+      if (ask.status && !["open", "snoozed"].includes(ask.status)) {
+        content.push(structuredAskValues(document, ask.fields, ask.values));
+        if (ask.values == null && ask.answer) content.push(prose(ask.answer, "ask-text", publicUrl));
+        if (ask.note) content.push(prose(ask.note, "ask-text", publicUrl));
+      } else content.push(!connection ? make("p", "Checking Ribbon Field…", "note") : ["ready", "local"].includes(connection.state) ? controls() : unavailable());
       if (state.error) { const alert = make("p", state.error, "failure"); alert.setAttribute("role", "alert"); content.push(alert); }
       if (ask.replied_at) content.push(make("p", `You replied in the conversation ${elapsed(ask.replied_at)}. The ask stays open until the agent acts.`, "note ask-replied"));
       const focused = body.contains(document.activeElement) && document.activeElement.className;

@@ -18,7 +18,7 @@ import threading
 import time
 
 FIELDS = ("id", "kind", "blocking", "context", "unblocks", "effort_minutes", "link", "due_at", "session_id",
-          "thread_id", "created_at", "thread_title", "project_label", "cwd", "stale", "overdue", "thread_closed", "options", "resolutions")
+          "thread_id", "created_at", "thread_title", "project_label", "cwd", "stale", "overdue", "thread_closed", "options", "resolutions", "fields", "values", "answer", "note", "resolution", "resolved_at")
 TITLE_LIMIT = 140
 SENTENCE_END = re.compile(r"(?<=[.?!])\s+")
 
@@ -154,7 +154,7 @@ def for_operation(asks, operation, shared=frozenset()):
     by_workspace = bool(workspace) and workspace not in shared
     return [ask for ask in asks if ask["session_id"] in threads or (by_workspace and ask.get("cwd") == workspace)]
 
-RESOLUTION_FIELDS = {"resolution", "option", "answer", "note"}
+RESOLUTION_FIELDS = {"resolution", "option", "answer", "note", "values"}
 
 
 def ribbon_field_address():
@@ -253,17 +253,30 @@ def resolve_ask(ask_id, body, *, snooze=False, address=None, opener=None):
     process on this Mac already has. The Status service calls it only for its own local page.
     """
     import urllib.error
+    import urllib.parse
     import urllib.request
     if not isinstance(ask_id, int) or isinstance(ask_id, bool) or ask_id <= 0:
         raise ValueError("Choose an ask to answer.")
     allowed = {"until"} if snooze else RESOLUTION_FIELDS
     if not isinstance(body, dict) or not body or body.keys() - allowed:
         raise ValueError("Provide a resolution, an option or an answer.")
+    if "values" in body and not isinstance(body["values"], dict):
+        raise ValueError("Values must be an object keyed by field ID.")
     address = address or ribbon_field_address()
     opener = opener or urllib.request.urlopen
     try:
         with opener(urllib.request.Request(address + "api/browser/config"), timeout=5) as response:
             token = json.load(response)["token"]
+        if "values" in body and not snooze:
+            with opener(urllib.request.Request(address + f"api/browser/asks/{ask_id}",
+                        headers={"X-Agent-Coord-Token": token}), timeout=10) as response:
+                ask = json.load(response)
+            thread = urllib.parse.quote(ask["session_id"], safe="")
+            with opener(urllib.request.Request(address + "api/browser/threads/" + thread,
+                        data=json.dumps({"attention": "now", "quiet": False}).encode(), method="POST",
+                        headers={"Content-Type": "application/json", "X-Agent-Coord-Token": token,
+                                 "Prefer": "return=minimal"}), timeout=10):
+                pass
         request = urllib.request.Request(
             address + f"api/browser/asks/{ask_id}" + ("/snooze" if snooze else ""), data=json.dumps(body).encode(),
             method="POST", headers={"Content-Type": "application/json", "X-Agent-Coord-Token": token})

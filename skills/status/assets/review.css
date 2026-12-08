@@ -1168,3 +1168,30 @@ html[data-sheet="true"] .sheet section:first-of-type { margin-top: 0; padding-to
   .sheet, .sheet-header, .review .triage-card, .review .triage-card-host { min-width:0; overflow-wrap:anywhere; }
   .response-actions, .operation-decision-controls .response-buttons, #delivery-response .response-buttons { position:sticky; bottom:env(safe-area-inset-bottom); background:var(--surface); z-index:var(--layer-row-action); }
 }
+
+/* Structured responses use the existing ask row, without an additional card. */
+.ask-fields { display: grid; gap: var(--space-4); margin-bottom: var(--space-4); }
+.ask-field { min-width: 0; }
+.ask-field > label { display: block; margin-bottom: var(--space-2); color: var(--ink); font-size: var(--reading); font-weight: 600; }
+.ask-field-control { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2); }
+.ask-field-control input:not([type="range"]), .ask-field-control textarea, .ask-field-control select { flex: 1; min-width: 0; width: 100%; min-height: var(--touch-height); font: inherit; }
+.ask-field-control textarea { min-height: var(--field-height); resize: vertical; }
+.ask-field-control input[type="range"] { flex: 1 1 var(--field-width); min-width: 0; min-height: var(--touch-height); accent-color: var(--accent); }
+.ask-field-choices { display: flex; flex-wrap: wrap; gap: var(--space-1); }
+.ask .ask-field-choices button { min-width: var(--touch-height); min-height: var(--touch-height); padding-inline: var(--space-2); }
+.ask .ask-field-control .ask-field-choices button[aria-pressed="true"] { background: var(--ink); border-color: var(--ink); color: var(--canvas); }
+.ask-field-help, .ask-field-error { margin: var(--space-1) 0 0; font-size: var(--meta); color: var(--ink-tertiary); }
+.ask-field-error { color: var(--critical); }
+.ask-field-unit { color: var(--ink-tertiary); }
+.ask-values { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 2fr); gap: var(--space-2) var(--space-3); font-size: inherit; }
+.ask-values dt { color: var(--ink-tertiary); }
+.ask-values dd { margin: 0; white-space: pre-wrap; overflow-wrap: anywhere; }
+.ask-field-control:has(input[type="range"]) input[type="number"] { flex: 0 0 var(--ask-number-width); width: var(--ask-number-width); }
+
+@media (max-width: 640px) { .ask-field-choices:has(button:nth-child(6)) { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); width: 100%; } }
+
+.ask-fields :is(input, textarea, select, button) { scroll-margin-block: calc(var(--index-height) + var(--space-4)) var(--phone-action-space); }
+/* Keep the shared floating control clear of every answer target while a form is open. */
+body:has(.ask-fields) personal-app-feedback { display: none; }
+
+.ask-composer-footer .ask-feedback { display: inline-flex; align-items: center; min-height: var(--touch-height); margin-right: auto; color: var(--ink-tertiary); font-size: var(--meta); }

@@ -56,7 +56,7 @@ POSTS = {"/api/dismiss": ({"id", "dismissed"}, set(), 4096),
          "/api/delivery-response": ({"id", "action"}, {"choice", "note", "snooze_until"}, 16 * 1024),
          "/api/document-state": ({"kind", "id", "state"}, set(), 80 * 1024),
          "/api/events": ({"type"}, {"view", "item_kind", "item", "action", "narrow"}, 4096),
-         "/api/ask-resolution": ({"id", "body"}, {"snooze"}, 16 * 1024),
+         "/api/ask-resolution": ({"id", "body"}, {"snooze"}, 512 * 1024),
          "/api/ask-reply": ({"id", "text"}, set(), 32 * 1024),
          "/api/item-message": ({"kind", "id", "message"}, set(), 64 * 1024)}
 

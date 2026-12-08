@@ -638,3 +638,14 @@ animation.
 ### Notifications · 2026-12-04
 
 The header bell controls delivery of reports and asks. Its dialog reuses the review surface, native checkboxes, and the existing touch-height token. Report decisions retain their reading order and stay within thumb reach on mobile.
+
+### Structured ask responses · 2026-12-08
+
+Fields are attributes of an ask, rendered inside its existing response area.
+Compact integer ratings use 44 px segmented buttons; wide ratings use a range
+and number input with an explicit unset state. Optional boolean choices retain
+unset, Yes and No. Required errors stay beside each field. Resolved values use
+plain definition rows. The existing commitment strip owns submission.
+The shared floating Feedback control moves into the existing response footer
+while a structured response is open so it cannot cover answer targets; its
+keyboard shortcut remains available.
