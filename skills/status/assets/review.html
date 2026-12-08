@@ -42,11 +42,10 @@
         <label class="queue-selector"><select id="triage-scope" aria-label="Queue">
           <option value="decisions">Decisions &amp; asks</option><option value="all_open">All open</option>
         </select></label>
-        <div id="queue-rule" class="queue-rule" role="progressbar" aria-label="Queue position" aria-valuemin="0"></div>
         <div class="triage-stepper">
-          <button id="triage-previous" type="button" class="step-button" aria-label="Previous item" aria-keyshortcuts="k"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M10 3.5 5.5 8 10 12.5"/></svg><kbd>K</kbd></button>
-          <span id="triage-position" class="triage-position"></span>
-          <button id="triage-next" type="button" class="step-button" aria-label="Next item" aria-keyshortcuts="j"><kbd>J</kbd><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M6 3.5 10.5 8 6 12.5"/></svg></button>
+          <button id="triage-previous" type="button" class="step-button" aria-label="Previous item" aria-keyshortcuts="k"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M10 3.5 5.5 8 10 12.5"/></svg><kbd>k</kbd></button>
+          <span class="triage-place"><span id="triage-position" class="triage-position"></span><span id="queue-rule" class="queue-rule" role="progressbar" aria-label="Queue position" aria-valuemin="0"></span></span>
+          <button id="triage-next" type="button" class="step-button" aria-label="Next item" aria-keyshortcuts="j"><kbd>j</kbd><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M6 3.5 10.5 8 6 12.5"/></svg></button>
         </div>
       </div>
       <div id="triage-workspace" class="triage-workspace">
@@ -107,7 +106,7 @@
 
     <noscript><p class="failure">Enable JavaScript to use the review page. Individual reports remain readable without it.</p></noscript>
     <div class="review-footer">
-      <p class="key-hints" aria-label="Keyboard"><span><kbd>J</kbd><kbd>K</kbd> step</span><span><kbd>I</kbd> full report</span><span><kbd>Esc</kbd> close</span></p>
+      <p class="key-hints" aria-label="Keyboard"><span><kbd>j</kbd><kbd>k</kbd> step</span><span><kbd>i</kbd> full report</span><span><kbd>Esc</kbd> close</span></p>
       <a id="review-feedback" class="feedback-link" target="_blank" rel="noopener" title="Report a bug or request a feature">Feedback</a>
     </div>
     <div id="review-notice" class="transient-notice" role="status" hidden><span></span><button id="review-undo" type="button" class="quiet">Undo</button></div>

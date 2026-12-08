@@ -332,7 +332,7 @@
       const updateAvailability = () => {
         if (sendButton) sendButton.disabled = state.busy || (!structured && !state.option && !state.text.trim());
         const replying = Boolean(state.text.trim()) && !sendButton && !structured;
-        if (replyButton) replyButton.className = replying ? "primary" : state.text.trim() ? "secondary" : "quiet";
+        if (replyButton) { replyButton.className = replying ? "primary" : "secondary"; replyButton.dataset.armed = String(Boolean(state.text.trim())); }
         resolutionButtons.forEach((button, index) => { button.className = !replying && index === 0 ? "primary" : "secondary"; });
       };
       const decision = (ask.resolutions || []).includes("answered"), options = ask.options || [];
@@ -387,6 +387,8 @@
           changed("Replied in the conversation. The ask stays open until the agent acts.", null);
         } catch (error) { state.busy = false; state.error = error.message; draw(); }
       };
+      // The note travels with whichever answer is pressed; the reply sends it alone. The footer says so in one line.
+      if (!structured) footer.append(make("span", "Sent with your answer, or", "ask-composer-caption"));
       replyButton = add(footer, "Reply without resolving", reply, "secondary");
       updateAvailability();
       replyButton.title = "Send your words to the agent's conversation and keep the ask open";

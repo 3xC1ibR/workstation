@@ -25,10 +25,10 @@ layout:
   main: 592px         # --main-width; standalone prose measure remains 672px
   rail: 480px         # --rail-width
   gutter: 48px        # --gutter
-  desk: 1248px        # --desk-width: the review page (queue 248 + 40 + sheet 960)
-  queue: 248px        # --desk-queue
+  desk: 1280px        # --desk-width: the review page (queue 256 + 32 + sheet 992)
+  queue: 256px        # --desk-queue
   sheet-measure: 592px  # --sheet-measure: prose and response on the sheet
-  sheet-margin: 248px   # --sheet-margin: figures, reasoning, related reports
+  sheet-margin: 280px   # --sheet-margin: the call, reasoning, measures, related reports
 rounded:
   sm: 4px
   control: 6px
@@ -60,12 +60,10 @@ Style values live in `assets/tokens.css`.
 
 The review page is a transient working desk: find, understand, act, leave.
 Since 2026-12-08 it follows one image: **a draughtsman's desk, one white sheet
-at a time under a machinist's steel rule.** The ivory canvas is the desk. The
-item in hand is the only white sheet on it. The queue is a graduated rule whose
-ticks stand on the sheet's top edge: one tick per item, a taller tick every
-fifth, the tallest in ink for the item in hand, and a struck tick for each item
-cleared this visit. The
-ivory, graphite and system sans visual language is unchanged.
+at a time.** The ivory canvas is the desk. The item in hand is the only white
+sheet on it, framed by a hairline. Position in the queue is read from a small
+graduated meter beside the stepper, a reading and never a control. The ivory,
+graphite and system sans visual language is unchanged.
 
 Three places have distinct jobs: **Triage** acts on one item, **Brief**
 scans the open work, and **All** finds every retained item. Existing
@@ -76,16 +74,17 @@ open non-standing staff work or work with a decision, plus matching asks.
 Standing monitors remain a separate register, never counted as ready decisions.
 
 The phone is the first design. One hand reaches everything that commits: a
-fixed strip at the bottom holds the one solid button and the deferrals
-(Later, Snooze, Mark done for staff work; the resolutions, Snooze and Dismiss
-for an ask). The sheet reads in the order of the decision: what it is, the
-question, the comparable choices, the note, then the figures and reasoning.
-The desktop sets the same sheet beside the queue and moves figures, reasoning
-and related reports into a margin column, so prose and response share one
-592 px measure.
+fixed strip at the bottom holds the commitments as buttons (the one solid
+button, and Send & Hold outlined beside it) above one quiet row of deferrals
+(Later, Snooze, Mark done for staff work; Snooze and Dismiss for an ask). The
+sheet reads in the order of the decision: what it is, the key figures, the
+question, the comparable choices, the note, then the reasoning. The desktop
+sets the same sheet beside the queue and moves the call, its reasoning, the
+figures and related reports into a margin column, so prose and response share
+one 592 px measure.
 
-Each fact is stated once. The queue count appears in the position readout
-(“4 of 29”) while triaging and beside the Triage tab elsewhere, never both.
+Each fact is stated once. The queue's size sits beside the Triage tab on
+every screen; the position readout (“4 of 29”) states the place within it.
 An ask has one metadata line; its conversation, what it unblocks and its
 related reports are labelled blocks of the opened ask only.
 
@@ -101,8 +100,8 @@ neutral near-black canvas (#141416) and slightly lifted graphite surfaces; no
 neutral carries a hue. Primary controls are graphite, inverted in dark mode.
 The one accent is a restrained blue for unread, links and focus. State words
 retain semantic red, amber and green; green appears nowhere else. Text contrast meets WCAG AA on all surfaces.
-No gradient, glow, pill, or tinted panel on the review page. Depth is reserved for the sheet in hand and for
-menus: `--sheet-shadow` (two soft neutral layers) and `--menu-shadow`; nothing else casts one. Typography is the system sans-serif throughout (titles and section headings at
+No gradient, glow, pill, or tinted panel on the review page. Nothing casts a
+shadow: the sheet, menus and panels are framed by hairlines. Typography is the system sans-serif throughout (titles and section headings at
 650 weight via --display and --display-weight), monospace for code. Numbers
 request lining and tabular figures. Timestamp subheads are
 15 px semibold sans; section counts are 15 px regular sans on the baseline
@@ -118,67 +117,80 @@ margin column and the two-column Brief and All begin at 1184 px.
 
 ## Layout and hierarchy
 
-- **Desk:** 1248 px container (`--desk-width`). The header is one row: the
-  name, the three places as underlined text tabs, search, notifications.
-- **Queue toolbar:** the native Queue selector (Decisions & asks, All open)
-  and a bounded stepper: previous and next are 32 px icon buttons (44 px on
-  phones) that disable at the ends, around the position readout. On desktop
-  the J and K keys are printed inside the buttons. The rule is the toolbar's
-  second row: its ticks stand on the sheet's top edge and spread across the
-  sheet's text column, first item at the left edge and last at the right, so
-  the index mark's place across the sheet is the place in the queue. On phones
-  the toolbar is sticky.
-- **Queue (desktop):** 248 px, sticky, scrolls within the viewport. Whole
-  titles at 14/20 px with one 13/18 px line of state, kind or domain, and
-  effort. The item in hand is a small white card with the sheet's shadow; a
-  neighbour stays visible on either side of it. `j/k` and arrows step; `i`
-  toggles the full report; Escape closes it.
-- **Sheet:** white, radius 14, `--sheet-shadow`, 40 px inset. Top: one
-  metadata line and the Full report control, then the whole title. Below,
-  from 1184 px, a 592 px main column and a 248 px margin. Main: summary,
-  question, reversibility and confidence, choices, note, commitment. Margin:
-  figures, Why and Call, changes since the last version, related asks. On a
-  phone the sheet is full-bleed with a rounded top and reads main then margin;
-  Dismiss and Discuss close the sheet's foot.
+- **Desk:** 1280 px container (`--desk-width`). The header is one row: the
+  name, the three places as underlined text tabs, search, notifications. The
+  queue's size sits beside Triage on every screen, at the label's size on its
+  baseline, so the tab never changes width between places.
+- **Queue toolbar:** one row. The native Queue selector (Decisions & asks,
+  All open) on the left; on the right a bounded stepper: previous, the
+  position readout, next. Beneath the readout is the position meter: ten 2 px
+  ticks, inked up to the item in hand; only the last item fills it. Desktop
+  steppers are 32 px framed buttons with the lowercase key (`k`, `j`) as a
+  bordered key beside the chevron. Phone steppers are 44 px targets around a
+  visible 36 px frame with a 20 px chevron; the toolbar is sticky.
+- **Queue (desktop):** 256 px, sticky, scrolls within the viewport. Whole
+  titles at 15/22 px medium in full ink with one 13/18 px line of state, kind
+  or domain, and effort; 12 px row padding and hairline dividers. The item in
+  hand takes the quiet surface and a 3 px ink left edge, with no radius, no
+  shadow and the same weight as its neighbours; a neighbour stays visible on
+  either side of it. `j/k` and arrows step; `i` toggles the full report;
+  Escape closes it.
+- **Sheet:** white, radius 12 (16 on the phone's top corners), a 1 px hairline
+  frame and no shadow, 40 px inset. Top: one metadata line and the Full report
+  control, then the whole title. Below, from 1184 px, a 592 px main column and
+  a 280 px margin. Main: summary, question, reversibility and confidence,
+  choices, note, commitment. Margin, in groups divided by hairlines: Call then
+  Why; the measures; changes since the last version; related asks. Narrower
+  than 1184 px the sheet is one column and the key figures sit directly above
+  the question. On a phone the sheet is full-bleed with a rounded top;
+  Dismiss and Discuss close its foot.
 - **Choices:** native radios in one bordered list (radius 12) the width of
-  the note box beneath it, rows of at least 44 px divided by hairlines. An
-  option with a rationale shows its name at 15 px medium and the whole
-  rationale beneath at 14/20 px secondary, on every width, so options can be
-  compared before one is chosen. The chosen row is filled edge to edge with
-  the quiet surface. Recommended is a right-aligned word on desktop and sits
-  under the option's name on phones.
-- **Figures:** when every value is nine characters or fewer they read value
-  first (20 px semibold over a 13 px label), two per row on phones and in the
-  margin. Longer findings keep the label above a 15 px medium value.
-- **Note composer:** one bordered field, radius 12, at least 72 px tall. Its
-  footer holds the action that sends the words alone: Send & Hold for staff
-  work, Reply without resolving for an ask, Send for work that offers no choice.
-  That action is quiet text while the field is empty and becomes a button once
-  words are written.
-- **Commitment:** one solid button per panel. Staff work with choices:
-  Approve, or Send when Custom response is chosen. Staff work without choices:
-  Mark done until words are written, then Send. An ask: its first resolution,
-  or Send for an answer. On an ask without an answer resolution, once words are
-  written Reply without resolving becomes the solid button and the resolutions
-  become outlined. Later, Snooze, Mark done, Dismiss and Discuss ↗ are quiet
-  text to the right on desktop. On phones the fixed strip holds the solid
-  button, then Later, Snooze and Mark done (asks: the resolutions, Snooze,
-  Dismiss); the document keeps clearance beneath for the measured strip.
-  Buttons that share a row share a height: 40 px on desktop, 44 px on phones.
+  the note box beneath it, rows of at least 44 px divided by hairlines. The
+  chosen row is filled edge to edge with the quiet surface. From 641 px an
+  option shows its name at 15 px medium and the whole rationale beneath at
+  14/20 px secondary; Recommended is a right-aligned word. On phones the rows
+  list names only, with Recommended under the name, and each row has its own
+  Details control (44 px target) that opens the whole rationale in place.
+- **Figures:** above the question on a one-column sheet they are a compact
+  block between two hairlines, two per row, value first (20 px semibold over a
+  13 px label) when every value is nine characters or fewer. In the desktop
+  margin short figures are definition rows, label left and 15 px semibold
+  tabular value right. Longer findings keep the label above a 15 px medium
+  value in both places.
+- **Note composer:** one bordered field, radius 12. An ask's field is at least
+  72 px tall and ends in a ruled footer strip: the caption “Sent with your
+  answer, or” and the outlined Reply without resolving control (32 px visible
+  on desktop, 36 px on phones, with a 44 px touch area). The control is dimmed
+  until words are written. Work that offers no choice has the same strip with
+  Send. Staff work with choices has no footer.
+- **Commitment:** commitments stand together as buttons; deferrals sit beneath
+  a hairline as quiet text. Staff work: Approve (Send when Custom response is
+  chosen) is the one solid button and Send & Hold is an outlined button of the
+  same height beside it. Staff work without choices: Mark done until words
+  are written, then Send. An ask: its resolutions, the first solid; on an ask
+  without an answer resolution, once words are written Reply without
+  resolving becomes the solid button and the resolutions become outlined.
+  Desktop: 40 px buttons, then Later, Snooze, Mark done, Dismiss and an accent
+  Discuss ↗ after a divider. Phone: one fixed strip whose first row is the
+  commitments as equal 44 px halves and whose second row is Later, Snooze and
+  Mark done (asks: Snooze and Dismiss) as equal quiet targets; the Snooze menu
+  opens across the strip's width. The document keeps clearance beneath for
+  the measured strip.
 - **Asks:** one full title and one metadata line (state, kind, effort, age).
   Opened: the ask's text and context first at the 592 px measure, the first of
-  them in full ink at the reading size, then the response. Its margin holds three labelled blocks: Unblocks, Related (links
-  named by report title), and From (the conversation's name and Open
-  conversation ↗). Related links appear in the opened ask only. In All an ask
-  opens in place as a white sheet within the list. Resolution-only asks commit
-  with direct buttons; answer options use radios followed by Send; choice
-  alone never sends.
-- **Full report:** a tonal button on the sheet's metadata line. It opens the
-  report beside the response on desktop (400 px response column, the queue
-  hidden; Dismiss and Discuss move to the sheet's foot so the commitment stays
-  on one line) and replaces the sheet on phones, with Close
-  report and a standalone-page link. Report and delivery internals keep their
-  own layout and trust boundaries.
+  them in full ink at the reading size, then the response. Its margin holds
+  three labelled groups divided by hairlines: Unblocks, Related (links named
+  by report title), and From (the conversation's name and Open conversation
+  ↗). Related links appear in the opened ask only. In All an ask opens in
+  place as a white sheet within the list. Resolution-only asks commit with
+  direct buttons; answer options use radios followed by Send; choice alone
+  never sends.
+- **Full report:** an outlined control on the sheet's metadata line, “Full
+  report ↗” with the `i` key shown on desktop. It opens the report beside the
+  response on desktop (400 px response column, the queue hidden; Dismiss and
+  Discuss move to the sheet's foot) and replaces the sheet on phones, with
+  Close report and a standalone-page link. Report and delivery internals keep
+  their own layout and trust boundaries.
 - **Brief:** the date, then a register of four counted cells (Needs you,
   Decisions, Explore, Standing) that jump to their sections, and one solid
   Triage N items → button. Each cell carries a small down arrow. Standing's
@@ -223,8 +235,8 @@ margin column and the two-column Brief and All begin at 1184 px.
 - **Motion:** 120 ms for presses and hovers, 200 ms for a step, 240 ms to
   settle, 420 ms for the cleared check. A sheet's contents arrive from the
   side they were called from (14 px, fading in); a settled sheet lifts 10 px
-  and fades while the next is already usable; a tick grows to the index height
-  and a cleared tick darkens; the place underline grows from its centre.
+  and fades while the next is already usable; a meter tick darkens as the
+  position advances; the place underline grows from its centre.
   Reduced motion removes all of it and no information depends on it.
 - Reports: state and exact As of time (plus quiet `Domain · Work type · ~Xm`
   metadata when present), then unified triage actions in the page navigation on
@@ -274,17 +286,17 @@ margin column and the two-column Brief and All begin at 1184 px.
 
 ## Components and signature
 
-1. **The queue rule.** A graduated scale standing on the sheet's top edge and
-   spanning its text column: one tick per queue item, a taller tick every
-   fifth, the tallest in ink on the item in hand, struck ticks for what was
-   cleared this visit. It is the page's one signature and its only progress
-   display.
-2. **One sheet.** The only white, shadowed surface on the ivory desk is the
-   item in hand (and an ask opened in place). No nested boxes inside it.
-3. **Main and margin.** Prose and response share one 592 px measure; figures,
-   reasoning and related reports sit in a labelled margin.
-4. **One solid button per panel**, with deferrals as quiet text beside it and,
-   on phones, in the same fixed strip.
+1. **The position meter.** Ten small ticks under the position readout, inked
+   up to the item in hand. It keeps the graduated rule of the first design at
+   the size of a reading: no handle, no band of its own.
+2. **One sheet.** The only white surface on the ivory desk is the item in hand
+   (and an ask opened in place), framed by a hairline. No nested boxes inside
+   it beyond the option list and the note field.
+3. **Main and margin.** Prose and response share one 592 px measure; the call,
+   its reasoning, the measures and related reports sit in a margin of labelled
+   groups divided by hairlines.
+4. **One solid button per panel**, a second commitment outlined beside it,
+   and deferrals as quiet text beneath; on phones all of it in one fixed strip.
 5. Underlined place tabs, a native queue selector, native radios and themed
    native filters. Blue remains for links, focus and unread; semantic colours
    name state only.
@@ -699,3 +711,31 @@ keeping the palette, system sans, lexicon and every capability.
 - The review page has its own stylesheet, `review_workspace.css`; `review.css`
   now serves report and delivery pages alone. The earlier ia-layout and
   refinement-round rules for the review page are superseded by the sections above.
+
+### Commitments as buttons, figures above the question, a flat sheet · 2026-12-08 (round 2)
+
+A refinement batch after the blind tournament, from the two critics who ranked
+this design first.
+
+- Key figures return to directly above the question on every one-column
+  sheet; the desktop margin now reads Call, Why, measures, changes, in groups
+  divided by hairlines, and widens from 248 to 280 px (desk 1280, queue 256,
+  gap 32) with the 592 px measure kept.
+- Send & Hold is again an equal outlined button beside Approve, in the phone
+  strip and on desktop, not text in the note's footer. Deferrals are quiet
+  text beneath a hairline; on phones Later, Snooze and Mark done form the
+  strip's second row so the owner's commonest deferrals stay under the thumb
+  without competing with the commitment.
+- The full-width tick rule read as a draggable scale and added a band of
+  chrome. It is replaced by a ten-tick position meter under the readout, which
+  keeps the graduated signature at the size of a reading.
+- Phone options list names only, each with a Details control that opens the
+  whole rationale; wider sheets keep every rationale visible.
+- Reply without resolving is an outlined control in a ruled footer of the
+  note, introduced by “Sent with your answer, or”, so it is clear that a
+  resolution sends the note too.
+- The queue's titles are full ink; the item in hand is a quiet fill with an
+  ink edge at the same weight. The sheet, menus and panels are framed by
+  hairlines: the 2026-12-02 rule against any shadow is restored in full.
+- Triage's count sits beside its tab on every screen; keys are shown in
+  lowercase as bordered keys; Full report is outlined with its arrow.

@@ -219,7 +219,19 @@
       input.onclick = () => { if (chosen === choice.value) { input.checked = false; chosen = null; } else chosen = choice.value; change(chosen); };
       row.append(input, make("span", null, "choice-mark"), text);
       if (choice.tag) row.append(make("span", choice.tag, "choice-tag"));
-      if (choice.title && choice.detail) row.append(make("span", choice.detail, "choice-detail"));
+      if (choice.title && choice.detail) {
+        // A narrow sheet lists option names for comparison and opens each rationale on request; a wide one shows them all.
+        const detail = make("span", choice.detail, "choice-detail"), disclosure = make("button", "Details", "choice-disclosure");
+        detail.id = `${name}-detail-${group.children.length}`; detail.dataset.open = "false";
+        disclosure.type = "button"; disclosure.setAttribute("aria-expanded", "false"); disclosure.setAttribute("aria-controls", detail.id);
+        disclosure.setAttribute("aria-label", `Details: ${choice.title}`); disclosure.append(createChevron());
+        disclosure.onclick = event => {
+          event.preventDefault(); event.stopPropagation();
+          const open = detail.dataset.open !== "true";
+          detail.dataset.open = String(open); disclosure.setAttribute("aria-expanded", String(open));
+        };
+        row.append(disclosure, detail);
+      }
       group.append(row);
     }
     return group;

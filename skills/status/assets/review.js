@@ -17,7 +17,7 @@
   let triageActiveIndex = 0, triageQueueContext = "";
   let triageScope = "decisions";
   let triageSplitOpen = false;
-  let queueObserver = null;
+  let queueObserver = null, commitObserver = null;
   let lastSheetSrc = "", renderedActiveKey = null, filterDisclosureOpen = false, departingCard = null;
   let clearedCount = 0, stepDirection = "forward";   // items cleared during this visit; the way the next sheet arrives
   const draftNotes = new Map();
@@ -496,20 +496,15 @@
     }, "Sent to agent & moved to Waiting.", () => (item.kind === "delivery" ? respond(item, "reopen") : triageOperation(item, "reopen")));
   }
 
-  // The queue as a graduated rule: one tick per item, a taller one every fifth, the index mark on the current item,
-  // and a struck tick for each item cleared during this visit.
-  const RULE_TICKS = 72;
+  // Position in the queue as a small graduated meter beneath the count: ten ticks, inked up to the item in hand.
+  // It is a reading, never a control, so it stays small and carries no handle.
+  const RULE_TICKS = 10;
   function drawRule(count, index) {
     const rule = element("queue-rule");
-    const shown = Math.min(count, RULE_TICKS), done = Math.min(clearedCount, RULE_TICKS - shown);
-    const mark = count > RULE_TICKS ? Math.round(index * (RULE_TICKS - 1) / (count - 1)) : index;
-    while (rule.children.length > done + shown) rule.lastElementChild.remove();
-    while (rule.children.length < done + shown) rule.append(make("span", null, "tick"));
-    [...rule.children].forEach((tick, position) => {
-      const place = position - done;
-      tick.dataset.state = place < 0 ? "cleared" : place === mark ? "current" : "open";
-      tick.dataset.major = String(place >= 0 && (place + 1) % 5 === 0);
-    });
+    while (rule.children.length < RULE_TICKS) rule.append(make("span", null, "tick"));
+    // Only the last item fills the meter; any earlier one leaves at least one tick open.
+    const reached = !count ? 0 : index >= count - 1 ? RULE_TICKS : Math.min(RULE_TICKS - 1, Math.max(1, Math.round((index + 1) * RULE_TICKS / count)));
+    [...rule.children].forEach((tick, position) => { tick.dataset.state = position < reached ? "passed" : "open"; });
     rule.setAttribute("aria-valuemax", String(count));
     rule.setAttribute("aria-valuenow", String(count ? index + 1 : 0));
     rule.setAttribute("aria-valuetext", count ? `${index + 1} of ${count}` : "Queue clear");
@@ -667,6 +662,11 @@
     titleEl.append(titleLink);
     const inspectBtn = make("button", triageSplitOpen ? "Hide full report" : (active.interactive ? "Interactive & full report" : "Full report"), "secondary inspect-toggle");
     inspectBtn.type = "button";
+    if (!triageSplitOpen) {
+      const arrow = make("span", "↗", "inspect-arrow"), key = make("kbd", "i");
+      arrow.setAttribute("aria-hidden", "true"); key.setAttribute("aria-hidden", "true");
+      inspectBtn.append(arrow, key);
+    }
     inspectBtn.setAttribute("aria-expanded", String(triageSplitOpen));
     inspectBtn.setAttribute("aria-keyshortcuts", "i");
     inspectBtn.onclick = () => {
@@ -691,13 +691,14 @@
     const packet = makeSpineElement(active);
     packet.querySelector('[data-part="what"]')?.remove();
     const numbers = figures(active);
-    const context = make("div", null, "triage-context");
-    if (packet.querySelector(".spine-row")) context.append(packet);
+    // The agent's call leads its reasoning.
+    const callRow = packet.querySelector('[data-part="call"]');
+    if (callRow) callRow.parentElement.prepend(callRow);
+    const reasoning = packet.querySelector(".spine-row") ? packet : null;
     const probeEl = makeProbeElement(active);
-    if (probeEl) context.append(probeEl);
     const diffEl = makeSurprisalElement(active);
-    if (diffEl) context.append(diffEl);
-    window.StatusAsks.appendRelatedLinks(context, active);
+    const related = make("div", null, "sheet-related");
+    window.StatusAsks.appendRelatedLinks(related, active);
 
     // Response: the question, the choices, a note, then one solid button.
     const actionPanel = make("section", null, "triage-action-panel");
@@ -732,11 +733,10 @@
       if (primaryBtn) {
         primaryBtn.textContent = custom ? "Send" : "Approve";
         primaryBtn.disabled = disabled || (custom && !hasText);
-        if (openEnded) primaryBtn.className = hasText ? "primary" : "quiet";
+        if (openEnded) primaryBtn.className = hasText ? "primary" : "secondary";
       }
       if (doneBtn) doneBtn.className = hasText ? "secondary" : "primary";
-      // The note's own buttons stay quiet text until there are words to send.
-      if (holdBtn) holdBtn.className = hasText ? "secondary" : "quiet";
+      if (openEnded && primaryBtn) primaryBtn.dataset.armed = String(hasText);
     };
     if (displayChoices.length) {
       actionPanel.append(createChoices(`triage-choice-${activeKey}`, "Decision options", displayChoices, currentChoice, disabled, val => {
@@ -802,14 +802,13 @@
       }, "Answered.", () => (active.kind === "delivery" ? respond(active, "reopen") : triageOperation(active, "reopen")));
     })();
 
-    // The note's own action stays with the note: Send & Hold sends these words and waits for the agent.
+    // Send & Hold is the second commitment: it sends the note and waits for the agent, and stands beside the first.
     if (session) {
       holdBtn = make("button", "Send & Hold", "secondary");
       holdBtn.type = "button"; holdBtn.disabled = disabled;
       holdBtn.setAttribute("aria-describedby", "send-hold-outcome");
       holdBtn.title = "Send & Hold sends your note and moves this to Waiting until the agent revises it.";
       holdBtn.onclick = () => sendAndHoldFromTriage(active);
-      composerFooter.append(holdBtn);
       const outcome = make("p", "Send & Hold sends your note and moves this to Waiting until the agent revises it.", "send-hold-outcome visually-hidden");
       outcome.id = "send-hold-outcome"; actionPanel.append(outcome);
     }
@@ -833,6 +832,7 @@
       doneBtn.type = "button"; doneBtn.disabled = disabled; doneBtn.onclick = () => act("absorb");
       composerFooter.append(primaryBtn); btnRow.append(doneBtn);
     } else btnRow.append(primaryBtn);
+    if (holdBtn) btnRow.append(holdBtn);
     syncPrimaryControls();
 
     const utilRow = make("div", null, "triage-utility-buttons"), footRow = make("div", null, "sheet-foot");
@@ -849,15 +849,30 @@
     if (rfHref) { const link = discussLink(rfHref); link.textContent = "Discuss ↗"; footRow.append(link); }
     commit.append(btnRow, utilRow);
     actionPanel.append(commit);
+    // On a phone the commitments are a fixed strip; the sheet keeps exactly that much clearance beneath its text.
+    requestAnimationFrame(() => {
+      if (!commit.isConnected) return;
+      commitObserver?.disconnect();
+      commitObserver = new ResizeObserver(() => {
+        if (!commit.isConnected) { commitObserver.disconnect(); return; }
+        if (getComputedStyle(commit).position === "fixed") root.style.setProperty("--strip-clearance", `${commit.getBoundingClientRect().height}px`);
+      });
+      commitObserver.observe(commit);
+    });
 
     // A phone keeps the commitment within reach in a fixed strip and reads top to bottom:
     // summary, question and choices, then the figures and reasoning. A wide sheet sets those beside the response.
     const columns = make("div", null, "sheet-columns"), main = make("div", null, "sheet-main"), margin = make("aside", null, "sheet-margin");
+    const phone = matchMedia("(max-width: 640px)").matches;
     if (summary.textContent.trim()) main.append(summary);
+    // A one-column sheet reads the key figures directly above the question; a wide sheet sets them in the margin after the call.
+    const oneColumn = !matchMedia("(min-width: 1184px)").matches;
+    if (numbers && oneColumn) main.append(numbers);
     main.append(actionPanel);
-    if (numbers) margin.append(numbers);
-    margin.append(context);
-    if (matchMedia("(max-width: 640px)").matches || triageSplitOpen) margin.append(footRow);
+    if (reasoning) margin.append(reasoning);
+    if (numbers && !oneColumn) margin.append(numbers);
+    for (const part of [probeEl, diffEl, related.childNodes.length ? related : null]) if (part) margin.append(part);
+    if (phone || triageSplitOpen) margin.append(footRow);
     else utilRow.append(...footRow.childNodes);
     columns.append(main);
     if (margin.textContent.trim()) columns.append(margin);
@@ -1167,9 +1182,9 @@
     const matchingAsks = matchingReviewAsks(query);
     const {decisionQueue} = computeTriageQueue(allItems, matchingAsks, query);
     const countBadge = element("mode-triage-count");
-    // The count is stated once: beside Triage from the other places, as the position inside it.
+    // The queue's size sits beside Triage on every screen, so the tab never changes width between places.
     countBadge.textContent = String(decisionQueue.length);
-    countBadge.hidden = decisionQueue.length === 0 || currentMode === "triage";
+    countBadge.hidden = decisionQueue.length === 0;
 
     // Render active mode
     if (currentMode === "triage") renderTriageMode(allItems, matchingAsks, query);
@@ -1442,6 +1457,7 @@
   addEventListener("scroll", updateSection, {passive: true});
   addEventListener("resize", updateSection);
   matchMedia("(max-width: 640px)").addEventListener("change", () => { renderFilters(); if (review && mode() === "triage") render(); });
+  matchMedia("(min-width: 1184px)").addEventListener("change", () => { if (review && mode() === "triage") render(); });
   matchMedia("(min-width: 1184px)").addEventListener("change", () => { arrangeRegisters(); updateSection(); });
   document.querySelectorAll(".older > summary, .snoozed-disclosure > summary").forEach(summary => summary.append(createChevron()));
   function followFragment() {
