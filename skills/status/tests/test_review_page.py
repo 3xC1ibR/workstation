@@ -1022,6 +1022,12 @@ class AskTests(Workspace):
                 self.assertIn(f'href="/status/?mode=all#ask-{number}"', html)
             self.assertIn("Resolved ·", html)
             self.assertNotIn("#ask-6", html)
+            # Open asks stand in the list; the closed ask is folded behind one control and stays readable.
+            current, _, closed = html.partition('<details class="closed-asks">')
+            self.assertIn('<h2>Related asks <span class="count">3</span></h2>', current)
+            self.assertNotIn("Resolved ·", current)
+            self.assertIn('<summary>Closed asks <span class="count">1</span></summary>', closed)
+            self.assertIn("Resolved ·", closed)
         self.assertNotIn("related_items", listing["asks"][0])  # the shared AskReader cache stays address-independent
 
     def test_separate_keyed_deliveries_in_one_thread_keep_their_own_latest_version(self):

@@ -285,8 +285,7 @@ def render(document, connection=None, *, page=None, previous=None):
               page["navigation"] if page else "",
               f'<article class="sheet"><header class="sheet-header"><h1>{escape(document["title"])}</h1>{state_markup}{header_meta}</header>',
               # The opening: what needs the reader and the assessment lead; on a wide page the measures stand beside them.
-              '<div class="sheet-opening"><div class="sheet-lead">',
-              page.get("after_header", "") if page else ""]
+              '<div class="sheet-opening"><div class="sheet-lead">']
     # At-a-glance Spine leads first, then actionable tasks/decisions and recent changes.
     output.append(assessment_markup)
     output.append(blocks.needs_you())
@@ -294,6 +293,8 @@ def render(document, connection=None, *, page=None, previous=None):
     output.append(blocks.changes())
     for notice in document.get("notices", []):
         output.append(f'<aside class="notice"><h2>{escape(notice["title"])}</h2><p class="text">{prose(notice["text"])}</p></aside>')
+    # The operation's asks follow the current work: open asks stand as rows, closed asks fold behind one control.
+    output.append(page.get("after_current_work", "") if page else "")
     output.append(f'<footer class="report-context">{confidence_markup}{subject}</footer>')
     output.append('</div>')
     metric_details = []

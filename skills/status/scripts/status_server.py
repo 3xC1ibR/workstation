@@ -368,7 +368,7 @@ def make_server(root, port=DEFAULT_PORT, *, public_url=None, ask_reader=None, as
             return render(document, previous=previous, page={"base": base, "scripts": scripts, "configuration": configuration,
                                           "meta": meta, "sheet": sheet,
                                           "navigation": review_pages.report_navigation(base, operation, identifier),
-                                          "after_header": review_pages.OPERATION_ASKS, "after_responses": embedded,
+                                          "after_current_work": review_pages.OPERATION_ASKS, "after_responses": embedded,
                                           "resolve": lambda target: self.addresses().internal(target, identifier)}), policy
 
         def delivery_page(self, record, *, sheet=False):

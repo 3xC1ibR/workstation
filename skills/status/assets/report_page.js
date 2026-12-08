@@ -272,20 +272,32 @@
       const related = [...asks.asks, ...(asks.history || [])];
       section.hidden = !asks.available || !related.length;
       if (section.hidden) return;
-      const list = make("ol", null, "rows");
-      for (const ask of related) {
-        if (!ask.status || ask.status === "open") {
+      // Open asks are current work and stand as rows; closed asks are history and fold behind one control.
+      const open = related.filter(ask => !ask.status || ask.status === "open"), closed = related.filter(ask => !open.includes(ask));
+      const parts = [];
+      if (open.length) {
+        const heading = make("h2", "Related asks "), list = make("ol", null, "rows");
+        heading.append(make("span", String(open.length), "count"));
+        for (const ask of open) {
           list.append(window.StatusAsks.createAskRow(ask, {changed: () => showAsks(true), publicUrl: public_url, within: "operation",
                                                      currentPath: "/operations/" + configuration.operation}));
-        } else {
+        }
+        parts.push(heading, list);
+      }
+      if (closed.length) {
+        const history = make("details", null, "closed-asks"), summary = make("summary", "Closed asks "), list = make("ul", null, "link-list");
+        history.open = Boolean(section.querySelector(".closed-asks")?.open);
+        summary.append(make("span", String(closed.length), "count"));
+        for (const ask of closed) {
           const row = make("li"), link = make("a", ask.title);
           link.href = ask.thread_link;
           row.append(ask.status[0].toUpperCase() + ask.status.slice(1) + " · ", link);
           list.append(row);
         }
+        history.append(summary, list);
+        parts.push(history);
       }
-      const heading = make("h2", "Related asks "); heading.append(make("span", String(related.length), "count"));
-      section.replaceChildren(heading, list);
+      section.replaceChildren(...parts);
       window.StatusControls.fitTitles(section);
     }).catch(() => {});
   }

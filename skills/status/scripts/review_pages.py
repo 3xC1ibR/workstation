@@ -274,14 +274,20 @@ def render_surprisal_diff(surprisal):
 def related_ask_links(base, asks, *, legacy=False):
     if not asks:
         return ""
-    rows = []
+    # Open asks are current work and stand in the list; closed asks are history and fold behind one control.
+    rows = {"open": [], "closed": []}
     for ask in asks:
         status = ask.get("status", "open")
         href = (f'{base}/?mode=all#ask-{ask["id"]}' if status == "open" else ask["thread_link"])
         target = "_blank" if legacy else "_top"
-        rows.append(f'<li>{escape(status.capitalize())} · <a href="{escape(href)}" target="{target}" '
-                    f'rel="noopener">{escape(ask["title"])}</a></li>')
-    return '<section class="context-asks"><h2>Related asks</h2><ul class="link-list">' + "".join(rows) + '</ul></section>'
+        rows["open" if status == "open" else "closed"].append(
+            f'<li>{escape(status.capitalize())} · <a href="{escape(href)}" target="{target}" '
+            f'rel="noopener">{escape(ask["title"])}</a></li>')
+    current = (f'<h2>Related asks <span class="count">{len(rows["open"])}</span></h2>'
+               f'<ul class="link-list">{"".join(rows["open"])}</ul>') if rows["open"] else ""
+    closed = (f'<details class="closed-asks"><summary>Closed asks <span class="count">{len(rows["closed"])}</span></summary>'
+              f'<ul class="link-list">{"".join(rows["closed"])}</ul></details>') if rows["closed"] else ""
+    return f'<section class="context-asks" aria-label="Related asks">{current}{closed}</section>'
 
 
 def delivery_page(addresses, delivery, body, embedded="", public_url=None, *, sheet=False, ask_links=""):

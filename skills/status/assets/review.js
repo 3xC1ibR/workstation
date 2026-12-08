@@ -974,7 +974,12 @@
         const meta = make("span", null, "overview-meta");
         meta.append(createReviewMetadata(item, {ask: item.kind === "ask"}));
         appendReviewContext(meta, item.received_at || item.created_at);
-        button.append(title, meta);
+        // The same row as a standing monitor: on a desk the age stands in its own right-hand column before the arrow
+        // that says the row opens; a phone keeps the age in the details line.
+        const stamp = reviewAge(item.received_at || item.created_at), aside = make("span", null, "row-aside");
+        if (stamp) aside.append(stamp);
+        const arrow = make("span", "→", "row-arrow"); arrow.setAttribute("aria-hidden", "true");
+        button.append(title, aside, arrow, meta);
         const preview = item.kind === "ask" ? "" : previewText(item);
         if (preview) {
           const line = inlineText("span", preview, "overview-recommendation");
@@ -993,9 +998,10 @@
       }
       parent.append(section);
     };
+    // On a desk the left column holds what waits on him and what is off course, the right the work to read.
     addSection(left, "Needs you", askItems, "asks", Math.max(5, asks.filter(item => item.blocking).length));
-    addSection(left, "Prototypes & exploratory", explore, "explore", 3);
     addSection(right, "Staff work ready for decision", decisions, "decisions", 6);
+    addSection(right, "Prototypes & exploratory", explore, "explore", 3);
     if (standing.length) {
       const section = make("section", null, "overview-section overview-standing");
       section.id = "brief-standing";
@@ -1008,7 +1014,7 @@
       const link = make("a", `All ${standing.length} monitors`, "overview-all");
       link.href = `${base}/?mode=all#standing`;
       section.append(link);
-      right.append(section);
+      left.append(section);
     }
     container.replaceChildren(hero, left, right);
   }
@@ -1159,7 +1165,7 @@
     const brief = element("mode-brief"), columns = brief.querySelectorAll(".brief-column");
     if (columns.length) {
       const sections = ["asks", "decisions", "explore", "standing"].map(kind => brief.querySelector(".overview-" + kind));
-      if (wide) { place(columns[0], [sections[0], sections[2]]); place(columns[1], [sections[1], sections[3]]); }
+      if (wide) { place(columns[0], [sections[0], sections[3]]); place(columns[1], [sections[1], sections[2]]); }
       else place(brief, sections);
     }
     if (focused && document.activeElement !== focused && focused.isConnected) focused.focus({preventScroll: true});

@@ -146,7 +146,8 @@ margin column and the two-column Brief and All begin at 1184 px.
   Dismiss and Discuss close its foot.
 - **Choices:** native radios in one bordered list (radius 12) the width of
   the note box beneath it, rows of at least 44 px divided by hairlines. The
-  chosen row is filled edge to edge with the quiet surface. From 641 px an
+  chosen row is filled edge to edge with the quiet surface and carries a 3 px
+  ink left edge, the same mark as the queue's item in hand. From 641 px an
   option shows its name at 15 px medium and the whole rationale beneath at
   14/20 px secondary; Recommended is a right-aligned word. On phones the rows
   list names only, with Recommended under the name, and each row has its own
@@ -190,17 +191,27 @@ margin column and the two-column Brief and All begin at 1184 px.
   response on desktop (400 px response column, the queue hidden; Dismiss and
   Discuss move to the sheet's foot) and replaces the sheet on phones, with
   Close report and a standalone-page link. Report and delivery internals keep
-  their own layout and trust boundaries.
+  their own layout and trust boundaries. A report reads current work first:
+  the assessment, For you to do, Decisions and what changed, then the
+  operation's asks. Open asks stand as rows under Related asks with their
+  count; closed asks (resolved, withdrawn) fold behind one Closed asks
+  control with its count, each state word in a column before its title.
 - **Brief:** the date, then a register of four counted cells (Needs you,
   Decisions, Explore, Standing) that jump to their sections, and one solid
-  Triage N items → button. Each cell carries a small down arrow. Standing's
+  Triage N items → button. From 641 px the register and the button share one
+  row: the register fills the row up to the button, so the row's two ends
+  align with the columns beneath. Each cell carries a small down arrow. Standing's
   cell names its off-track and at-risk counts on desktop; on phones the same
   words sit on one line under the register. Sections: the first five asks (and every blocking one)
   with one metadata line; the first six decisions with the agent's call in two
   lines; three exploratory items; Standing shows exceptions only, with a link
-  to all monitors. Every truncated list ends in a link to the whole list. Two
-  columns from 1184 px; one column on phones in the order Needs you,
-  Decisions, Explore, Standing.
+  to all monitors. Every truncated list ends in a link to the whole list. Every
+  row in every section is one format: from 641 px the title, then a
+  right-aligned age and a trailing arrow, with the details and preview beneath
+  the title; on phones the age is inline in the details. Two columns from
+  1184 px: the left holds Needs you then Standing (what waits on the owner and
+  what is off course), the right Decisions then Explore (the work to read).
+  One column below that in the order Needs you, Decisions, Explore, Standing.
 - **All:** views Open / Waiting / Later / Done / Everything as quiet text
   tabs with a filled current view on desktop. Domain, Work type and Time are
   themed native selects in the view row. On phones the toolbar mirrors
@@ -739,3 +750,34 @@ this design first.
   hairlines: the 2026-12-02 rule against any shadow is restored in full.
 - Triage's count sits beside its tab on every screen; keys are shown in
   lowercase as bordered keys; Full report is outlined with its arrow.
+
+### One Brief row, a composed Brief header, current work before closed asks · 2026-12-08 (round 5)
+
+Four narrow corrections after the final check scored the page on four screens
+the climb had not used. Nothing else changed; the phone Brief, All and the
+ask screens are pixel-identical to round 2.
+
+- Brief rows: Needs you, Decisions and Explore had lost the right-aligned age
+  and the trailing arrow that Standing rows kept, so one screen had two row
+  formats and ages did not line up. Every Brief row now uses the Standing
+  row's format from 641 px (title, right-aligned tabular age, arrow; details
+  and preview beneath the title), and the details line drops its age there so
+  each viewport shows age once. Phones keep the age inline.
+- Brief header: on the 1280 px desk the register stopped at the 592 px measure,
+  16 px short of the column rule beneath and 400 to 510 px short of the Triage
+  button. The register now fills the row up to the button at every width from
+  641 px, so both ends of the row align with the columns.
+- Brief columns: Needs you with Explore left about 670 px empty under the left
+  column and put off-course monitors under exploratory reading. The left
+  column is now Needs you then Standing, the right Decisions then Explore;
+  the one-column order is unchanged.
+- Report order: an operation's asks stood above For you to do, and closed asks
+  were listed like live work. The asks now follow the current work, and closed
+  asks fold behind one Closed asks control. The delivery page's server-rendered
+  list folds its closed asks the same way and keeps its position.
+- The chosen option: a quiet fill alone measured 1.19:1 against the sheet. The
+  chosen row adds a 3 px ink left edge, a solid bar clipped to the list's
+  corner and not a shadow, on every sheet.
+- Rejected: narrowing Brief to 1120 px (its edges would leave the masthead's
+  on the desk shared with Triage), and a hairline-framed register without a
+  box (a second register style for the same four counts).

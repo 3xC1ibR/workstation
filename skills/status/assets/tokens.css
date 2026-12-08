@@ -98,7 +98,7 @@
 :root { --text-gap: 2px; --phone-row-padding: 10px; --phone-ask-title-leading: 20px; --inline-code-text: .92em; }
 
 :root { --field-width: 160px; --field-height: 88px; }
-:root { --ask-number-width: 88px; }
+:root { --ask-number-width: 88px; --ask-state-width: 88px; }
 
 /* reference-rethink (2026-12-08): one sheet at a time under a graduated rule. Seed digits 6060 set the
    600 px class reading measure; 1111 gives the tally of single ticks, one per queue item. */
