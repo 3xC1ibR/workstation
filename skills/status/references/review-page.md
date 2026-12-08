@@ -192,10 +192,12 @@ Decline; Accept or Request changes; Grant or Decline), an optional note,
 Snooze, and Dismiss. Ribbon Field records the resolution as the user's and
 wakes the asking agent through its inbox. After Ribbon Field accepts, the page
 reads the list again. A refused request keeps the typed text and shows Ribbon
-Field's reason. The answer reaches Ribbon Field by one of two paths, chosen by
-the address the page is open on:
+Field's reason. The answer reaches Ribbon Field by one of two paths. The page
+first reads Status's `GET /api/config` on a `.ts.net` address; when
+`local_forwarding` is true it uses the same forwarding path as loopback,
+without asking Ribbon Field to pair this browser.
 
-- **Tailnet address.** The page and Ribbon Field's web interface share one
+- **Another device at the tailnet address.** The page and Ribbon Field's web interface share one
   origin, so the page's script sends the resolution straight to Ribbon Field
   with the browser's own Ribbon Field pairing:
   1. `GET /api/browser/config` returns the request token when the browser is paired.
@@ -203,13 +205,24 @@ the address the page is open on:
      resolves the ask; `POST /api/browser/asks/<id>/snooze` with `{until}` snoozes it.
 
   Ribbon Field checks the paired-device cookie, the token, and the origin. The
-  Status service takes no part and refuses `/api/ask-resolution` on this
-  address. When the browser is not paired (Ribbon Field answers 401), the page
-  says so and names the local address; pair the browser from Ribbon Field on
-  the Mac (Remote access).
-- **Local address** (`http://127.0.0.1:8766`). No pairing is needed. The page
-  posts `{id, body, snooze?}` to the Status service's `POST /api/ask-resolution`
-  under the same Origin and token rules as every other write, and the service
+  Status service takes no part and refuses its own forwarding endpoints for
+  another device. When the browser is not paired (Ribbon Field answers 401),
+  create a pairing link in Ribbon Field on the Mac (Remote access) and open it
+  on that device.
+- **This Mac, at loopback or its tailnet address.** No pairing is needed.
+  Loopback includes `http://127.0.0.1:8766`. At the configured tailnet address,
+  Status requires exactly one valid IP across every comma-separated entry in
+  every `X-Forwarded-For` header line, matching one of this Mac's normalized
+  `Self.TailscaleIPs`. Missing, malformed, multi-hop, and duplicate entries
+  are refused, including repeated copies of the Mac's own IP. Addresses come
+  from `tailscale status --json` only while `BackendState` is `Running`, with
+  a cache of at most 60 seconds; failed discovery grants no forwarding access.
+  A live check on 2026-12-08 found that Serve supplies a single IP and replaces
+  injected forwarding headers. The exact-one-entry rule also rejects injected
+  chains if a proxy appends them in a future version.
+  The page posts `{id, body, snooze?}` to the Status service's `POST /api/ask-resolution`
+  under the same accepted-Host, trusted `Origin`, and `X-Status-Token` rules as
+  every other write. A self-IP match never bypasses those checks. The service
   forwards the resolution to Ribbon Field's loopback interface, whose address
   it reads from Ribbon Field's discovery record. Ribbon Field authorizes
   loopback requests itself, so this adds no authority beyond what any process
@@ -221,11 +234,12 @@ Ribbon Field and the Status service refuse its requests.
 
 **Replying without resolving.** When no offered answer fits, **Reply** sends
 the words in the ask's text line to the asking conversation as a user message
-that names the ask number and title, and leaves the ask open. On the local
-address the Status service forwards it (`POST /api/ask-reply {id, text}`,
-local address only) to Ribbon Field's loopback interface. On the tailnet the
-paired browser calls Ribbon Field directly. Both paths use the same sequence
-for ask replies, selection questions and custom report or delivery responses.
+that names the ask number and title, and leaves the ask open. On this Mac,
+at loopback or the verified tailnet self-IP, the Status service forwards it
+(`POST /api/ask-reply {id, text}`) to Ribbon Field's loopback interface under
+the exact single-IP, Host, Origin, and token checks above. On another tailnet
+device the paired browser calls Ribbon Field directly. Both paths use the same
+sequence for ask replies, selection questions and custom report or delivery responses.
 They first post `{"attention":"now","quiet":false}` to
 `/api/browser/threads/<conversation>` with `Prefer: return=minimal` to reopen
 the conversation and enable reply notifications. They read the session queue,
@@ -326,8 +340,10 @@ item: for a report, the conversation of its operation's latest version; for a
 delivery, its `thread`. The message carries only the item's title and version, the
 section, the selection, its passage, and the request; how to respond is in SKILL.md. On this Mac the page posts `{kind, id, message}` to
 `/api/item-message` and the service queues it in Ribbon Field (the same
-loopback path as an ask's reply); on the tailnet address a paired browser
-queues it in Ribbon Field directly, and an unpaired one says so. The service
+forwarding path and verification as an ask's reply, including the Mac's own
+tailnet address). On another tailnet device a paired browser queues it in
+Ribbon Field directly, and an unpaired one says so. Custom report and delivery
+responses and **Send & Hold** use this same connection discovery. The service
 resolves the conversation from the item; the page cannot choose another.
 Usage events record `item_message` with the action `explain` or `question`.
 

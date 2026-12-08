@@ -139,6 +139,12 @@
     if (connection && !renew) return connection;
     // On this Mac the Status service forwards answers to Ribbon Field's loopback interface; no pairing is needed.
     if (LOCAL) return (connection = {state: "local"});
+    if (location.hostname.endsWith(".ts.net")) {
+      try {
+        const config = await request("/api/config");
+        if (config.local_forwarding === true) return (connection = {state: "local"});
+      } catch { /* A discovery failure still permits the browser's existing Ribbon Field pairing. */ }
+    }
     try {
       const response = await fetch("/api/browser/config", {cache: "no-store", credentials: "same-origin"});
       const body = await response.json().catch(() => null);
@@ -413,9 +419,7 @@
       const note = make("p", null, "ask-unavailable");
       if (connection.state === "unpaired") {
         const pair = make("a", "Open Ribbon Field"); pair.href = "/";
-        const local = make("a", "http://127.0.0.1:8766/"); local.href = "http://127.0.0.1:8766/";
-        note.append("This browser is not paired with Ribbon Field, so an answer cannot be sent from this address. On the Mac itself, answer at ", local,
-                    " with no pairing. On another device, create a pairing link in Ribbon Field on your Mac, or answer there. ", pair);
+        note.append("This browser is not paired with Ribbon Field. To answer from this device, create a pairing link in Ribbon Field on your Mac, then open it here. ", pair);
       } else if (publicUrl && !location.href.startsWith(publicUrl)) {
         const address = make("a", publicUrl + "/"); address.href = publicUrl + "/";
         note.append("Answers are sent through Ribbon Field's tailnet address. Open this page at ", address, " to answer here, or answer in Ribbon Field.");
@@ -459,5 +463,5 @@
   // True while the user is part-way through an answer, so a list refresh must not disturb it.
   const editing = () => [...drafts.values()].some(state => state.busy) || Boolean(document.activeElement?.closest?.(".ask-detail"));
   // The same way to Ribbon Field serves messages about a selection (selection_messages.js).
-  window.StatusAsks = {appendRelatedLinks, createAskRow, editing, ribbonField: {connect, queueMessage, local: LOCAL}};
+  window.StatusAsks = {appendRelatedLinks, createAskRow, editing, ribbonField: {connect, queueMessage, get local() { return LOCAL || connection?.state === "local"; }}};
 })();

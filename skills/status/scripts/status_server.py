@@ -4,12 +4,15 @@ from __future__ import annotations
 
 import argparse
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+import ipaddress
 import json
 import os
 from pathlib import Path
 import secrets
+import shutil
 import subprocess
 import sys
+import threading
 import time
 import urllib.error
 import urllib.request
@@ -87,8 +90,49 @@ def public_address(value):
     return f"https://{address.netloc}", address.netloc, address.path.rstrip("/")
 
 
+def read_tailscale_self_addresses():
+    """Read only this running Tailscale node's addresses; discovery failures grant no authority."""
+    candidates = [shutil.which("tailscale"), "/Applications/Tailscale.app/Contents/MacOS/Tailscale",
+                  str(Path.home() / "Applications/Tailscale.app/Contents/MacOS/Tailscale")]
+    for executable in dict.fromkeys(candidate for candidate in candidates if candidate):
+        try:
+            result = subprocess.run([executable, "status", "--json"], capture_output=True, text=True, check=True,
+                                    timeout=3, env={**os.environ, "TAILSCALE_BE_CLI": "1"})
+            status = json.loads(result.stdout)
+            if status.get("BackendState") != "Running":
+                return frozenset()
+            values = status["Self"]["TailscaleIPs"]
+            if not isinstance(values, list) or not all(isinstance(value, str) for value in values):
+                return frozenset()
+            return frozenset(ipaddress.ip_address(value) for value in values)
+        except (OSError, subprocess.SubprocessError, ValueError, KeyError, TypeError, AttributeError):
+            continue
+    return frozenset()
+
+
+class TailscaleAddressCache:
+    """Bound discovery to one read per interval, including failures, without retaining expired addresses."""
+    def __init__(self, reader, ttl=60, clock=time.monotonic):
+        if not 0 < ttl <= 60:
+            raise ValueError("The Tailscale address cache interval must be greater than zero and at most 60 seconds.")
+        self.reader, self.ttl, self.clock = reader, ttl, clock
+        self.addresses, self.expires = frozenset(), 0
+        self.lock = threading.Lock()
+
+    def current(self):
+        with self.lock:
+            if self.clock() >= self.expires:
+                try:
+                    self.addresses = frozenset(ipaddress.ip_address(value) for value in self.reader())
+                except (OSError, ValueError, TypeError):
+                    self.addresses = frozenset()
+                self.expires = self.clock() + self.ttl
+            return self.addresses
+
+
 def make_server(root, port=DEFAULT_PORT, *, public_url=None, ask_reader=None, ask_resolver=resolve_ask, ask_replier=reply_to_ask,
-                message_sender=queue_message, coord_db=None):
+                message_sender=queue_message, coord_db=None, tailscale_ip_reader=read_tailscale_self_addresses,
+                tailscale_ip_ttl=60, tailscale_ip_clock=time.monotonic):
     root = Path(root).resolve()
     reports, deliveries, usage, states = StatusReports(root), Deliveries(root), UsageEvents(root), DocumentStates(root)
     asks = ask_reader or AskReader()
@@ -98,6 +142,7 @@ def make_server(root, port=DEFAULT_PORT, *, public_url=None, ask_reader=None, as
     token = secrets.token_urlsafe(32)
     public = public_address(public_url)
     policy = page_policy(public)
+    tailscale_addresses = TailscaleAddressCache(tailscale_ip_reader, tailscale_ip_ttl, tailscale_ip_clock)
 
     class Handler(BaseHTTPRequestHandler):
         def setup(self):
@@ -148,6 +193,22 @@ def make_server(root, port=DEFAULT_PORT, *, public_url=None, ask_reader=None, as
         def remote(self):
             """True for a request relayed from the configured public address."""
             return bool(public) and self.headers.get("Host") == public[1]
+
+        def same_host_tailnet(self):
+            """Trust exactly one Serve-supplied client IP, never an appended or duplicate forwarding chain."""
+            if not self.remote():
+                return False
+            entries = [entry.strip() for line in self.headers.get_all("X-Forwarded-For", []) for entry in line.split(",")]
+            if len(entries) != 1:
+                return False
+            try:
+                address = ipaddress.ip_address(entries[0])
+            except ValueError:
+                return False
+            return address in tailscale_addresses.current()
+
+        def local_forwarding(self):
+            return not self.remote() or self.same_host_tailnet()
 
         def accepted_host(self):
             return self.headers.get("Host") in self.local_hosts() or self.remote()
@@ -420,7 +481,7 @@ def make_server(root, port=DEFAULT_PORT, *, public_url=None, ask_reader=None, as
                 elif path in {"/health", "/api/health"}:
                     self.send(200, {"service": SERVICE, "version": VERSION, "inbox": str(reports.root), "public_url": self.public_url()})
                 elif path == "/api/config":
-                    self.send(200, {"token": token})
+                    self.send(200, {"token": token, "local_forwarding": self.local_forwarding()})
                 elif path == "/api/review":
                     if "fresh=asks" in urlsplit(self.path).query:
                         asks.invalidate()
@@ -522,19 +583,19 @@ def make_server(root, port=DEFAULT_PORT, *, public_url=None, ask_reader=None, as
                     usage.record("response", item_kind="operation", item=operation["latest"], action=body["action"], remote=self.remote())
                     self.send(200, operation)
                 elif path == "/api/ask-reply":
-                    if self.remote():
-                        raise PermissionError("On the tailnet address, replies go through Ribbon Field's paired-device sign-in.")
+                    if not self.local_forwarding():
+                        raise PermissionError("On another device, replies require this browser's Ribbon Field pairing.")
                     ask = next((entry for entry in asks.current()["asks"] if entry["id"] == body["id"]), None)
                     if ask is None:
                         raise ValueError("This ask is no longer open. Refresh the page.")
                     self.send(200, ask_replier(ask, body["text"]))
                 elif path == "/api/item-message":
-                    if self.remote():
-                        raise PermissionError("On the tailnet address, messages go through Ribbon Field's paired-device sign-in.")
+                    if not self.local_forwarding():
+                        raise PermissionError("On another device, messages require this browser's Ribbon Field pairing.")
                     self.send(200, message_sender(self.conversation(body["kind"], body["id"]), body["message"]))
                 elif path == "/api/ask-resolution":
-                    if self.remote():
-                        raise PermissionError("On the tailnet address, answers go through Ribbon Field's paired-device sign-in.")
+                    if not self.local_forwarding():
+                        raise PermissionError("On another device, answers require this browser's Ribbon Field pairing.")
                     result = ask_resolver(body["id"], body["body"], snooze=body.get("snooze") is True)
                     asks.invalidate()
                     self.send(200, result)

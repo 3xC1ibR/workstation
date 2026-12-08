@@ -1,0 +1,180 @@
+"""Host-only forwarding authority, CLI discovery, and expiry without a live Tailscale dependency."""
+from concurrent.futures import ThreadPoolExecutor
+import http.client
+import ipaddress
+import json
+import os
+from pathlib import Path
+import subprocess
+import sys
+import tempfile
+import threading
+import unittest
+from unittest.mock import patch
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts"))
+from delivery_store import publish
+from ribbon_field_asks import AskReader
+from status_server import make_server, read_tailscale_self_addresses, TailscaleAddressCache
+
+HOST = "machine.example.ts.net"
+ORIGIN = "https://" + HOST
+SELF_IPS = ("100.98.56.80", "fd7a:115c:a1e0::b332:3851")
+
+
+class TailscaleDiscoveryTests(unittest.TestCase):
+    def result(self, **changes):
+        value = {"BackendState": "Running", "Self": {"TailscaleIPs": list(SELF_IPS)}}
+        return subprocess.CompletedProcess([], 0, json.dumps({**value, **changes}), "")
+
+    def test_path_discovery_and_both_application_locations(self):
+        with patch("status_server.shutil.which", return_value="/test/tailscale"), \
+             patch("status_server.Path.home", return_value=Path("/test/home")), \
+             patch("status_server.subprocess.run", side_effect=[FileNotFoundError(), FileNotFoundError(), self.result()]) as run:
+            self.assertEqual(read_tailscale_self_addresses(), frozenset(map(ipaddress.ip_address, SELF_IPS)))
+        self.assertEqual([call.args[0] for call in run.call_args_list], [
+            ["/test/tailscale", "status", "--json"],
+            ["/Applications/Tailscale.app/Contents/MacOS/Tailscale", "status", "--json"],
+            ["/test/home/Applications/Tailscale.app/Contents/MacOS/Tailscale", "status", "--json"],
+        ])
+        for call in run.call_args_list:
+            self.assertEqual(call.kwargs["env"], {**os.environ, "TAILSCALE_BE_CLI": "1"})
+            self.assertEqual(call.kwargs["timeout"], 3)
+            self.assertTrue(call.kwargs["check"])
+
+    def test_inactive_malformed_and_unavailable_discovery_grant_no_authority(self):
+        cases = [self.result(BackendState="Stopped"), self.result(BackendState="Starting"),
+                 self.result(Self={}), self.result(Self={"TailscaleIPs": [SELF_IPS[0], "invalid"]}),
+                 self.result(Self={"TailscaleIPs": SELF_IPS[0]}), self.result(Self={"TailscaleIPs": [100]}),
+                 subprocess.CompletedProcess([], 0, "invalid json", ""),
+                 subprocess.TimeoutExpired("tailscale", 3), FileNotFoundError(),
+                 subprocess.CalledProcessError(1, "tailscale")]
+        for result in cases:
+            with self.subTest(result=result), patch("status_server.shutil.which", return_value=None), \
+                 patch("status_server.subprocess.run", **({"side_effect": result} if isinstance(result, Exception) else {"return_value": result})):
+                self.assertEqual(read_tailscale_self_addresses(), frozenset())
+
+    def test_cache_normalizes_serializes_and_expires_successes_and_failures(self):
+        now, calls, values = [0], [], [list(SELF_IPS)]
+        def read():
+            calls.append(True)
+            value = values[0]
+            if isinstance(value, Exception):
+                raise value
+            return value
+        cache = TailscaleAddressCache(read, ttl=10, clock=lambda: now[0])
+        with ThreadPoolExecutor(max_workers=4) as workers:
+            results = list(workers.map(lambda _: cache.current(), range(12)))
+        self.assertTrue(all(result == frozenset(map(ipaddress.ip_address, SELF_IPS)) for result in results))
+        self.assertEqual(len(calls), 1)
+        values[0], now[0] = OSError("Unavailable"), 10
+        self.assertEqual(cache.current(), frozenset())
+        values[0], now[0] = [SELF_IPS[0]], 19
+        self.assertEqual(cache.current(), frozenset())
+        now[0] = 20
+        self.assertEqual(cache.current(), frozenset([ipaddress.ip_address(SELF_IPS[0])]))
+        self.assertEqual(len(calls), 3)
+        for ttl in (0, -1, 61, float("inf"), float("nan")):
+            with self.subTest(ttl=ttl), self.assertRaises(ValueError):
+                TailscaleAddressCache(read, ttl=ttl)
+
+
+class LocalForwardingTests(unittest.TestCase):
+    def setUp(self):
+        directory = tempfile.TemporaryDirectory()
+        self.addCleanup(directory.cleanup)
+        self.root, self.forwarded, self.reads, self.now = Path(directory.name), [], [], [0]
+        self.addresses = list(SELF_IPS)
+        self.identifier = publish({"title": "Forwarding verification", "summary": "Test delivery."},
+                                  workspace="/project", thread_id="publisher", root=self.root)
+        self.ask = {"id": 7, "session_id": "publisher", "title": "Approve verification", "kind": "approval"}
+        self.server = make_server(self.root, 0, public_url=ORIGIN + "/status", tailscale_ip_reader=self.read_addresses,
+                                  tailscale_ip_ttl=5, tailscale_ip_clock=lambda: self.now[0],
+                                  ask_reader=AskReader(lambda: {"available": True, "reason": None, "asks": [self.ask]}),
+                                  ask_resolver=lambda *args, **kwargs: self.forward("resolution", args, kwargs),
+                                  ask_replier=lambda *args: self.forward("reply", args),
+                                  message_sender=lambda *args: self.forward("message", args))
+        worker = threading.Thread(target=self.server.serve_forever, kwargs={"poll_interval": .01}, daemon=True)
+        worker.start()
+        self.addCleanup(worker.join, 2)
+        self.addCleanup(self.server.server_close)
+        self.addCleanup(self.server.shutdown)
+        self.token = self.request("/api/config", remote=False)[1]["token"]
+
+    def read_addresses(self):
+        self.reads.append(True)
+        return self.addresses
+
+    def forward(self, *args):
+        self.forwarded.append(args)
+        return {"queued": True}
+
+    def request(self, path, body=None, *, remote=True, forwarded=(), headers=None):
+        connection = http.client.HTTPConnection("127.0.0.1", self.server.server_port, timeout=5)
+        self.addCleanup(connection.close)
+        fields = {"Host": HOST if remote else f"127.0.0.1:{self.server.server_port}",
+                  "Origin": ORIGIN if remote else f"http://127.0.0.1:{self.server.server_port}", "X-Status-Token": self.token if hasattr(self, "token") else ""}
+        fields.update(headers or {})
+        connection.putrequest("GET" if body is None else "POST", ("/status" if remote else "") + path, skip_host=True)
+        for name, value in fields.items():
+            if value is not None:
+                connection.putheader(name, value)
+        for value in forwarded:
+            connection.putheader("X-Forwarded-For", value)
+        content = json.dumps(body).encode() if body is not None else None
+        if content:
+            connection.putheader("Content-Type", "application/json")
+            connection.putheader("Content-Length", str(len(content)))
+        connection.endheaders(content)
+        response = connection.getresponse()
+        return response.status, json.loads(response.read())
+
+    def posts(self):
+        return [("/api/ask-resolution", {"id": 7, "body": {"resolution": "approved"}}),
+                ("/api/ask-reply", {"id": 7, "text": "Please clarify."}),
+                ("/api/item-message", {"kind": "delivery", "id": self.identifier, "message": "Explain."})]
+
+    def test_loopback_and_normalized_self_ipv4_and_ipv6_forward_all_three_actions(self):
+        for remote, forwarded in [(False, ()), (True, (SELF_IPS[0],)), (True, (SELF_IPS[1],)),
+                                  (True, (" FD7A:115C:A1E0:0:0:0:B332:3851 ",))]:
+            with self.subTest(remote=remote, forwarded=forwarded):
+                self.assertTrue(self.request("/api/config", remote=remote, forwarded=forwarded)[1]["local_forwarding"])
+                for path, body in self.posts():
+                    self.assertEqual(self.request(path, body, remote=remote, forwarded=forwarded)[0], 200)
+        self.assertEqual(len(self.forwarded), 12)
+        self.assertEqual(len(self.reads), 1)
+
+    def test_other_devices_missing_invalid_multi_hop_and_duplicate_headers_are_refused(self):
+        cases = [(), ("100.64.0.99",), ("",), ("invalid",), ("unknown",), ("100.98.56.80:443",),
+                 ("[" + SELF_IPS[1] + "]",), (SELF_IPS[1] + "%en0",),
+                 (SELF_IPS[0] + ", 100.64.0.99",), ("100.64.0.99, " + SELF_IPS[0],),
+                 (SELF_IPS[0] + ", " + SELF_IPS[1],), (SELF_IPS[0] + ",",),
+                 (SELF_IPS[0], "100.64.0.99"), ("100.64.0.99", SELF_IPS[0]),
+                 (SELF_IPS[0], SELF_IPS[0]), (SELF_IPS[0], ""), (SELF_IPS[0] + ", " + SELF_IPS[0],)]
+        for forwarded in cases:
+            with self.subTest(forwarded=forwarded):
+                self.assertFalse(self.request("/api/config", forwarded=forwarded)[1]["local_forwarding"])
+                for path, body in self.posts():
+                    self.assertEqual(self.request(path, body, forwarded=forwarded)[0], 403)
+        self.assertEqual(self.forwarded, [])
+
+    def test_self_ip_never_bypasses_host_origin_or_token_checks(self):
+        for headers in ({"Host": "untrusted.invalid"}, {"Origin": None}, {"Origin": "null"},
+                        {"Origin": "https://untrusted.invalid"}, {"X-Status-Token": None}, {"X-Status-Token": "incorrect"}):
+            for path, body in self.posts():
+                with self.subTest(headers=headers, path=path):
+                    self.assertEqual(self.request(path, body, forwarded=(SELF_IPS[0],), headers=headers)[0], 403)
+        self.assertEqual(self.forwarded, [])
+
+    def test_expired_addresses_lose_forwarding_authority(self):
+        self.assertTrue(self.request("/api/config", forwarded=(SELF_IPS[0],))[1]["local_forwarding"])
+        self.addresses, self.now[0] = [], 5
+        self.assertFalse(self.request("/api/config", forwarded=(SELF_IPS[0],))[1]["local_forwarding"])
+        for path, body in self.posts():
+            self.assertEqual(self.request(path, body, forwarded=(SELF_IPS[0],))[0], 403)
+        self.assertEqual(len(self.reads), 2)
+        self.assertEqual(self.forwarded, [])
+
+
+if __name__ == "__main__":
+    unittest.main()

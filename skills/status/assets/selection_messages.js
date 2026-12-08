@@ -102,6 +102,7 @@
     panel.querySelector(".selection-status")?.remove();
     panel.append(pending);
     try {
+      await ribbonField.connect();
       if (ribbonField.local) await request("/api/item-message", {kind: item.kind, id: item.id, message: text});
       else await ribbonField.queueMessage(item.session, {message: text, requestId: "review-page-selection-" + crypto.randomUUID()});
       measure({type: "item_message", view: item.view, item_kind: item.usageKind, item: item.id, action: note.trim() ? "question" : "explain"});

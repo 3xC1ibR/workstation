@@ -1,0 +1,231 @@
+"""Real HTTPS browser coverage for self-IP forwarding and remote browser pairing."""
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+import http.client
+import json
+from pathlib import Path
+import ssl
+import sys
+import tempfile
+import unittest
+from urllib.parse import urlsplit
+
+import test_response_browser as fixtures
+from test_local_forwarding import HOST, ORIGIN, SELF_IPS
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts"))
+from build_status import render
+from delivery_store import publish
+from register_status import register
+from ribbon_field_asks import AskReader
+from ribbon_field_queue_fixture import ConversationQueue
+from status_server import make_server
+from test_responses import document
+
+
+@unittest.skipUnless(fixtures.sync_playwright, "Install Playwright and Chromium to run the browser regression")
+class LocalForwardingBrowserTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        fixtures.SharedHostBrowserTests.setUpClass.__func__(cls)
+
+    serve = fixtures.SharedHostBrowserTests.serve
+
+    def setUp(self):
+        directory = tempfile.TemporaryDirectory()
+        self.addCleanup(directory.cleanup)
+        self.root = Path(directory.name)
+        self.forwarded_for, self.forwarded, self.browser_reads, self.failures = (SELF_IPS[0],), [], [], []
+        self.queue, self.resolutions = ConversationQueue("publisher"), []
+        self.ask = {"id": 7, "session_id": "asking-agent", "kind": "approval", "title": "Approve verification",
+                    "options": [], "resolutions": ["approved", "declined", "dismissed"], "blocking": False,
+                    "created_at": "2026-12-08T09:00:00+00:00", "cwd": "/ask-project", "thread_title": "Verification",
+                    "thread_link": "agentcoord://thread/asking-agent"}
+        self.server = self.serve(make_server(self.root, 0, public_url=ORIGIN + "/status", tailscale_ip_reader=lambda: SELF_IPS,
+            ask_reader=AskReader(lambda: {"available": True, "reason": None, "asks": [self.ask]}),
+            ask_resolver=lambda *args, **kwargs: self.record("resolution", args),
+            ask_replier=lambda *args: self.record("reply", args),
+            message_sender=lambda *args: self.record("message", args)))
+        relay = ThreadingHTTPServer(("127.0.0.1", 0), self.relay_handler())
+        encryption = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+        encryption.load_cert_chain(self.certificate, self.key)
+        relay.socket = encryption.wrap_socket(relay.socket, server_side=True)
+        self.serve(relay)
+        driver = fixtures.sync_playwright().start()
+        self.addCleanup(driver.stop)
+        browser = driver.chromium.launch(args=[f"--host-resolver-rules=MAP {HOST}:443 127.0.0.1:{relay.server_port}"])
+        self.addCleanup(browser.close)
+        self.context = browser.new_context(ignore_https_errors=True, viewport={"width": 1280, "height": 900})
+        self.context.route("https://rs-macbook-pro.tailffa31c.ts.net:8447/**", lambda route: route.abort())
+        self.page = self.context.new_page()
+        self.page.on("pageerror", lambda error: self.failures.append(str(error)))
+        self.delivery = publish({"title": "Verification delivery", "summary": "The discrepancy was resolved."},
+                                workspace="/project", thread_id="publisher", root=self.root)
+        report = document()
+        del report["response_fields"]
+        report["decisions"] = [{"question": "Release verification?", "recommendation": "Release", "why": "Review complete."}]
+        self.report = register(report, render(report), workspace="/project", thread_id="publisher", root=self.root)
+
+    def record(self, action, arguments):
+        self.forwarded.append((action, arguments))
+        return {"queued": True}
+
+    def relay_handler(self):
+        test = self
+        class Relay(BaseHTTPRequestHandler):
+            def log_message(self, *args):
+                pass
+
+            def answer(self, status, body):
+                content = json.dumps(body).encode() if body is not None else b""
+                self.send_response(status)
+                self.send_header("Content-Type", "application/json")
+                self.send_header("Content-Length", str(len(content)))
+                self.end_headers()
+                self.wfile.write(content)
+
+            def do_GET(self):
+                address = urlsplit(self.path)
+                length = int(self.headers.get("Content-Length", "0"))
+                body = self.rfile.read(length) if length else None
+                if address.path.startswith("/status/"):
+                    connection = http.client.HTTPConnection("127.0.0.1", test.server.server_port, timeout=5)
+                    try:
+                        connection.putrequest(self.command, self.path, skip_host=True)
+                        for name in ("Content-Type", "Origin", "X-Status-Token", "Content-Length"):
+                            if self.headers.get(name):
+                                connection.putheader(name, self.headers[name])
+                        connection.putheader("Host", HOST)
+                        for value in test.forwarded_for:
+                            connection.putheader("X-Forwarded-For", value)
+                        connection.endheaders(body)
+                        response = connection.getresponse()
+                        content = response.read()
+                        self.send_response(response.status)
+                        for name, value in response.getheaders():
+                            if name.lower() not in {"server", "date", "connection", "transfer-encoding"}:
+                                self.send_header(name, value)
+                        self.end_headers()
+                        self.wfile.write(content)
+                    finally:
+                        connection.close()
+                elif address.path.startswith("/api/browser/"):
+                    test.browser_reads.append(self.path)
+                    if "__Host-agent-coord-device=paired" not in self.headers.get("Cookie", ""):
+                        return self.answer(401, {"error": "Pair this browser."})
+                    if address.path.startswith("/api/browser/asks/"):
+                        if self.headers.get("X-Agent-Coord-Token") != "csrf-token" or self.headers.get("Origin") != ORIGIN:
+                            return self.answer(403, {"error": "Invalid browser authorization."})
+                        test.resolutions.append(json.loads(body))
+                        return self.answer(200, {"status": "resolved"})
+                    status, result = test.queue.respond(self.command, self.path, {key.lower(): value for key, value in self.headers.items()},
+                                                       json.loads(body) if body else None)
+                    self.answer(status, result)
+                else:
+                    self.answer(404, {"error": "Not found."})
+
+            do_POST = do_GET
+
+            def handle(self):
+                try:
+                    super().handle()
+                except OSError:
+                    pass
+        return Relay
+
+    def open_ask(self):
+        self.page.goto(ORIGIN + "/status/?mode=all#ask-7")
+        return self.page.locator('#asks [data-key="ask-7"]')
+
+    def test_self_ipv4_and_ipv6_resolve_and_reply_without_pairing_or_browser_401(self):
+        for address in SELF_IPS:
+            with self.subTest(address=address):
+                self.forwarded_for = (address,)
+                self.page.goto("about:blank")
+                row = self.open_ask()
+                fixtures.expect(row.get_by_role("button", name="Approve", exact=True)).to_be_visible()
+                self.assertTrue(self.page.evaluate("StatusAsks.ribbonField.local"))
+                row.locator(".ask-note").fill("Clarify the result.")
+                row.get_by_role("button", name="Reply without resolving").click()
+                fixtures.expect(self.page.locator("#review-notice")).to_contain_text("Replied in the conversation")
+                row.get_by_role("button", name="Approve", exact=True).click()
+                fixtures.expect(self.page.locator("#review-notice")).to_contain_text("Approved")
+        self.assertEqual([action for action, arguments in self.forwarded], ["reply", "resolution"] * 2)
+        self.assertEqual(self.browser_reads, [])
+        self.assertEqual(self.failures, [])
+
+    def test_report_and_delivery_answers_and_hold_discover_forwarding_before_asks(self):
+        for kind, identifier in (("reports", self.report), ("deliveries", self.delivery)):
+            for action, outcome in (("Send", "Answered"), ("Send & Hold", "Waiting on agent")):
+                with self.subTest(kind=kind, action=action):
+                    self.page.goto(f"{ORIGIN}/status/{kind}/{identifier}")
+                    if action == "Send & Hold":
+                        self.page.get_by_role("button", name="Reopen", exact=True).first.click()
+                    self.assertFalse(self.page.evaluate("StatusAsks.ribbonField.local"))
+                    if kind == "reports" and action == "Send":
+                        self.page.get_by_role("radio", name="Custom response", exact=True).check()
+                    self.page.locator(".response-note").fill("Check the verification.")
+                    self.page.get_by_role("button", name=action, exact=True).click()
+                    fixtures.expect(self.page.locator(".response-outcome")).to_contain_text(outcome)
+                    self.assertTrue(self.page.evaluate("StatusAsks.ribbonField.local"))
+        self.assertEqual([action for action, arguments in self.forwarded], ["message"] * 4)
+        self.assertTrue(all(arguments[0] == "publisher" for action, arguments in self.forwarded))
+        self.assertEqual(self.browser_reads, [])
+        self.assertEqual(self.failures, [])
+
+    def test_selection_explain_and_question_discover_forwarding_before_asks(self):
+        for question in (False, True):
+            with self.subTest(question=question):
+                self.page.goto(f"{ORIGIN}/status/deliveries/{self.delivery}")
+                self.assertFalse(self.page.evaluate("StatusAsks.ribbonField.local"))
+                self.page.locator("article.sheet h1").evaluate("""element => {
+                    const range = document.createRange(); range.selectNodeContents(element);
+                    getSelection().removeAllRanges(); getSelection().addRange(range);
+                }""")
+                panel = self.page.locator(".selection-panel")
+                if question:
+                    panel.get_by_role("button", name="Question…", exact=True).click()
+                    panel.locator("textarea").fill("What supports this result?")
+                panel.get_by_role("button", name="Send" if question else "Explain", exact=True).click()
+                fixtures.expect(panel).to_contain_text("Sent your question" if question else "Asked the agent to explain")
+        self.assertEqual([action for action, arguments in self.forwarded], ["message"] * 2)
+        self.assertIn("What supports this result?", self.forwarded[-1][1][1])
+        self.assertEqual(self.browser_reads, [])
+        self.assertEqual(self.failures, [])
+
+    def test_unpaired_remote_and_spoofed_forwarding_are_refused(self):
+        for forwarded in (("100.64.0.99",), (SELF_IPS[0] + ", 100.64.0.99",), (SELF_IPS[0], "100.64.0.99")):
+            with self.subTest(forwarded=forwarded):
+                self.forwarded_for = forwarded
+                row = self.open_ask()
+                fixtures.expect(row.locator(".ask-unavailable")).to_contain_text("create a pairing link")
+                self.assertFalse(self.page.evaluate("StatusAsks.ribbonField.local"))
+                self.assertEqual(self.page.evaluate("""async () => {
+                    const config = await (await fetch('/status/api/config')).json();
+                    return (await fetch('/status/api/ask-resolution', {method: 'POST',
+                        headers: {'Content-Type':'application/json', 'X-Status-Token':config.token},
+                        body: JSON.stringify({id:7, body:{resolution:'approved'}})})).status;
+                }"""), 403)
+        self.assertEqual(self.forwarded, [])
+        self.assertEqual(self.failures, [])
+
+    def test_paired_remote_device_keeps_ribbon_field_resolution_and_message_paths(self):
+        self.forwarded_for = ("100.64.0.99",)
+        self.context.add_cookies([{"name": "__Host-agent-coord-device", "value": "paired", "url": ORIGIN,
+                                  "httpOnly": True, "secure": True, "sameSite": "Strict"}])
+        row = self.open_ask()
+        row.get_by_role("button", name="Approve", exact=True).click()
+        fixtures.expect(self.page.locator("#review-notice")).to_contain_text("Approved")
+        self.assertEqual(self.resolutions, [{"resolution": "approved"}])
+        self.page.goto(f"{ORIGIN}/status/deliveries/{self.delivery}")
+        self.page.locator(".response-note").fill("Recheck the result.")
+        self.page.get_by_role("button", name="Send & Hold", exact=True).click()
+        fixtures.expect(self.page.locator(".response-outcome")).to_contain_text("Waiting on agent")
+        self.assertEqual(self.queue.operations, ["reopen", "inspect", "enqueue"])
+        self.assertIn("Recheck the result.", self.queue.messages[0]["message"])
+        self.assertFalse(self.page.evaluate("StatusAsks.ribbonField.local"))
+        self.assertEqual(self.forwarded, [])
+        self.assertEqual(self.failures, [])
+
+
+if __name__ == "__main__":
+    unittest.main()

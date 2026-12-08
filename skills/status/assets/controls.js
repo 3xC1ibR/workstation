@@ -306,6 +306,7 @@
           "Act on this and publish an updated version on Status (or mark your thread finished if no further review is needed).",
         ].join("\n");
     const rf = window.StatusAsks?.ribbonField;
+    if (rf) await rf.connect();
     if (!rf || rf.local) {
       return request("/api/item-message", {kind, id, message: formatted});
     }
