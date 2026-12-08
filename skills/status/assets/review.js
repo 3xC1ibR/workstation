@@ -12,8 +12,9 @@
   const pending = new Set();
   const filters = {domain: null, workType: null, maxMinutes: null};
 
-  // Triage state: active item key, scope ("decisions" vs "all_open"), split-sheet open state, and per-item drafts.
+  // Triage state: active item key and index, queue scope, split-sheet state, and per-item drafts.
   let triageActiveKey = null;
+  let triageActiveIndex = 0, triageQueueContext = "";
   let triageScope = "decisions";
   let triageSplitOpen = false;
   let queueObserver = null;
@@ -389,10 +390,12 @@
   }
 
   function askChanged(message, id) {
-    animateResolution(`ask-${id}`);
+    const key = `ask-${id}`;
+    animateResolution(key);
+    advanceTriageAfterRemoval(key);
     review.asks.asks = review.asks.asks.filter(ask => ask.id !== id);
     signature = ""; render();
-    const remaining = element("triage-rail").querySelectorAll(".triage-rail-item").length;
+    const remaining = currentTriageQueue().length;
     notice(mode() === "triage" && id ? `${message.split(".")[0]} · ${remaining} left` : message); load(true);
   }
   const askRow = (ask, extra = {}) => window.StatusAsks.createAskRow(ask, {changed: askChanged, publicUrl: review.public_url, ...extra});
@@ -405,6 +408,20 @@
   }
 
   // --- TRIAGE MODE RENDERER ---
+  function reviewItems() {
+    return [
+      ...review.deliveries.map(d => ({...d, kind: "delivery"})),
+      ...review.operations.map(o => ({...o, kind: "operation"})),
+    ];
+  }
+
+  function matchingReviewAsks(query) {
+    return review.asks.asks.filter(ask => !filters.domain && !filters.workType &&
+      (!filters.maxMinutes || (ask.effort_minutes || 1) <= filters.maxMinutes) &&
+      matches(query, ask.title, ask.detail, ask.context, ask.unblocks, ask.project_label, ask.thread_title))
+      .sort(compareAsks);
+  }
+
   function computeTriageQueue(allItems, asks, query) {
     const openItems = allItems
       .filter(item => itemBucket(item) === "open" && item.work_type !== "standing" && itemMatchesFilters(item, query));
@@ -418,6 +435,21 @@
         .sort((a, b) => (priorityScore(b) - priorityScore(a)) || ((Date.parse(b.received_at) || 0) - (Date.parse(a.received_at) || 0))),
     ];
     return {decisionQueue, fullOpenQueue};
+  }
+
+  function currentTriageQueue() {
+    const query = element("review-search").value.trim().toLowerCase();
+    const {decisionQueue, fullOpenQueue} = computeTriageQueue(reviewItems(), matchingReviewAsks(query), query);
+    return triageScope === "all_open" ? fullOpenQueue : decisionQueue;
+  }
+
+  function advanceTriageAfterRemoval(key, queue = currentTriageQueue()) {
+    if (key !== triageActiveKey) return;
+    const index = queue.findIndex(item => itemKey(item) === key);
+    if (index < 0) return;
+    const next = queue[index + 1] || queue[index - 1];
+    triageActiveKey = next ? itemKey(next) : null;
+    triageActiveIndex = Math.max(0, Math.min(index, queue.length - 2));
   }
 
   function stepTriage(queue, delta) {
@@ -471,6 +503,9 @@
 
   function renderTriageMode(allItems, asks, query) {
     queueObserver?.disconnect();
+    const queueContext = JSON.stringify([triageScope, query, filters]);
+    // Changed criteria retain the selected item when it still matches, otherwise start at the first match.
+    if (queueContext !== triageQueueContext) { triageActiveIndex = 0; triageQueueContext = queueContext; }
     const {decisionQueue, fullOpenQueue} = computeTriageQueue(allItems, asks, query);
     const queue = triageScope === "all_open" ? fullOpenQueue : decisionQueue;
 
@@ -520,9 +555,10 @@
 
     let currentIdx = queue.findIndex(i => itemKey(i) === triageActiveKey);
     if (currentIdx < 0) {
-      currentIdx = 0;
-      triageActiveKey = itemKey(queue[0]);
+      currentIdx = triageActiveKey === null ? 0 : Math.max(0, Math.min(triageActiveIndex, queue.length - 1));
+      triageActiveKey = itemKey(queue[currentIdx]);
     }
+    triageActiveIndex = currentIdx;
     const active = queue[currentIdx];
     const activeKey = itemKey(active);
 
@@ -730,12 +766,9 @@
     });
     actionPanel.append(noteField);
 
-    const nextInQueue = queue[currentIdx + 1] || queue[currentIdx - 1] || null;
-    const advanceAfter = fn => async () => {
-      const nextKey = nextInQueue ? itemKey(nextInQueue) : null;
+    const finishTriageAction = fn => async () => {
       const succeeded = await fn();
       if (succeeded !== false) {
-        if (nextKey && triageActiveKey !== nextKey) { triageActiveKey = nextKey; render(); }
         window.scrollTo({top: 0});
       }
     };
@@ -743,13 +776,13 @@
       const note = (draftNotes.get(activeKey) || "").trim() || undefined;
       const payload = {...extra, ...(note ? {note} : {})};
       const call = active.kind === "delivery" ? () => respond(active, action, payload) : () => triageOperation(active, action, payload);
-      return advanceAfter(async () => {
+      return finishTriageAction(async () => {
         const succeeded = await call();
         if (succeeded) { draftNotes.delete(activeKey); chosenChoices.delete(activeKey); }
         return succeeded;
       })();
     };
-    const sendFreeTextAnswer = () => advanceAfter(async () => {
+    const sendFreeTextAnswer = () => finishTriageAction(async () => {
       const text = (draftNotes.get(activeKey) || "").trim();
       if (!text) { noteField?.focus(); return false; }
       return change(activeKey, async () => {
@@ -836,7 +869,7 @@
     // The same node stays in the phone's established flow, and joins the response column on desktop.
     if (matchMedia("(max-width: 640px)").matches) card.append(actionPanel, utilRow);
     else { actionPanel.append(utilRow); card.append(actionPanel); }
-    if (!typingInCard) {
+    if (!typingInCard || activeChanged) {
       replaceActiveCard(card);
     }
 
@@ -881,7 +914,7 @@
     const counts = make("p", [[asks.length, "need you"], [decisions.length, "decisions"], [explore.length, "prototypes & exploratory"]].filter(([count]) => count).map(([count, label]) => `${count} ${label}`).join(" · "), "overview-counts");
     const start = make("button", decisionQueue.length ? `Triage ${decisionQueue.length} items →` : "All clear", "primary");
     start.type = "button"; start.disabled = !decisionQueue.length;
-    start.onclick = () => { triageActiveKey = null; triageScope = "decisions"; setMode("triage"); window.scrollTo({top: 0}); };
+    start.onclick = () => { triageActiveKey = null; triageActiveIndex = 0; triageScope = "decisions"; setMode("triage"); window.scrollTo({top: 0}); };
     hero.append(counts, start);
     const left = make("div", null, "brief-column"), right = make("div", null, "brief-column");
     const addSection = (parent, label, items, kind, limit = items.length) => {
@@ -1095,15 +1128,8 @@
     }
 
     const show = view(), query = element("review-search").value.trim().toLowerCase();
-    const allItems = [
-      ...review.deliveries.map(d => ({...d, kind: "delivery"})),
-      ...review.operations.map(o => ({...o, kind: "operation"})),
-    ];
-
-    const matchingAsks = review.asks.asks.filter(ask => !filters.domain && !filters.workType &&
-      (!filters.maxMinutes || (ask.effort_minutes || 1) <= filters.maxMinutes) &&
-      matches(query, ask.title, ask.detail, ask.context, ask.unblocks, ask.project_label, ask.thread_title))
-      .sort(compareAsks);
+    const allItems = reviewItems();
+    const matchingAsks = matchingReviewAsks(query);
     const {decisionQueue} = computeTriageQueue(allItems, matchingAsks, query);
     const countBadge = element("mode-triage-count");
     countBadge.textContent = String(decisionQueue.length);
@@ -1235,21 +1261,19 @@
 
   async function change(key, action, message, reverse) {
     if (pending.has(key)) return;
+    const queue = currentTriageQueue();
     pending.add(key); revision += 1; render();
-    const queue = [...element("triage-rail").querySelectorAll(".triage-rail-item")];
-    const index = queue.findIndex(row => row.querySelector('[aria-current="true"]'));
-    const nextKey = (queue[index + 1] || queue[index - 1])?.dataset.key;
     let succeeded = false, actionError = "";
     try { await action(); succeeded = true; if (message) {
       animateResolution(key);
-      if (key === triageActiveKey && nextKey) triageActiveKey = nextKey;
+      advanceTriageAfterRemoval(key, queue);
     } failure(""); if (message) notice(message, reverse ? async () => {
       await reverse(); triageActiveKey = key; render();
     } : null); }
     catch (error) { actionError = error.message; }
     finally { pending.delete(key); signature = ""; await load(); }
     if (succeeded && message && mode() === "triage") {
-      const remaining = element("triage-rail").querySelectorAll(".triage-rail-item").length;
+      const remaining = currentTriageQueue().length;
       const outcome = message.replace(/\.$/, "");
       element("review-notice").firstElementChild.textContent = `${outcome} · ${remaining} left`;
     }
@@ -1321,17 +1345,7 @@
     if (mode() !== "triage" || !review) return;
     if (event.metaKey || event.ctrlKey || event.altKey) return;
     if (event.target?.matches?.("input, textarea, select, [contenteditable]")) return;
-    const query = element("review-search").value.trim().toLowerCase();
-    const allItems = [
-      ...review.deliveries.map(d => ({...d, kind: "delivery"})),
-      ...review.operations.map(o => ({...o, kind: "operation"})),
-    ];
-    const matchingAsks = review.asks.asks.filter(ask => !filters.domain && !filters.workType &&
-      (!filters.maxMinutes || (ask.effort_minutes || 1) <= filters.maxMinutes) &&
-      matches(query, ask.title, ask.detail, ask.context, ask.unblocks, ask.project_label, ask.thread_title))
-      .sort(compareAsks);
-    const {decisionQueue, fullOpenQueue} = computeTriageQueue(allItems, matchingAsks, query);
-    const queue = triageScope === "all_open" ? fullOpenQueue : decisionQueue;
+    const queue = currentTriageQueue();
     if (event.key === "j" || event.key === "ArrowRight") {
       event.preventDefault(); stepTriage(queue, 1);
     } else if (event.key === "k" || event.key === "ArrowLeft") {
