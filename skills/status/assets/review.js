@@ -19,6 +19,7 @@
   let triageSplitOpen = false;
   let queueObserver = null;
   let lastSheetSrc = "", renderedActiveKey = null, filterDisclosureOpen = false, departingCard = null;
+  let clearedCount = 0, stepDirection = "forward";   // items cleared during this visit; the way the next sheet arrives
   const draftNotes = new Map();
   const chosenChoices = new Map();
   const CUSTOM_CHOICE = "__custom__";
@@ -198,6 +199,8 @@
       const list = opts.map(o => ({
         value: o.recommended ? "recommended_default" : o.label,
         label: o.label + (o.summary ? ` — ${o.summary}` : ""),
+        title: o.label,
+        detail: o.summary || undefined,
         rawLabel: o.label,
         tag: o.recommended ? "Recommended" : undefined,
       }));
@@ -236,16 +239,6 @@
     addRow("Call", spine.call, "spine-row-call");
     wrap.append(dl);
 
-    if (Array.isArray(item.stats) && item.stats.length) {
-      const statsDl = make("dl", null, "spine-stats");
-      for (const s of item.stats) {
-        if (!s?.label || s.value == null) continue;
-        const chip = make("div", null, "spine-stat");
-        chip.append(make("dt", s.label), make("dd", String(s.value)));
-        statsDl.append(chip);
-      }
-      if (statsDl.children.length) wrap.append(statsDl);
-    }
     return wrap;
   }
 
@@ -382,7 +375,7 @@
       link.setAttribute("aria-label", `${isUnread ? "Unread: " : ""}${item.title} · ${stateWord}`);
       link.title = `${item.title} · ${stateWord}`;
     }
-    window.StatusAsks.appendRelatedLinks(node, item);
+    window.StatusAsks.appendRelatedLinks(node, item, {compact: true});
     const link = node.querySelector(".row-open");
     const accessible = [link.getAttribute("aria-label") || item.title, callText, item.surprisal_diff ? "Updated" : null].filter(Boolean).join(" · ");
     link.setAttribute("aria-label", accessible); link.title = accessible;
@@ -393,6 +386,7 @@
     const key = `ask-${id}`;
     animateResolution(key);
     advanceTriageAfterRemoval(key);
+    if (id) clearedCount += 1;
     review.asks.asks = review.asks.asks.filter(ask => ask.id !== id);
     signature = ""; render();
     const remaining = currentTriageQueue().length;
@@ -456,9 +450,10 @@
     if (!queue.length) return;
     const idx = Math.max(0, queue.findIndex(i => itemKey(i) === triageActiveKey));
     const nextIdx = Math.max(0, Math.min(queue.length - 1, idx + delta));
+    stepDirection = delta < 0 ? "back" : "forward";
     triageActiveKey = itemKey(queue[nextIdx]);
     render();
-    window.scrollTo({top: 0});
+    window.scrollTo(0, 0);
   }
 
   function openItemInTriage(item, {openSheet = false} = {}) {
@@ -501,6 +496,75 @@
     }, "Sent to agent & moved to Waiting.", () => (item.kind === "delivery" ? respond(item, "reopen") : triageOperation(item, "reopen")));
   }
 
+  // The queue as a graduated rule: one tick per item, a taller one every fifth, the index mark on the current item,
+  // and a struck tick for each item cleared during this visit.
+  const RULE_TICKS = 72;
+  function drawRule(count, index) {
+    const rule = element("queue-rule");
+    const shown = Math.min(count, RULE_TICKS), done = Math.min(clearedCount, RULE_TICKS - shown);
+    const mark = count > RULE_TICKS ? Math.round(index * (RULE_TICKS - 1) / (count - 1)) : index;
+    while (rule.children.length > done + shown) rule.lastElementChild.remove();
+    while (rule.children.length < done + shown) rule.append(make("span", null, "tick"));
+    [...rule.children].forEach((tick, position) => {
+      const place = position - done;
+      tick.dataset.state = place < 0 ? "cleared" : place === mark ? "current" : "open";
+      tick.dataset.major = String(place >= 0 && (place + 1) % 5 === 0);
+    });
+    rule.setAttribute("aria-valuemax", String(count));
+    rule.setAttribute("aria-valuenow", String(count ? index + 1 : 0));
+    rule.setAttribute("aria-valuetext", count ? `${index + 1} of ${count}` : "Queue clear");
+  }
+
+  function drawToolbar(queue, index) {
+    const scope = element("triage-scope");
+    scope.value = triageScope;
+    element("triage-position").textContent = queue.length ? `${index + 1} of ${queue.length}` : "";
+    element("triage-previous").disabled = !queue.length || index === 0;
+    element("triage-next").disabled = !queue.length || index >= queue.length - 1;
+    element("triage-toolbar").dataset.empty = String(!queue.length);
+    drawRule(queue.length, index);
+  }
+
+  function figures(item) {
+    const entries = (Array.isArray(item.stats) ? item.stats : []).filter(stat => stat?.label && stat.value != null);
+    if (!entries.length) return null;
+    const list = make("dl", null, "figures");
+    // Short quantities are read value first; qualitative findings keep their label above the sentence.
+    list.dataset.numeric = String(entries.every(stat => String(stat.value).length <= 9));
+    for (const stat of entries) {
+      const cell = make("div", null, "figure");
+      cell.append(make("dt", stat.label), make("dd", String(stat.value)));
+      list.append(cell);
+    }
+    return list;
+  }
+
+  function clearState(decisionCount, openCount, filtered) {
+    const box = make("div", null, "triage-empty-card");
+    const check = document.createElementNS("http://www.w3.org/2000/svg", "svg");
+    check.setAttribute("viewBox", "0 0 48 48"); check.setAttribute("aria-hidden", "true"); check.classList.add("queue-clear-check");
+    for (const [tag, attributes] of [["circle", {cx: "24", cy: "24", r: "21"}], ["path", {d: "M15 24.5 21.5 31 33.5 18"}]]) {
+      const shape = document.createElementNS("http://www.w3.org/2000/svg", tag);
+      for (const [name, value] of Object.entries(attributes)) shape.setAttribute(name, value);
+      check.append(shape);
+    }
+    // A search or filter that matches nothing is not an empty queue; the check mark is kept for the real thing.
+    if (filtered) box.append(make("h2", "Nothing in this queue matches."));
+    else box.append(check, make("h2", "Nothing needs you."));
+    if (clearedCount && !filtered) box.append(make("p", `${clearedCount} cleared this visit.`, "clear-tally"));
+    const actions = make("div", null, "clear-actions");
+    if (triageScope === "decisions" && openCount > 0) {
+      const browse = make("button", `Browse ${plural(openCount, "prototype or read", "prototypes & reads")}`, "secondary");
+      browse.type = "button"; browse.onclick = () => { triageScope = "all_open"; render(); };
+      actions.append(browse);
+    }
+    const brief = make("button", "Open Brief", "quiet");
+    brief.type = "button"; brief.onclick = () => setMode("brief");
+    actions.append(brief);
+    box.append(actions);
+    return box;
+  }
+
   function renderTriageMode(allItems, asks, query) {
     queueObserver?.disconnect();
     const queueContext = JSON.stringify([triageScope, query, filters]);
@@ -509,49 +573,16 @@
     const {decisionQueue, fullOpenQueue} = computeTriageQueue(allItems, asks, query);
     const queue = triageScope === "all_open" ? fullOpenQueue : decisionQueue;
 
-    // Toolbar
-    const toolbar = element("triage-toolbar");
-    const scopeGroup = make("label", null, "queue-selector");
-    const scopeSelect = make("select");
-    scopeSelect.setAttribute("aria-label", "Queue");
-    for (const [value, label] of [["decisions", `Decisions & asks · ${decisionQueue.length}`], ["all_open", `All open · ${fullOpenQueue.length}`]]) {
-      const option = make("option", label); option.value = value;
-      option.selected = triageScope === value; scopeSelect.append(option);
-    }
-    scopeSelect.onchange = () => { triageScope = scopeSelect.value; render(); };
-    scopeGroup.append(scopeSelect, createChevron());
-
-    const navInfo = make("div", null, "triage-stepper");
     if (!queue.length) {
-      toolbar.replaceChildren(scopeGroup);
+      drawToolbar(queue, 0);
       element("triage-rail").replaceChildren();
       element("triage-split-pane").hidden = true;
-      root.dataset.splitOpen = "false";
-      const emptyBox = make("div", null, "triage-empty-card");
-      const check = make("span", "✓", "queue-clear-check"); check.setAttribute("aria-hidden", "true");
-      emptyBox.append(check);
+      root.dataset.splitOpen = "false"; root.dataset.queue = "clear";
       renderedActiveKey = null;
-      if (triageScope === "decisions" && fullOpenQueue.length > 0) {
-        emptyBox.append(
-          make("h2", "Nothing needs you."),
-          make("p", `${plural(fullOpenQueue.length, "prototype or read", "prototypes & reads")} remain open if you want to browse them.`)
-        );
-        const switchBtn = make("button", `Browse ${fullOpenQueue.length} prototypes & reads →`, "primary");
-        switchBtn.type = "button";
-        switchBtn.onclick = () => { triageScope = "all_open"; render(); };
-        emptyBox.append(switchBtn);
-      } else {
-        emptyBox.append(
-          make("h2", "Nothing needs you.")
-        );
-        const briefBtn = make("button", "Open Brief", "quiet");
-        briefBtn.type = "button";
-        briefBtn.onclick = () => setMode("brief");
-        emptyBox.append(briefBtn);
-      }
-      replaceActiveCard(emptyBox);
+      replaceActiveCard(clearState(decisionQueue.length, fullOpenQueue.length, Boolean(query) || Object.values(filters).some(Boolean)));
       return decisionQueue.length;
     }
+    root.dataset.queue = "open";
 
     let currentIdx = queue.findIndex(i => itemKey(i) === triageActiveKey);
     if (currentIdx < 0) {
@@ -561,29 +592,9 @@
     triageActiveIndex = currentIdx;
     const active = queue[currentIdx];
     const activeKey = itemKey(active);
+    drawToolbar(queue, currentIdx);
 
-    const prevBtn = make("button", "← Prev", "quiet");
-    prevBtn.type = "button"; prevBtn.disabled = currentIdx === 0;
-    prevBtn.onclick = () => stepTriage(queue, -1);
-    const posLabel = make("span", `${currentIdx + 1} of ${queue.length}`, "triage-position");
-    const nextBtn = make("button", "Next →", "quiet");
-    nextBtn.type = "button"; nextBtn.disabled = currentIdx >= queue.length - 1;
-    nextBtn.onclick = () => stepTriage(queue, 1);
-    prevBtn.append(make("kbd", "k")); nextBtn.append(make("kbd", "j"));
-    navInfo.append(prevBtn, posLabel, nextBtn);
-    const previousProgress = toolbar.querySelector(".queue-progress-fill")?.style.getPropertyValue("--queue-completion");
-    const progress = make("span", null, "queue-progress"), progressFill = make("span", null, "queue-progress-fill");
-    progress.setAttribute("role", "progressbar"); progress.setAttribute("aria-label", "Queue position");
-    progress.setAttribute("aria-valuemin", "0"); progress.setAttribute("aria-valuemax", String(queue.length));
-    progress.setAttribute("aria-valuenow", String(currentIdx + 1));
-    const completion = `${(currentIdx + 1) / queue.length * 100}%`;
-    progressFill.style.setProperty("--queue-completion", previousProgress || completion);
-    progress.append(progressFill); posLabel.append(progress);
-    toolbar.replaceChildren(scopeGroup, navInfo);
-    progressFill.getBoundingClientRect();
-    requestAnimationFrame(() => progressFill.style.setProperty("--queue-completion", completion));
-
-    // Queue Rail (Desktop)
+    // Queue (desktop): whole titles, one quiet line, the current item marked by an ink edge.
     const rail = element("triage-rail");
     const railList = make("ol", null, "triage-rail-list");
     queue.forEach(entry => {
@@ -592,13 +603,13 @@
       li.dataset.key = k;
       const btn = make("button", null, "triage-rail-btn");
       btn.type = "button";
-      btn.onclick = () => { triageActiveKey = k; render(); window.scrollTo({top: 0}); };
+      btn.onclick = () => { stepDirection = queue.indexOf(entry) < triageActiveIndex ? "back" : "forward"; triageActiveKey = k; render(); window.scrollTo(0, 0); };
       if (k === activeKey) btn.setAttribute("aria-current", "true");
       const titleSpan = pathTitle(make("span", null, "triage-rail-title"), entry.title);
       const metaSpan = make("span", null, "triage-rail-meta");
       metaSpan.append(createReviewMetadata(entry, {ask: entry.kind === "ask"}));
       metaSpan.title = metaSpan.textContent;
-      metaSpan.setAttribute("aria-label", metaSpan.textContent);
+      btn.setAttribute("aria-label", `${entry.title} · ${metaSpan.textContent}`);
       btn.append(titleSpan, metaSpan);
       li.append(btn);
       railList.append(li);
@@ -606,49 +617,27 @@
     const previousScroll = rail.querySelector("ol")?.scrollTop || 0;
     rail.replaceChildren(railList);
     railList.scrollTop = previousScroll;
-    const selected = railList.querySelector('[aria-current="true"]');
     requestAnimationFrame(() => {
+      const selected = railList.querySelector('[aria-current="true"]');
       if (!selected?.isConnected || !rail.getClientRects().length) return;
-      const padding = parseFloat(getComputedStyle(railList).scrollPaddingTop);
-      const fitQueue = (offset = railList.scrollTop) => {
-        if (typeof offset !== "number") offset = railList.scrollTop;
-        if (!railList.getClientRects().length) return;
-        const rows = [...railList.children];
-        const available = Math.min(parseFloat(getComputedStyle(railList).maxHeight), innerHeight - railList.getBoundingClientRect().top - parseFloat(getComputedStyle(rail).top));
-        if (available <= 0) return;
-        let start = Math.max(0, rows.findIndex(row => row.offsetTop + row.offsetHeight > offset + padding));
-        let height = padding * 2, end = start;
-        for (const row of rows.slice(start)) {
-          if (height > padding * 2 && height + row.offsetHeight > available) break;
-          height += row.offsetHeight; end += 1;
-        }
-        while (end === rows.length && start > 0 && height + rows[start - 1].offsetHeight <= available) {
-          start -= 1; height += rows[start].offsetHeight;
-        }
-        railList.style.height = `${Math.min(available, height)}px`;
-        railList.scrollTop = rows[start].offsetTop - padding;
-      };
-      const selectedOffset = selected.parentElement.offsetTop - padding;
-      fitQueue(selectedOffset);
-      railList.addEventListener("scrollend", fitQueue);
-      queueObserver = new ResizeObserver(fitQueue);
-      queueObserver.observe(rail);
-
+      const row = selected.parentElement, top = row.offsetTop - railList.offsetTop;
+      // Keep a neighbour in view on either side so the next step is never a surprise.
+      const margin = row.offsetHeight;
+      if (top - margin < railList.scrollTop) railList.scrollTop = Math.max(0, top - margin);
+      else if (top + row.offsetHeight + margin > railList.scrollTop + railList.clientHeight) railList.scrollTop = top + row.offsetHeight + margin - railList.clientHeight;
     });
     const activeChanged = activeKey !== renderedActiveKey;
     renderedActiveKey = activeKey;
+    const arrive = card => { if (activeChanged) { card.classList.add("is-arriving"); card.dataset.direction = stepDirection; } stepDirection = "forward"; };
 
-    // Active Card
     const cardHost = element("triage-card-host");
     const typingInCard = cardHost.contains(document.activeElement) && document.activeElement.matches("textarea, input[type='text']");
     if (active.kind === "ask") {
-      // Ribbon Field live ask rendered inside Triage card
-      const card = make("article", null, "triage-card");
+      // A Ribbon Field ask, answered in place on the sheet.
+      const card = make("article", null, "triage-card triage-ask-card");
       const askMount = make("ol", null, "rows triage-ask-mount");
-      const builtAsk = askRow(active, {defaultOpen: true});
-      askMount.append(builtAsk);
-      card.classList.add("triage-ask-card");
-      if (activeChanged) card.classList.add("is-arriving");
+      askMount.append(askRow(active, {defaultOpen: true}));
+      arrive(card);
       card.append(askMount);
       replaceActiveCard(card);
       element("triage-split-pane").hidden = true;
@@ -658,69 +647,67 @@
 
     const disabled = pending.has(activeKey);
     const card = make("article", null, "triage-card");
-    if (activeChanged) card.classList.add("is-arriving");
+    arrive(card);
 
-    // 1. Clean 1-line Header
+    // Header: one line of metadata with the way to the full report, the title, the summary.
     const header = make("header", null, "triage-card-header");
     const metaLine = make("p", null, "triage-card-meta");
-    if (DOMAINS[active.domain]) metaLine.append(make("span", DOMAINS[active.domain], "row-domain"));
-    if (active.total_minutes) metaLine.append(` · ~${active.total_minutes} min`);
+    const due = deadlineFlag(active.deadline);
+    if (due) metaLine.append(due);
+    if (DOMAINS[active.domain]) { if (metaLine.childNodes.length) metaLine.append(" · "); metaLine.append(make("span", DOMAINS[active.domain], "row-domain")); }
+    if (active.total_minutes) metaLine.append(`${metaLine.childNodes.length ? " · " : ""}~${active.total_minutes} min`);
     if (active.received_at) {
       if (metaLine.childNodes.length) metaLine.append(" · ");
       metaLine.append(stamp(active.received_at));
     }
-    const due = deadlineFlag(active.deadline);
-    if (due) { metaLine.append(" · ", due); }
-    if (active.interactive) {
-      metaLine.append(" · ", flag("Interactive app", "badge-interactive"));
-    }
+    if (active.interactive) metaLine.append(" · ", flag("Interactive", "badge-interactive"));
     const titleEl = make("h2", null, "triage-card-title");
     const titleLink = make("a", active.title);
     titleLink.href = itemHref(active);
     titleEl.append(titleLink);
-    header.append(metaLine, titleEl);
-    window.StatusAsks.appendRelatedLinks(header, active);
+    const inspectBtn = make("button", triageSplitOpen ? "Hide full report" : (active.interactive ? "Interactive & full report" : "Full report"), "secondary inspect-toggle");
+    inspectBtn.type = "button";
+    inspectBtn.setAttribute("aria-expanded", String(triageSplitOpen));
+    inspectBtn.setAttribute("aria-keyshortcuts", "i");
+    inspectBtn.onclick = () => {
+      triageSplitOpen = !triageSplitOpen;
+      if (triageSplitOpen) {
+        measure({
+          type: "item_open",
+          view: active.kind === "delivery" ? "delivery" : "operation",
+          item_kind: active.kind,
+          item: active.kind === "delivery" ? active.id : active.latest,
+        });
+      }
+      render();
+    };
+    const headLine = make("div", null, "triage-card-headline");
+    headLine.append(metaLine, inspectBtn);
+    header.append(headLine, titleEl);
+    const summary = packetText("p", active.spine?.what || active.summary || "", "triage-summary");
     card.append(header);
 
-    // 2. Structured ~55w Spine (What / Why / Call + optional stats)
-    const context = make("div", null, "triage-context");
+    // Margin: the figures, the reasoning and what changed. Beside the response on a wide sheet, around it on a phone.
     const packet = makeSpineElement(active);
     packet.querySelector('[data-part="what"]')?.remove();
-    context.append(packet);
-    card.append(context);
-
-    // 3. Conditional Live Probe Strip (P08) & Conditional Surprisal Diff (05)
+    const numbers = figures(active);
+    const context = make("div", null, "triage-context");
+    if (packet.querySelector(".spine-row")) context.append(packet);
     const probeEl = makeProbeElement(active);
     if (probeEl) context.append(probeEl);
     const diffEl = makeSurprisalElement(active);
     if (diffEl) context.append(diffEl);
+    window.StatusAsks.appendRelatedLinks(context, active);
 
-    // 4. Unified Decision & Steer Controls
+    // Response: the question, the choices, a note, then one solid button.
     const actionPanel = make("section", null, "triage-action-panel");
-    const stats = packet.querySelector(".spine-stats");
-    if (stats) {
-      const phoneStats = stats.cloneNode(true); phoneStats.classList.add("phone-stats");
-      actionPanel.append(phoneStats);
-    }
     const pd = active.kind === "operation" ? active.primary_decision : null;
     const questionText = active.kind === "delivery" ? active.decision?.question : pd?.question;
-    if (questionText) {
-      actionPanel.append(make("p", questionText, "decision-question"));
-    }
+    if (questionText) actionPanel.append(make("h3", questionText, "decision-question"));
     const rev = active.kind === "delivery" ? active.reversibility : pd?.reversibility;
     const conf = active.kind === "delivery" ? active.confidence : pd?.confidence;
-    if (rev || conf) {
-      const riskLine = make("p", null, "decision-meta");
-      if (rev && REVERSIBILITY_WORDS[rev]) {
-        const rSpan = make("span", REVERSIBILITY_WORDS[rev], "tone-quiet");
-        riskLine.append(rSpan);
-      }
-      if (conf && CONFIDENCE_WORDS[conf]) {
-        if (riskLine.childNodes.length) riskLine.append(" · ");
-        riskLine.append(make("span", CONFIDENCE_WORDS[conf], "tone-quiet"));
-      }
-      actionPanel.append(riskLine);
-    }
+    const risk = [REVERSIBILITY_WORDS[rev], CONFIDENCE_WORDS[conf]].filter(Boolean);
+    if (risk.length) actionPanel.append(make("p", risk.join(" · "), "decision-meta"));
 
     const choices = buildChoicesForItem(active);
     if (!chosenChoices.has(activeKey) && choices.length) {
@@ -733,7 +720,10 @@
     const placeholderFor = val => isCustomChoice(val)
       ? "Write your response to resolve this"
       : (session ? "Note or changes for the agent" : "Note for the agent");
-    let noteField = null, primaryBtn = null;
+    let noteField = null, primaryBtn = null, holdBtn = null, doneBtn = null;
+    // Work that offers no choice is finished by reading it: Mark done is its solid button until words are
+    // written, and then Send, which sits with the note, takes the weight.
+    const openEnded = !choices.length;
     const syncPrimaryControls = () => {
       const current = chosenChoices.get(activeKey);
       const custom = isCustomChoice(current);
@@ -742,7 +732,11 @@
       if (primaryBtn) {
         primaryBtn.textContent = custom ? "Send" : "Approve";
         primaryBtn.disabled = disabled || (custom && !hasText);
+        if (openEnded) primaryBtn.className = hasText ? "primary" : "quiet";
       }
+      if (doneBtn) doneBtn.className = hasText ? "secondary" : "primary";
+      // The note's own buttons stay quiet text until there are words to send.
+      if (holdBtn) holdBtn.className = hasText ? "secondary" : "quiet";
     };
     if (displayChoices.length) {
       actionPanel.append(createChoices(`triage-choice-${activeKey}`, "Decision options", displayChoices, currentChoice, disabled, val => {
@@ -764,12 +758,14 @@
         primaryBtn.click();
       }
     });
-    actionPanel.append(noteField);
+    const composer = make("div", null, "ask-composer"), composerFooter = make("div", null, "ask-composer-footer");
+    composer.append(noteField, composerFooter);
+    actionPanel.append(composer);
 
     const finishTriageAction = fn => async () => {
       const succeeded = await fn();
       if (succeeded !== false) {
-        window.scrollTo({top: 0});
+        window.scrollTo(0, 0);
       }
     };
     const act = (action, extra = {}) => {
@@ -806,6 +802,19 @@
       }, "Answered.", () => (active.kind === "delivery" ? respond(active, "reopen") : triageOperation(active, "reopen")));
     })();
 
+    // The note's own action stays with the note: Send & Hold sends these words and waits for the agent.
+    if (session) {
+      holdBtn = make("button", "Send & Hold", "secondary");
+      holdBtn.type = "button"; holdBtn.disabled = disabled;
+      holdBtn.setAttribute("aria-describedby", "send-hold-outcome");
+      holdBtn.title = "Send & Hold sends your note and moves this to Waiting until the agent revises it.";
+      holdBtn.onclick = () => sendAndHoldFromTriage(active);
+      composerFooter.append(holdBtn);
+      const outcome = make("p", "Send & Hold sends your note and moves this to Waiting until the agent revises it.", "send-hold-outcome visually-hidden");
+      outcome.id = "send-hold-outcome"; actionPanel.append(outcome);
+    }
+
+    const commit = make("div", null, "triage-commit");
     const btnRow = make("div", null, "triage-primary-buttons");
     primaryBtn = make("button", isCustomChoice(currentChoice) ? "Send" : "Approve", "primary");
     primaryBtn.type = "button";
@@ -819,61 +828,45 @@
       const choiceArg = chosenVal === "recommended_default" ? "recommended_default" : (matched?.rawLabel || chosenVal);
       act("accept", {choice: choiceArg});
     };
+    if (openEnded) {
+      doneBtn = make("button", "Mark done", "primary");
+      doneBtn.type = "button"; doneBtn.disabled = disabled; doneBtn.onclick = () => act("absorb");
+      composerFooter.append(primaryBtn); btnRow.append(doneBtn);
+    } else btnRow.append(primaryBtn);
     syncPrimaryControls();
-    btnRow.append(primaryBtn);
-    if (session) {
-      const holdBtn = make("button", "Send & Hold", "secondary");
-      holdBtn.type = "button"; holdBtn.disabled = disabled;
-      holdBtn.setAttribute("aria-describedby", "send-hold-outcome");
-      holdBtn.title = "Send & Hold sends your note and moves this to Waiting until the agent revises it.";
-      holdBtn.onclick = () => sendAndHoldFromTriage(active);
-      btnRow.append(holdBtn);
-    }
-    const inspectBtn = make("button", triageSplitOpen ? "Hide full report" : (active.interactive ? "Open interactive & report ↗" : "Full report ↗"), "quiet inspect-toggle");
-    inspectBtn.type = "button";
-    inspectBtn.setAttribute("aria-expanded", String(triageSplitOpen));
-    inspectBtn.onclick = () => {
-      triageSplitOpen = !triageSplitOpen;
-      if (triageSplitOpen) {
-        measure({
-          type: "item_open",
-          view: active.kind === "delivery" ? "delivery" : "operation",
-          item_kind: active.kind,
-          item: active.kind === "delivery" ? active.id : active.latest,
-        });
-      }
-      render();
-    };
-    header.append(inspectBtn);
-    actionPanel.append(btnRow);
-    if (session) {
-      const outcome = make("p", "Send & Hold sends your note and moves this to Waiting until the agent revises it.", "send-hold-outcome visually-hidden");
-      outcome.id = "send-hold-outcome"; actionPanel.append(outcome);
-    }
 
-    const utilRow = make("div", null, "triage-utility-buttons");
-    const addUtil = (label, handler) => {
+    const utilRow = make("div", null, "triage-utility-buttons"), footRow = make("div", null, "sheet-foot");
+    const addUtil = (parent, label, handler) => {
       const b = reviewButton(label, "quiet");
       b.disabled = disabled; b.onclick = handler;
-      utilRow.append(b);
+      parent.append(b);
     };
-    addUtil("Mark done", () => act("absorb"));
-    addUtil("Later", () => act("later"));
+    addUtil(utilRow, "Later", () => act("later"));
     utilRow.append(createSnooze(until => act("snooze", {snooze_until: until}), disabled));
-    addUtil("Dismiss", () => act("dismiss"));
+    if (!openEnded) addUtil(utilRow, "Mark done", () => act("absorb"));
+    addUtil(footRow, "Dismiss", () => act("dismiss"));
     const rfHref = itemThreadLink(active);
-    if (rfHref) { const link = discussLink(rfHref); link.textContent = "Discuss ↗"; utilRow.append(link); }
+    if (rfHref) { const link = discussLink(rfHref); link.textContent = "Discuss ↗"; footRow.append(link); }
+    commit.append(btnRow, utilRow);
+    actionPanel.append(commit);
 
-    const summary = packetText("p", active.spine?.what || active.summary || "", "triage-summary");
-    header.append(summary);
-    // The same node stays in the phone's established flow, and joins the response column on desktop.
-    if (matchMedia("(max-width: 640px)").matches) card.append(actionPanel, utilRow);
-    else { actionPanel.append(utilRow); card.append(actionPanel); }
+    // A phone keeps the commitment within reach in a fixed strip and reads top to bottom:
+    // summary, question and choices, then the figures and reasoning. A wide sheet sets those beside the response.
+    const columns = make("div", null, "sheet-columns"), main = make("div", null, "sheet-main"), margin = make("aside", null, "sheet-margin");
+    if (summary.textContent.trim()) main.append(summary);
+    main.append(actionPanel);
+    if (numbers) margin.append(numbers);
+    margin.append(context);
+    if (matchMedia("(max-width: 640px)").matches || triageSplitOpen) margin.append(footRow);
+    else utilRow.append(...footRow.childNodes);
+    columns.append(main);
+    if (margin.textContent.trim()) columns.append(margin);
+    card.append(columns);
     if (!typingInCard || activeChanged) {
       replaceActiveCard(card);
     }
 
-    // 5. Full-Width Split Sheet (#triage-split-pane)
+    // The full report opens beside the response; the item's own page stays one step further.
     const splitPane = element("triage-split-pane");
     root.dataset.splitOpen = String(triageSplitOpen);
     if (triageSplitOpen) {
@@ -882,8 +875,9 @@
       if (lastSheetSrc !== sheetSrc || !splitPane.querySelector("iframe")) {
         lastSheetSrc = sheetSrc;
         const bar = make("div", null, "split-pane-bar");
-        const backBtn = make("button", "← Close report", "quiet split-close-btn");
+        const backBtn = make("button", "Close report", "quiet split-close-btn");
         backBtn.type = "button";
+        backBtn.append(make("kbd", "Esc"));
         backBtn.onclick = () => { triageSplitOpen = false; lastSheetSrc = ""; render(); };
         const fullLink = make("a", "Open standalone page ↗", "quiet-link");
         fullLink.href = itemHref(active);
@@ -902,46 +896,78 @@
     return decisionQueue.length;
   }
 
-  // Brief and Triage share the same queue and ranked decisions.
+  // Brief: today's counts as a register that leads to each section, the first asks and decisions, and the
+  // standing monitors that are off course. Brief and Triage share the same queue and ranked decisions.
   function renderBriefMode(allItems, asks, query) {
     const container = element("mode-brief");
     const {decisionQueue, fullOpenQueue} = computeTriageQueue(allItems, asks, query);
     const decisions = decisionQueue.filter(item => item.kind !== "ask");
+    const askItems = decisionQueue.filter(item => item.kind === "ask");
     const explore = fullOpenQueue.filter(item => !decisionQueue.includes(item));
     const standing = allItems.filter(item => item.work_type === "standing" && itemBucket(item) === "open" && itemMatchesFilters(item, query));
+    const alerts = standing.filter(item => ["blocked", "off_track", "at_risk"].includes(item.state));
     const hero = make("header", null, "overview-header");
     hero.append(make("p", new Date().toLocaleDateString(undefined, {weekday: "long", month: "short", day: "numeric"}), "brief-kicker"));
-    const counts = make("p", [[asks.length, "need you"], [decisions.length, "decisions"], [explore.length, "prototypes & exploratory"]].filter(([count]) => count).map(([count, label]) => `${count} ${label}`).join(" · "), "overview-counts");
+    let registerNote = null;
+    const register = make("nav", null, "overview-register");
+    register.setAttribute("aria-label", "Open work");
+    const cell = (count, label, target, detail) => {
+      const link = make("a", null, "register-cell");
+      link.href = "#" + target;
+      link.append(make("span", String(count), "register-count"), make("span", label, "register-label"));
+      if (detail) link.append(detail);
+      link.onclick = event => { event.preventDefault(); document.getElementById(target)?.scrollIntoView({block: "start"}); };
+      register.append(link);
+    };
+    if (askItems.length) cell(askItems.length, "Needs you", "brief-asks");
+    if (decisions.length) cell(decisions.length, "Decisions", "brief-decisions");
+    if (explore.length) cell(explore.length, "Explore", "brief-explore");
+    if (standing.length) {
+      const states = make("span", null, "register-states");
+      for (const state of ["blocked", "off_track", "at_risk"]) {
+        const entries = standing.filter(item => item.state === state);
+        if (!entries.length) continue;
+        const word = make("span", `${entries.length} ${STATE_WORDS[state].toLowerCase()}`, "standing-summary-link");
+        word.dataset.state = state;
+        if (states.childNodes.length) states.append(" · ");
+        states.append(word);
+      }
+      cell(standing.length, "Standing", "brief-standing", states.childNodes.length ? states : null);
+      // A phone's cell is too narrow for the state words, so the same words sit on one line under the register.
+      if (states.childNodes.length) {
+        registerNote = make("p", "Standing: ", "register-note");
+        registerNote.append(...states.cloneNode(true).childNodes);
+      }
+    }
     const start = make("button", decisionQueue.length ? `Triage ${decisionQueue.length} items →` : "All clear", "primary");
     start.type = "button"; start.disabled = !decisionQueue.length;
-    start.onclick = () => { triageActiveKey = null; triageActiveIndex = 0; triageScope = "decisions"; setMode("triage"); window.scrollTo({top: 0}); };
-    hero.append(counts, start);
+    start.onclick = () => { triageActiveKey = null; triageActiveIndex = 0; triageScope = "decisions"; setMode("triage"); window.scrollTo(0, 0); };
+    hero.append(register, ...(registerNote ? [registerNote] : []), start);
     const left = make("div", null, "brief-column"), right = make("div", null, "brief-column");
+    const heading = (label, count) => { const node = make("h2", label, "brief-heading"); node.append(make("span", String(count), "count")); return node; };
     const addSection = (parent, label, items, kind, limit = items.length) => {
       if (!items.length) return;
       const section = make("section", null, "overview-section overview-" + kind);
-      section.append(make("h2", `${label} · ${items.length}`, "brief-heading"));
+      section.id = "brief-" + kind;
+      section.append(heading(label, items.length));
       const list = make("ol", null, "overview-list");
       for (const item of items.slice(0, limit)) {
         const entry = make("li", null, "overview-entry");
         const button = make("button", null, "overview-open"); button.type = "button";
-        button.onclick = () => { openItemInTriage(item); window.scrollTo({top: 0}); };
+        button.onclick = () => { openItemInTriage(item); window.scrollTo(0, 0); };
         const title = pathTitle(make("span", null, "overview-title"), item.title);
         const meta = make("span", null, "overview-meta");
         meta.append(createReviewMetadata(item, {ask: item.kind === "ask"}));
-        const sourceText = item.kind === "ask" ? item.thread_title || item.project_label || "" : "";
-        const ageStamp = reviewAge(item.received_at || item.created_at);
-        appendReviewContext(meta, item.received_at || item.created_at, sourceText);
-        const aside = make("span", null, "overview-age"); aside.append(ageStamp); button.append(aside);
-        button.append(title, meta, make("span", "→", "overview-arrow"));
+        appendReviewContext(meta, item.received_at || item.created_at);
+        button.append(title, meta);
         const preview = item.kind === "ask" ? "" : previewText(item);
         if (preview) {
           const line = inlineText("span", preview, "overview-recommendation");
-          line.title = preview; line.setAttribute("aria-label", preview); button.append(line);
+          line.title = preview; button.append(line);
         }
         button.setAttribute("aria-label", [item.title, meta.textContent, preview].filter(Boolean).join(" · "));
         entry.append(button);
-        window.StatusAsks.appendRelatedLinks(entry, item);
+        if (item.kind !== "ask") window.StatusAsks.appendRelatedLinks(entry, item, {compact: true});
         list.append(entry);
       }
       section.append(list);
@@ -952,21 +978,23 @@
       }
       parent.append(section);
     };
-    addSection(left, "Needs you", decisionQueue.filter(item => item.kind === "ask"), "asks", Math.max(5, asks.filter(item => item.blocking).length));
-    for (const state of ["blocked", "off_track", "at_risk"]) {
-      const entries = standing.filter(item => item.state === state);
-      if (!entries.length) continue;
-      const link = make("a", `${entries.length} ${STATE_WORDS[state].toLowerCase()}`, "standing-summary-link");
-      link.dataset.state = state;
-      link.href = "#brief-standing-" + itemKey(entries[0]);
-      counts.append(" · ", link);
-    }
+    addSection(left, "Needs you", askItems, "asks", Math.max(5, asks.filter(item => item.blocking).length));
     addSection(left, "Prototypes & exploratory", explore, "explore", 3);
     addSection(right, "Staff work ready for decision", decisions, "decisions", 6);
-    const register = make("section", null, "overview-section overview-standing");
-    const heading = make("h2", "Standing", "brief-heading"); heading.append(make("span", "", "count"));
-    register.append(heading, make("div", null, "operation-groups"));
-    renderStanding(standing, query, "open", register); right.append(register);
+    if (standing.length) {
+      const section = make("section", null, "overview-section overview-standing");
+      section.id = "brief-standing";
+      const title = heading("Standing", standing.length);
+      section.append(title, make("div", null, "operation-groups"));
+      renderStanding(alerts, query, "open", section);
+      title.querySelector(".count").textContent = String(standing.length);
+      section.hidden = false;
+      if (!alerts.length) section.append(make("p", "Every monitor is on track.", "overview-quiet"));
+      const link = make("a", `All ${standing.length} monitors`, "overview-all");
+      link.href = `${base}/?mode=all#standing`;
+      section.append(link);
+      right.append(section);
+    }
     container.replaceChildren(hero, left, right);
   }
 
@@ -1045,6 +1073,7 @@
 
   function renderFilters() {
     const bar = element("review-filters");
+    element("view-select").value = view();
     const makeGroup = (label, emptyLabel, entries, active, onSelect) => {
       const group = make("label", null, "filter-group");
       const caption = make("span", label, "filter-caption");
@@ -1056,7 +1085,7 @@
         const option = make("option", text); option.value = value;
         option.selected = active === value; select.append(option);
       }
-      select.onchange = () => { filterDisclosureOpen = Boolean(bar.querySelector(".filter-disclosure")?.open); onSelect(select.value ? entries.find(([value]) => String(value) === select.value)[0] : null); syncUrl(); render(); };
+      select.onchange = () => { onSelect(select.value ? entries.find(([value]) => String(value) === select.value)[0] : null); syncUrl(); render(); };
       const chevron = make("span", null, "filter-chevron"); chevron.append(createChevron());
       group.append(caption, select, chevron);
       return group;
@@ -1065,21 +1094,27 @@
     const typeGroup = makeGroup("Work type", "Any work", Object.entries(WORK_TYPES), filters.workType, value => { filters.workType = value; });
     const timeGroup = makeGroup("Time available", "Any time", [[5, "≤ 5m"], [15, "≤ 15m"]], filters.maxMinutes, value => { filters.maxMinutes = value; });
     const active = [DOMAINS[filters.domain], WORK_TYPES[filters.workType], filters.maxMinutes ? `≤ ${filters.maxMinutes}m` : null].filter(Boolean);
-    const disclosure = make("details", null, "filter-disclosure");
-    const trigger = make("summary", `Filters${active.length ? ` · ${active.length}` : ""}`);
-    trigger.append(createChevron());
-    const controls = make("div", null, "filter-controls");
+    const narrow = matchMedia("(max-width: 640px)").matches;
+    const trigger = make("button", null, "quiet filter-toggle");
+    trigger.type = "button"; trigger.setAttribute("aria-controls", "filter-controls");
+    trigger.setAttribute("aria-label", active.length ? `Filters, ${active.length} active` : "Filters"); trigger.title = "Filters";
+    const glyph = document.createElementNS("http://www.w3.org/2000/svg", "svg"), strokes = document.createElementNS("http://www.w3.org/2000/svg", "path");
+    glyph.setAttribute("viewBox", "0 0 16 16"); glyph.setAttribute("aria-hidden", "true"); glyph.classList.add("filter-glyph");
+    strokes.setAttribute("d", "M2.5 4.5h11M4.5 8h7M6.5 11.5h3"); glyph.append(strokes); trigger.append(glyph);
+    if (active.length) trigger.append(make("span", String(active.length), "count"));
+    const controls = make("div", null, "filter-controls"); controls.id = "filter-controls";
     controls.append(domainGroup, typeGroup, timeGroup);
-    disclosure.append(trigger, controls);
-    disclosure.open = !matchMedia("(max-width: 640px)").matches || filterDisclosureOpen;
-    disclosure.ontoggle = () => { if (disclosure.isConnected && matchMedia("(max-width: 640px)").matches) filterDisclosureOpen = disclosure.open; };
-    const children = [disclosure];
+    const disclose = open => { filterDisclosureOpen = open; trigger.setAttribute("aria-expanded", String(open)); controls.dataset.open = String(open); };
+    disclose(!narrow || filterDisclosureOpen || active.length > 0);
+    trigger.onclick = () => disclose(controls.dataset.open !== "true");
+    const disclosure = controls;
+    const children = [trigger, disclosure];
     if (active.length) {
       const summary = make("div", null, "filter-summary");
       const clear = make("button", "Clear", "quiet filter-clear");
       clear.type = "button";
-      clear.onclick = () => { filters.domain = filters.workType = filters.maxMinutes = null; syncUrl(); render(); };
-      summary.append(clear); children.push(summary);
+      clear.onclick = () => { filters.domain = filters.workType = filters.maxMinutes = null; filterDisclosureOpen = false; syncUrl(); render(); };
+      summary.append(clear); controls.append(summary);
     }
     bar.replaceChildren(...children);
   }
@@ -1132,8 +1167,9 @@
     const matchingAsks = matchingReviewAsks(query);
     const {decisionQueue} = computeTriageQueue(allItems, matchingAsks, query);
     const countBadge = element("mode-triage-count");
+    // The count is stated once: beside Triage from the other places, as the position inside it.
     countBadge.textContent = String(decisionQueue.length);
-    countBadge.hidden = decisionQueue.length === 0;
+    countBadge.hidden = decisionQueue.length === 0 || currentMode === "triage";
 
     // Render active mode
     if (currentMode === "triage") renderTriageMode(allItems, matchingAsks, query);
@@ -1267,7 +1303,9 @@
     try { await action(); succeeded = true; if (message) {
       animateResolution(key);
       advanceTriageAfterRemoval(key, queue);
+      clearedCount += 1;
     } failure(""); if (message) notice(message, reverse ? async () => {
+      clearedCount = Math.max(0, clearedCount - 1); stepDirection = "back";
       await reverse(); triageActiveKey = key; render();
     } : null); }
     catch (error) { actionError = error.message; }
@@ -1312,6 +1350,19 @@
   }
 
   document.querySelector("form").onsubmit = event => event.preventDefault();
+  element("triage-scope").onchange = event => { triageScope = event.target.value; render(); };
+  element("triage-previous").onclick = () => stepTriage(currentTriageQueue(), -1);
+  element("triage-next").onclick = () => stepTriage(currentTriageQueue(), 1);
+  for (const selector of document.querySelectorAll(".queue-selector")) selector.append(createChevron());
+  // On a phone the five views are one native menu; it drives the same radio group the wide layout shows.
+  element("view-select").onchange = event => {
+    const input = document.querySelector(`input[name="view"][value="${event.target.value}"]`);
+    input.checked = true; input.dispatchEvent(new Event("change"));
+  };
+  // The shared Feedback form has a fixed place at the foot of the page instead of a floating control.
+  const feedback = element("review-feedback");
+  feedback.href = `https://${["127.0.0.1", "localhost", "[::1]"].includes(location.hostname) ? "rs-macbook-pro.tailffa31c.ts.net" : location.hostname}:8447/feedback?application=status`;
+  feedback.addEventListener("click", () => { const address = window.PersonalAppFeedback?.url?.(); if (address) feedback.href = address; });
   const parameters = new URLSearchParams(location.search);
   if (["triage", "brief", "all"].includes(parameters.get("mode"))) {
     document.querySelector(`input[name="mode"][value="${parameters.get("mode")}"]`).checked = true;
@@ -1351,7 +1402,9 @@
     } else if (event.key === "k" || event.key === "ArrowLeft") {
       event.preventDefault(); stepTriage(queue, -1);
     } else if (event.key === "i") {
-      event.preventDefault(); triageSplitOpen = !triageSplitOpen; render();
+      event.preventDefault();
+      const current = queue.find(item => itemKey(item) === triageActiveKey);
+      if (current && current.kind !== "ask") { triageSplitOpen = !triageSplitOpen; render(); }
     } else if (event.key === "Escape" && triageSplitOpen) {
       event.preventDefault(); triageSplitOpen = false; lastSheetSrc = ""; render();
     }

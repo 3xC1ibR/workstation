@@ -130,6 +130,9 @@ class ReviewPageBrowserTests(unittest.TestCase):
                 row = page.locator('#asks [data-key="ask-7"]')
                 expect(page.locator('#asks [data-key="ask-8"] .related-links')).to_have_count(0)
                 expect(row.get_by_role("button").first).to_have_attribute("aria-expanded", "false")
+                expect(row.locator(".related-links")).to_have_count(0)            # related reports belong to the opened ask
+                row.locator(".ask-toggle").click()
+                expect(page.locator('#asks [data-key="ask-8"] .related-links')).to_have_count(0)
                 row.get_by_role("link", name="Read report: Latest payout audit").click()
                 expect(page).to_have_url(self.origin + "/reports/" + latest)
                 page.locator("#operation-asks").get_by_role("link", name="Open ask").click()
@@ -142,7 +145,10 @@ class ReviewPageBrowserTests(unittest.TestCase):
                 expect(row.locator(".ask-toggle")).to_have_attribute("aria-expanded", "true")
                 self.fits()
                 page.goto(self.origin + "/?mode=brief")
-                expect(page.locator(".overview-asks").get_by_role("link", name="Read delivery: Revised totals")).to_be_visible()
+                # Brief lists the ask by title alone; opening it shows the related delivery beside the response.
+                expect(page.locator(".overview-asks .related-links")).to_have_count(0)
+                page.locator(".overview-asks").get_by_role("button", name="Approve the payout", exact=False).click()
+                expect(page.locator("#triage-card-host").get_by_role("link", name="Read delivery: Revised totals")).to_be_visible()
         page.goto(self.origin + "/?mode=all")
         page.locator(f'[data-key="delivery-{old}"]').get_by_role("link", name="Open ask: Approve the payout").click()
         expect(page.locator('#asks [data-key="ask-7"] .ask-toggle')).to_have_attribute("aria-expanded", "true")

@@ -43,7 +43,7 @@ FEEDBACK_ORIGIN = "https://rs-macbook-pro.tailffa31c.ts.net:8447"
 FEEDBACK_SCRIPT = (f'<script src="{FEEDBACK_ORIGIN}/sdk/feedback.js" data-application="status" defer></script>').encode("utf-8")
 PAGE_CSP = (f"default-src 'none'; script-src 'self' {FEEDBACK_ORIGIN}; style-src 'self' {FEEDBACK_ORIGIN}; connect-src 'self'; img-src data:; "
             "base-uri 'none'; form-action 'none'; frame-ancestors 'none'")
-FILES = {"/tokens.css": "text/css", "/style.css": "text/css", "/review.css": "text/css",
+FILES = {"/tokens.css": "text/css", "/style.css": "text/css", "/review.css": "text/css", "/review_workspace.css": "text/css",
          "/status-notifications.js": "text/javascript", "/service-worker.js": "text/javascript",
          "/icon-180.png":"image/png", "/icon-512.png":"image/png", "/controls.js": "text/javascript",
          "/responses.js": "text/javascript", "/report.js": "text/javascript", "/review.js": "text/javascript",

@@ -8,7 +8,7 @@
   <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='7' fill='%232c56c4'/%3E%3Ccircle cx='16' cy='16' r='6' fill='%23ffffff'/%3E%3C/svg%3E">
   <link rel="stylesheet" href="{{base}}/tokens.css">
   <link rel="stylesheet" href="{{base}}/style.css">
-  <link rel="stylesheet" href="{{base}}/review.css">
+  <link rel="stylesheet" href="{{base}}/review_workspace.css">
   <script src="{{base}}/controls.js" defer></script>
   <script src="{{base}}/asks.js" defer></script>
   <script src="{{base}}/review.js" defer></script>
@@ -17,30 +17,38 @@
 <body>
   <main class="review" id="review-root" data-mode="triage" data-split-open="false">
     <header class="review-header">
-      <div class="review-brand">
-        <h1>Status</h1>
-        <button id="notification-settings" type="button" aria-label="Notifications" aria-haspopup="dialog">
-          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 17h16l-2-3V9a6 6 0 0 0-12 0v5l-2 3zM10 20a2.4 2.4 0 0 0 4 0"/></svg>
-        </button>
-        <p id="review-counts" class="announcement" aria-live="polite">Loading…</p>
-      </div>
+      <h1>Status</h1>
       <form class="review-controls" role="search">
-        <div class="segmented mode-switch" role="radiogroup" aria-label="Mode">
+        <div class="segmented mode-switch" role="radiogroup" aria-label="Place">
           <label><input type="radio" name="mode" value="triage" checked><span>Triage <em id="mode-triage-count" class="mode-count" hidden></em></span></label>
           <label><input type="radio" name="mode" value="brief"><span>Brief</span></label>
           <label><input type="radio" name="mode" value="all"><span>All</span></label>
         </div>
         <label class="search"><svg viewBox="0 0 16 16" aria-hidden="true"><circle cx="7" cy="7" r="4.25"/><path d="M10.25 10.25 13.5 13.5"/></svg><input id="review-search" type="search" placeholder="Search" aria-label="Search titles, summaries, domains, agents and projects"></label>
+        <button id="notification-settings" type="button" aria-label="Notifications" aria-haspopup="dialog">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 17h16l-2-3V9a6 6 0 0 0-12 0v5l-2 3zM10 20a2.4 2.4 0 0 0 4 0"/></svg>
+        </button>
       </form>
+      <p id="review-counts" class="announcement" aria-live="polite">Loading…</p>
     </header>
 
     <p id="review-error" class="failure" role="alert" hidden></p>
     <p id="review-coverage" class="note" hidden></p>
     <p id="review-source" class="source-note" role="status" hidden></p>
 
-    <!-- MODE 1: QUICK TRIAGE + FULL-WIDTH SPLIT SHEET -->
-    <section id="mode-triage" class="mode-panel" aria-label="Quick triage">
-      <div id="triage-toolbar" class="triage-toolbar"></div>
+    <!-- Triage: one item at a time under the queue rule. -->
+    <section id="mode-triage" class="mode-panel" aria-label="Triage">
+      <div id="triage-toolbar" class="triage-toolbar">
+        <label class="queue-selector"><select id="triage-scope" aria-label="Queue">
+          <option value="decisions">Decisions &amp; asks</option><option value="all_open">All open</option>
+        </select></label>
+        <div id="queue-rule" class="queue-rule" role="progressbar" aria-label="Queue position" aria-valuemin="0"></div>
+        <div class="triage-stepper">
+          <button id="triage-previous" type="button" class="step-button" aria-label="Previous item" aria-keyshortcuts="k"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M10 3.5 5.5 8 10 12.5"/></svg><kbd>K</kbd></button>
+          <span id="triage-position" class="triage-position"></span>
+          <button id="triage-next" type="button" class="step-button" aria-label="Next item" aria-keyshortcuts="j"><kbd>J</kbd><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M6 3.5 10.5 8 6 12.5"/></svg></button>
+        </div>
+      </div>
       <div id="triage-workspace" class="triage-workspace">
         <aside id="triage-rail" class="triage-rail" aria-label="Triage queue"></aside>
         <div id="triage-card-host" class="triage-card-host"></div>
@@ -61,9 +69,12 @@
           <label><input type="radio" name="view" value="done"><span>Done</span></label>
           <label><input type="radio" name="view" value="all"><span>Everything</span></label>
         </div>
+        <label class="queue-selector view-selector"><select id="view-select" aria-label="Show">
+          <option value="open">Open</option><option value="waiting">Waiting</option><option value="later">Later</option><option value="done">Done</option><option value="all">Everything</option>
+        </select></label>
         <div id="review-filters" class="filter-bar" role="region" aria-label="Filter items"></div>
       </div>
-      <nav class="section-index" aria-label="Review sections">
+      <nav class="section-index" aria-label="Sections">
         <a href="#asks" aria-current="location">Needs you <span class="count"></span></a><a href="#staff-work" aria-label="Staff work ready for decision">Decisions <span class="count"></span></a><a href="#explore" aria-label="Prototypes and exploratory">Explore <span class="count"></span></a><a href="#standing">Standing <span class="count"></span></a>
       </nav>
       <div class="all-main">
@@ -95,6 +106,10 @@
     </div>
 
     <noscript><p class="failure">Enable JavaScript to use the review page. Individual reports remain readable without it.</p></noscript>
+    <div class="review-footer">
+      <p class="key-hints" aria-label="Keyboard"><span><kbd>J</kbd><kbd>K</kbd> step</span><span><kbd>I</kbd> full report</span><span><kbd>Esc</kbd> close</span></p>
+      <a id="review-feedback" class="feedback-link" target="_blank" rel="noopener" title="Report a bug or request a feature">Feedback</a>
+    </div>
     <div id="review-notice" class="transient-notice" role="status" hidden><span></span><button id="review-undo" type="button" class="quiet">Undo</button></div>
   </main>
   <dialog id="status-notification-panel" aria-labelledby="notifications-title">
