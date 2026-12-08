@@ -1195,3 +1195,16 @@ html[data-sheet="true"] .sheet section:first-of-type { margin-top: 0; padding-to
 body:has(.ask-fields) personal-app-feedback { display: none; }
 
 .ask-composer-footer .ask-feedback { display: inline-flex; align-items: center; min-height: var(--touch-height); margin-right: auto; color: var(--ink-tertiary); font-size: var(--meta); }
+
+/* An ask opened on a report or delivery page: the question and response first, then what it unblocks,
+   related reports and the conversation. The review page styles the same markup in review_workspace.css. */
+.ask-heading { display: contents; }
+.ask-main, .ask-margin { display: grid; gap: var(--space-3); min-width: 0; }
+.ask-margin { padding-top: var(--space-3); border-top: var(--stroke) solid var(--rule); }
+.margin-label { margin: 0 0 var(--space-1); color: var(--ink-tertiary); font-size: var(--meta); line-height: var(--line-snug); font-weight: var(--weight-strong); letter-spacing: 0; }
+.ask-lead p { margin: 0; }
+div.related-links, .ask-source { display: grid; justify-items: start; gap: var(--space-1); }
+.ask-source p { margin: 0; color: var(--ink-secondary); font-size: var(--meta); }
+.ask-source .conversation-link { min-height: var(--control-height); padding: 0; color: var(--accent); font-size: var(--meta); }
+.ask-composer-footer { align-items: center; gap: var(--space-2); padding-block: var(--space-2); }
+.ask-composer-footer button:is(.secondary, .primary) { padding-inline: var(--space-3); }

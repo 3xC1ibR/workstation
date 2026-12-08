@@ -25,6 +25,10 @@ layout:
   main: 592px         # --main-width; standalone prose measure remains 672px
   rail: 480px         # --rail-width
   gutter: 48px        # --gutter
+  desk: 1248px        # --desk-width: the review page (queue 248 + 40 + sheet 960)
+  queue: 248px        # --desk-queue
+  sheet-measure: 592px  # --sheet-measure: prose and response on the sheet
+  sheet-margin: 248px   # --sheet-margin: figures, reasoning, related reports
 rounded:
   sm: 4px
   control: 6px
@@ -55,10 +59,13 @@ Style values live in `assets/tokens.css`.
 ## Direction and posture
 
 The review page is a transient working desk: find, understand, act, leave.
-The 2026-12-02 ia-layout candidate uses seed
-`f91c90c3671b8daf45461e04632f5d65`: the repeated 4/6 intervals suggest a
-ruled register and a broad working sheet, with a compact navigation margin.
-The ivory, graphite and system sans visual language is unchanged.
+Since 2026-12-08 it follows one image: **a draughtsman's desk, one white sheet
+at a time under a machinist's steel rule.** The ivory canvas is the desk. The
+item in hand is the only white sheet on it. The queue is a graduated rule whose
+ticks stand on the sheet's top edge: one tick per item, a taller tick every
+fifth, the tallest in ink for the item in hand, and a struck tick for each item
+cleared this visit. The
+ivory, graphite and system sans visual language is unchanged.
 
 Three places have distinct jobs: **Triage** acts on one item, **Brief**
 scans the open work, and **All** finds every retained item. Existing
@@ -68,23 +75,20 @@ places or the queue's native selector. Counts share the queue's definition:
 open non-standing staff work or work with a decision, plus matching asks.
 Standing monitors remain a separate register, never counted as ready decisions.
 
-Desktop triage uses a narrow, fully readable queue and the complete remaining
-page width. A working sheet puts context beside the response, with the title
-across both. On phones the summary and response lead, supporting Why/Call,
-measures and changes follow in full. Primary actions remain at the bottom of
-the viewport; the note and choices remain in the document flow. Full reports
-open beside the response on desktop and replace the sheet on phones, with an
-explicit return. No agent content is injected into the review document.
+The phone is the first design. One hand reaches everything that commits: a
+fixed strip at the bottom holds the one solid button and the deferrals
+(Later, Snooze, Mark done for staff work; the resolutions, Snooze and Dismiss
+for an ask). The sheet reads in the order of the decision: what it is, the
+question, the comparable choices, the note, then the figures and reasoning.
+The desktop sets the same sheet beside the queue and moves figures, reasoning
+and related reports into a margin column, so prose and response share one
+592 px measure.
 
-Brief leads with a compact count register and open asks, then ranked
-work titles and metadata with a route to every full packet. It does not
-repeat complete packets as equal cards. Brief and All share a 592 + 48 + 480
-grid at 1184 px and above: Needs you then Prototypes & exploratory on the left;
-Staff work ready for decision then Standing on the right. Standing uses the
-quiet inset surface. Phones read Needs you, Decisions, Explore, Standing in both
-visual and document order. Phone All has a sticky counted section index and one
-Filters disclosure for the themed native controls, with Clear when a filter is
-active.
+Each fact is stated once. The queue count appears in the position readout
+(“4 of 29”) while triaging and beside the Triage tab elsewhere, never both.
+An ask has one metadata line; its conversation, what it unblocks and its
+related reports are labelled blocks of the opened ask only.
+
 Ask titles always remain whole. An Ask links to related reports and deliveries.
 Their pages show the related asks and their status, and open asks link directly
 to the response controls. Mark done closes useful or resolved work. Dismiss
@@ -97,92 +101,131 @@ neutral near-black canvas (#141416) and slightly lifted graphite surfaces; no
 neutral carries a hue. Primary controls are graphite, inverted in dark mode.
 The one accent is a restrained blue for unread, links and focus. State words
 retain semantic red, amber and green; green appears nowhere else. Text contrast meets WCAG AA on all surfaces.
-No gradient, glow, shadow, pill, or tinted panel on the review page. Typography is the system sans-serif throughout (titles and section headings at
+No gradient, glow, pill, or tinted panel on the review page. Depth is reserved for the sheet in hand and for
+menus: `--sheet-shadow` (two soft neutral layers) and `--menu-shadow`; nothing else casts one. Typography is the system sans-serif throughout (titles and section headings at
 650 weight via --display and --display-weight), monospace for code. Numbers
 request lining and tabular figures. Timestamp subheads are
 15 px semibold sans; section counts are 15 px regular sans on the baseline
 with an 8 px gap. Secondary ink is #5a5a60 or darker in light mode and
 #a8a8ae or lighter in dark mode (at least 6:1 on every surface). Phone review chrome uses compact text navigation, 44 px targets, 20 px
-gutters and 22 px active-item headings.
-Report titles are 32 px, phone titles 24 px; review title 30 px.
-Review section headings are 16 px; active-item headings are 22 px. Report
+gutters.
+Report titles are 32 px, phone titles 24 px. On the review page the sheet title is 26/32 px
+(23/29 px phone) for staff work and 22/28 px (20/26 px phone) for an ask, whose title is a sentence;
+the decision question is 17/24 px semibold; section headings are 16 px. Report
 sections remain 24 px; prose 16 px; review secondary prose 15 px; metadata 13 px. Spacing uses the 4 px scale with a 2 px text gap for dense register rows. Report and delivery layouts retain main 592 px, rail 480 px, gutter 48 px
-and their 1184 px breakpoint. Review workspace columns begin at 960 px.
+and their 1184 px breakpoint. The review queue appears beside the sheet from 960 px; the sheet's
+margin column and the two-column Brief and All begin at 1184 px.
 
 ## Layout and hierarchy
 
-- **Triage:** 1120 px desktop container; 296 px queue, 32 px gutter and
-  the remaining width as the working sheet. The queue shows whole titles,
-  kind/domain and deadline, without numbering. A neutral edge marks the current
-  item; position and Prev/Next are in a single toolbar. The native Queue
-  selector chooses Decisions & asks or All open. `j/k` and arrows navigate;
-  `i` toggles the full report; Escape closes it.
-- **Decision sheet:** metadata and the Full report control share a row, then
-  the full title and What summary. On desktop, Why/Call, measures and changes
-  occupy the left column; question, reversibility/confidence, radio choices,
-  note, primary actions and utilities occupy the slightly wider right column (1 : 1.12), keeping all five quiet actions on one baseline at 1440 px. Passive measures are
-  plain definition rows, with no pill silhouette. Full report expands the
-  workspace into a 380 px response column and a report iframe. Report and
-  delivery internals keep their own existing layout and trust boundaries.
-- **Phone:** 20 px gutters, 44 px controls, compact text navigation. A sticky
-  queue toolbar keeps Prev/Next reachable while reading. The summary precedes
-  the response, with key figures directly above the question; Why/Call and changes
-  follow in full. One fixed,
-  full-width neutral action strip holds Approve (or Send) and Send & Hold. Ask controls
-  use the same strip for direct resolutions or Send, Snooze and Dismiss.
-  Document bottom padding
-  leaves the final content reachable above the strip. The full report fills
-  the phone viewport with Close report and a standalone-page link.
-- **Asks:** one full title, one metadata line ending in source context, and a conversation link when expanded.
-  Resolution-only asks commit with direct buttons: the first filled, the rest
-  outlined, all 40 px desktop and 44 px phone. Answer options use native radios
-  in ruled 44 px rows, followed by Send; choice alone never sends. Disabled Send
-  retains its primary colours at 40% whole-button opacity. The note and Reply
-  without resolving remain distinct from resolution. On phones
-  question and context precede choices and notes, all in the document; the
-  commitment buttons remain in the fixed action strip.
-  All starts with all asks collapsed and opens them in place.
-- **Brief:** a date and inline count register, with one Triage action in a
-  desktop summary no taller than 132 px. The first five asks (plus every blocking
-  ask) lead the left column; ranked decisions lead the right. Each row has a title
-  and one metadata line; decisions also show the agent call in 14/20 px secondary
-  ink, up to two lines with a full tooltip and accessible name. Exploration
-  follows asks on the left; the Standing count register follows
-  decisions on the right; the summary links severity counts to the expanded Standing rows. The title appears only in the register, whose rows match All. The first six
-  decisions and first asks have explicit All links to the full lists.
-- **All:** state navigation is Open / Waiting / Later / Done / Everything.
-  Domain, Work type and Time controls use themed native selects with the current
-  value as label, quiet active fill and a token chevron: 32 px desktop, 44 px
-  phone, one row beside the desktop view switch and inside the phone Filters
-  disclosure. Clear appears only with active filters. The phone index reads
-  Needs you,
-  Decisions, Explore, Standing, with neutral counts and a 2 px ink underline
-  tracking the current section. Below 480 px, the first visible section heading is assistive-only; every subsequent section has a visible 15/20 px, 650-weight heading, neutral regular count 8 px away, 24 px above and 8 px below, with a rule hairline.
-  Desktop aligns Needs you with Staff work ready for decision, with exploration
-  and its closed Older group below the asks and Standing below decisions. Standing
-  has 24 px padding, radius 12, severity groups and a closed On track and done
-  group. Rows use minmax(0, 1fr) plus a 56 px age column; asks below 480 px
-  put age in the metadata line with identical text separators and give the title full width.
-  Phone All sections use heading-led boundaries without an extra separator or reserved band. Titles
-  remain complete; meta
-  lines use width ellipsis with full accessible names and tooltips. Quick
-  actions are available on hover/focus; touch users open the item page.
+- **Desk:** 1248 px container (`--desk-width`). The header is one row: the
+  name, the three places as underlined text tabs, search, notifications.
+- **Queue toolbar:** the native Queue selector (Decisions & asks, All open)
+  and a bounded stepper: previous and next are 32 px icon buttons (44 px on
+  phones) that disable at the ends, around the position readout. On desktop
+  the J and K keys are printed inside the buttons. The rule is the toolbar's
+  second row: its ticks stand on the sheet's top edge and spread across the
+  sheet's text column, first item at the left edge and last at the right, so
+  the index mark's place across the sheet is the place in the queue. On phones
+  the toolbar is sticky.
+- **Queue (desktop):** 248 px, sticky, scrolls within the viewport. Whole
+  titles at 14/20 px with one 13/18 px line of state, kind or domain, and
+  effort. The item in hand is a small white card with the sheet's shadow; a
+  neighbour stays visible on either side of it. `j/k` and arrows step; `i`
+  toggles the full report; Escape closes it.
+- **Sheet:** white, radius 14, `--sheet-shadow`, 40 px inset. Top: one
+  metadata line and the Full report control, then the whole title. Below,
+  from 1184 px, a 592 px main column and a 248 px margin. Main: summary,
+  question, reversibility and confidence, choices, note, commitment. Margin:
+  figures, Why and Call, changes since the last version, related asks. On a
+  phone the sheet is full-bleed with a rounded top and reads main then margin;
+  Dismiss and Discuss close the sheet's foot.
+- **Choices:** native radios in one bordered list (radius 12) the width of
+  the note box beneath it, rows of at least 44 px divided by hairlines. An
+  option with a rationale shows its name at 15 px medium and the whole
+  rationale beneath at 14/20 px secondary, on every width, so options can be
+  compared before one is chosen. The chosen row is filled edge to edge with
+  the quiet surface. Recommended is a right-aligned word on desktop and sits
+  under the option's name on phones.
+- **Figures:** when every value is nine characters or fewer they read value
+  first (20 px semibold over a 13 px label), two per row on phones and in the
+  margin. Longer findings keep the label above a 15 px medium value.
+- **Note composer:** one bordered field, radius 12, at least 72 px tall. Its
+  footer holds the action that sends the words alone: Send & Hold for staff
+  work, Reply without resolving for an ask, Send for work that offers no choice.
+  That action is quiet text while the field is empty and becomes a button once
+  words are written.
+- **Commitment:** one solid button per panel. Staff work with choices:
+  Approve, or Send when Custom response is chosen. Staff work without choices:
+  Mark done until words are written, then Send. An ask: its first resolution,
+  or Send for an answer. On an ask without an answer resolution, once words are
+  written Reply without resolving becomes the solid button and the resolutions
+  become outlined. Later, Snooze, Mark done, Dismiss and Discuss ↗ are quiet
+  text to the right on desktop. On phones the fixed strip holds the solid
+  button, then Later, Snooze and Mark done (asks: the resolutions, Snooze,
+  Dismiss); the document keeps clearance beneath for the measured strip.
+  Buttons that share a row share a height: 40 px on desktop, 44 px on phones.
+- **Asks:** one full title and one metadata line (state, kind, effort, age).
+  Opened: the ask's text and context first at the 592 px measure, the first of
+  them in full ink at the reading size, then the response. Its margin holds three labelled blocks: Unblocks, Related (links
+  named by report title), and From (the conversation's name and Open
+  conversation ↗). Related links appear in the opened ask only. In All an ask
+  opens in place as a white sheet within the list. Resolution-only asks commit
+  with direct buttons; answer options use radios followed by Send; choice
+  alone never sends.
+- **Full report:** a tonal button on the sheet's metadata line. It opens the
+  report beside the response on desktop (400 px response column, the queue
+  hidden; Dismiss and Discuss move to the sheet's foot so the commitment stays
+  on one line) and replaces the sheet on phones, with Close
+  report and a standalone-page link. Report and delivery internals keep their
+  own layout and trust boundaries.
+- **Brief:** the date, then a register of four counted cells (Needs you,
+  Decisions, Explore, Standing) that jump to their sections, and one solid
+  Triage N items → button. Each cell carries a small down arrow. Standing's
+  cell names its off-track and at-risk counts on desktop; on phones the same
+  words sit on one line under the register. Sections: the first five asks (and every blocking one)
+  with one metadata line; the first six decisions with the agent's call in two
+  lines; three exploratory items; Standing shows exceptions only, with a link
+  to all monitors. Every truncated list ends in a link to the whole list. Two
+  columns from 1184 px; one column on phones in the order Needs you,
+  Decisions, Explore, Standing.
+- **All:** views Open / Waiting / Later / Done / Everything as quiet text
+  tabs with a filled current view on desktop. Domain, Work type and Time are
+  themed native selects in the view row. On phones the toolbar mirrors
+  Triage's: one native Show menu of the five views on the left and a Filters
+  icon button on the right that discloses the three selects in the flow (open
+  while a filter is active; Clear appears only then). The phone section index
+  is sticky with neutral counts and a 2 px ink underline on the current
+  section. Every row shares one template: the title flush left, metadata
+  beneath, one trailing glyph. An ask's glyph is a chevron and the row opens
+  in place; staff work's is an arrow and the row is one navigation target with
+  a preview line and a compact “Open ask” link when an ask depends on it. A
+  metadata line never begins with its separator dot. Standing sits
+  on the quiet inset surface with severity groups and a closed On track and
+  done group. Quick actions appear on hover or focus from 641 px; touch users
+  open the item.
+- **Foot:** keyboard hints (J K step, I full report, Esc close) while
+  triaging on a pointer device, and the Feedback link. The shared floating
+  Feedback control is not shown on the review page; the link opens the same
+  form. Report and delivery pages keep the floating control.
 - **Counts:** Decisions means open, non-standing staff work or decision-bearing
   work. Asks are separate; their sum is the Triage count. Open prototypes/reads
   and standing monitors are separate populations. A query or filter narrows the
   same population in every place. The complete All lists every retained
   item in Everything, with quiet standing states disclosed and searchable.
-- **Completion:** a cleared queue says so and offers the remaining reads or
-  Brief. Waiting holds Send & Hold items until a newer version arrives.
-  Later, Snooze, Mark done and Dismiss retain their established meanings; item
-  actions offer Undo and restore the selected item. A 48 × 3 px rounded meter
-  beside the tabular position tracks queue progress; the queue snaps to whole row
-  starts and only exposes whole rows. Arrival uses opacity and 4 px translation
-  for 180 ms ease-out when
-  the active item changes; resolution fades an inert departing snapshot while
-  the next item is already usable. Reduced motion disables animations and
-  transitions. An outlined check and “Nothing needs you.” mark a cleared queue.
-  Ribbon Field owns ask resolutions and exposes no reopen operation here.
+- **Completion:** a cleared queue draws a check, says “Nothing needs you.”,
+  states how many were cleared this visit and offers the remaining reads or
+  Brief. A search or filter that matches nothing says so without the check.
+  Waiting holds Send & Hold items until a newer version arrives. Later,
+  Snooze, Mark done and Dismiss retain their established meanings; item
+  actions offer Undo and restore the selected item. Ribbon Field owns ask
+  resolutions and exposes no reopen operation here.
+- **Motion:** 120 ms for presses and hovers, 200 ms for a step, 240 ms to
+  settle, 420 ms for the cleared check. A sheet's contents arrive from the
+  side they were called from (14 px, fading in); a settled sheet lifts 10 px
+  and fades while the next is already usable; a tick grows to the index height
+  and a cleared tick darkens; the place underline grows from its centre.
+  Reduced motion removes all of it and no information depends on it.
 - Reports: state and exact As of time (plus quiet `Domain · Work type · ~Xm`
   metadata when present), then unified triage actions in the page navigation on
   the latest version, then the owner's tasks and decisions, followed by the full
@@ -207,76 +250,49 @@ and their 1184 px breakpoint. Review workspace columns begin at 960 px.
 ## Refinement rules
 
 - Effort is `~N min`; elapsed age is `1h ago` or a date in every review view.
-- Ask choices are ruled rows, never outlined delivery cards; the note alone is
-  boxed with a ruled footer containing Reply without resolving. Context precedes
-  choices, note and primary-first buttons, then trailing Snooze and Dismiss.
-- Decision primary buttons share ask metrics: Approve / Send is at least 96 px wide and 40 px high
-  (44 px phone); outlined Send & Hold matches the height, 12 px away. Its outcome explanation
-  remains in a tooltip and visually hidden accessible description. Utilities sit beneath a rule
-  in the response column: 13/18 px secondary text, left aligned, 20 px gaps and 44 px hit areas.
-  Discuss ↗ uses accent ink after a 1 × 16 px divider. Keyboard hints use 12 px keys,
-  a strong hairline and 4 px radius.
-- Triage action notices report the outcome and remaining count, preserving Undo
-  for reversible item actions. Buttons press at 0.98 scale over 80 ms; queue and
-  index rows use quiet hover surfaces. Reduced motion disables all movement.
-
 - One ask comparator in every view: Blocking, then overdue/deadline, then newest.
-  Closed threads and inactive agents retain their position with tertiary text.
-  Blocking is the first metadata token, regular weight, and the only red on an ask.
-- Triage queue is 296 px, sticky with its own viewport-bounded scroll. Complete
-    titles use 15/21 px at 500; one 13/18 px tertiary line shows state, kind/domain and effort
-  only. Rows have 12 px vertical padding and hairline dividers; path tokens break after slash
-  and underscore only, using wbr. Source and age appear in the active panel, never in the rail (a navigation control rather than a collection row).
-  Complete titles take precedence over a fixed number of visible queue rows.
-  Selection scrolls fully into view on every navigation route, with scroll
-  padding and snapping to row starts.
-- Phone decisions place plain label/value stats directly above the question in
-  three columns and at most two rows, reading left to right. Approve / Send and Send & Hold are equal buttons in the fixed strip;
-  the latter has surface fill and a strong rule outline. The strip has a top
-  hairline and safe-area padding; document padding keeps notes reachable.
-- Routine kind words use tertiary ink; Updated is assistive-only. Attention names due,
-  overdue, stale and at-risk states; critical names Blocking and failures;
-  accent marks unread, links and focus. Counts stay neutral.
-
-- Every review list shares state · kind/domain · ~N min metadata, 400-weight tertiary ink
-  at 13/18 px desktop and 14/18 px phone. Blocking is critical; due, overdue and at-risk
-  states use attention. Ask source context is the last token on this same line; it ellipsizes
-  by width on desktop and wraps to at most two lines on phones. Complete text remains in
-  tooltips, accessible names and the expanded ask. The queue omits source context.
-- Staff-work and Standing rows show one 14/20 px secondary preview line; Brief staff-work
-  permits two. Prototypes and exploratory work preview their own what/summary, never the call;
-  missing summaries reserve no line. Backtick spans use inline code styling (monospace,
-  quiet surface, 4 px radius, 2 px side padding, .92em text); unmatched backticks are removed in previews.
-  Full packets retain the agent's complete text.
-- Desktop ages always fill the right-aligned 56 px column with tabular figures: relative
-  under 24 hours, otherwise a date. Phone age is inline before ask source context and is
-  omitted only when the source ends in the same calendar date. Each viewport shows age once.
-  Title and metadata gaps are 2 px; rows have 12 px vertical desktop padding and 10 px phone
-  padding, with 44 px minimum targets. One-line asks total 66 px before the divider;
-  three-line staff-work totals 88 px before the divider (the requested ~70 px conflicts with
-  these line heights and padding). Phone ask titles use 20 px leading; three-line asks with two metadata lines total 119 px including the divider.
-- Standing severity groups remain expanded in Brief and All; only On track and done is
-  closed. Labels are 15 px/600, counts 400, amber for At risk and Off track, red for Blocked.
-  Brief's count register links each severity to its first row, without a separate exception row.
-- Staff/explore rows in All have one whole-row navigation target with a trailing 16 px arrow
-  after the age, quiet hover and a visible focus ring. Every review menu/disclosure uses the
-  same 12 px stroked chevron at 1.5 px in secondary ink, including native select overlays and
-  phone Filters.
-- Phone ask strips retain commitment buttons first, followed by quiet 44 px Snooze and Dismiss
-  targets on the same row when they fit. Otherwise utilities form a compact second row separated
-  by 8 px; document clearance follows the measured strip height.
+  Blocking is the first metadata token and the only red on an ask.
+- Every review list shares state · kind/domain · ~N min metadata in 13/18 px
+  tertiary ink. In All an ask's line ends with its source context; Brief and the
+  queue omit it; the opened ask names it under From.
+- Labels in the sheet margin (Unblocks, Related, From, Why, Call, Since last
+  version) are 13 px semibold secondary ink; their text is never the faintest ink.
+- Staff-work and Standing rows show one 14/20 px secondary preview line; Brief
+  staff work permits two. Prototypes and exploratory work preview their own
+  summary, never the call. Backtick spans use inline code styling; unmatched
+  backticks are removed in previews. Full packets retain the complete text.
+- Desktop ages sit in a right-aligned column with tabular figures; phone ages
+  are inline in the metadata. Each viewport shows age once.
+- Routine kind words use tertiary ink. Attention names due, overdue, stale and
+  at-risk states; critical names Blocking and failures; accent marks unread,
+  links and focus. Counts stay neutral.
+- Every menu and disclosure uses the same 12 px stroked chevron at 1.5 px.
+- Triage action notices report the outcome and remaining count in one line and
+  keep Undo for reversible item actions. Buttons press at 0.98 scale over 80 ms.
+- Fields on phones use 16 px text so focusing one never zooms the page. Scroll
+  padding keeps a focused control clear of the sticky toolbar and fixed strip.
 
 ## Components and signature
 
-1. Ivory and graphite, system sans, fine rules and a neutral current-item edge.
-2. Underlined place navigation, a native queue selector and themed native filters.
-3. One working sheet with context beside response; no nested summary box.
-4. Native radio semantics, complete choices and one primary button per panel.
-5. Plain measures, full titles, persistent phone actions and reversible item
-   actions. Blue remains for links/focus/unread; semantic colours name state.
+1. **The queue rule.** A graduated scale standing on the sheet's top edge and
+   spanning its text column: one tick per queue item, a taller tick every
+   fifth, the tallest in ink on the item in hand, struck ticks for what was
+   cleared this visit. It is the page's one signature and its only progress
+   display.
+2. **One sheet.** The only white, shadowed surface on the ivory desk is the
+   item in hand (and an ask opened in place). No nested boxes inside it.
+3. **Main and margin.** Prose and response share one 592 px measure; figures,
+   reasoning and related reports sit in a labelled margin.
+4. **One solid button per panel**, with deferrals as quiet text beside it and,
+   on phones, in the same fixed strip.
+5. Underlined place tabs, a native queue selector, native radios and themed
+   native filters. Blue remains for links, focus and unread; semantic colours
+   name state only.
 
-All style values live in tokens.css. Review overrides are scoped to `.review`
-so report, delivery and embedded report sheets retain their existing grammar.
+All style values live in tokens.css. The review page loads `tokens.css`,
+`style.css` and `review_workspace.css`; report, delivery and embedded report
+sheets load `review.css` and retain their existing grammar. `asks.js` and
+`controls.js` are shared, so ask markup is styled in both sheets.
 Controls have visible focus and phone targets of at least 44 px. Agent-built
 content stays sandboxed without allow-same-origin. Assets are local except the
 shared personal applications Feedback script and its isolated styles, loaded
@@ -649,3 +665,37 @@ plain definition rows. The existing commitment strip owns submission.
 The shared floating Feedback control moves into the existing response footer
 while a structured response is open so it cannot cover answer targets; its
 keyboard shortcut remains available.
+
+### One sheet under a graduated rule · 2026-12-08
+
+A holistic redesign of Triage, Brief and All (candidate reference-rethink),
+keeping the palette, system sans, lexicon and every capability.
+
+- Seed `jIPHQks7Qgu2XZfjpYObclnkCQebErEP8WhBklMw1h6UDl0LnLdkyLHFd4l6PuBsf0QiQGCLxPJD+YFVAUjUkiD8tMsC5flK11RReEzMbzdYhHymQfMpE1M9AXcWS6AL`.
+  Its digit run 6060 set the 600 px class reading measure (592) and the cadence
+  of small steps; 1111 suggested a tally of single strokes, one item at a time.
+- Outside inspiration: a draughtsman's desk, one white sheet at a time under a
+  machinist's steel rule. The queue rule is the signature drawn from it.
+- Phone first: choices precede figures so comparable options are on the first
+  screen; one fixed strip holds the solid button and the three commonest
+  deferrals; the stepper has bounded icon buttons and states the count once.
+- The opened ask has one metadata line, its text first at the reading measure,
+  and labelled Unblocks, Related and From blocks. Related links left collapsed
+  rows and Brief. Writing a reply makes Reply without resolving the solid button.
+- Work that offers no choice commits with Mark done; Send sits with the note
+  and takes the weight once words are written.
+- Operation options split into a name and a rationale, both shown whole on
+  every width.
+- After a blind screenshot critique of the first pass: every rationale is whole
+  on phones; the note's own action is quiet text until words exist; buttons in
+  one row share a height; the ask's first text is full ink and Unblocks is
+  secondary; the rule stands on the sheet edge at full width; options are one
+  bordered list; phone All uses a Show menu and a Filters icon button; ask and
+  staff rows share one template.
+- The floating Feedback control is replaced on the review page by a link in
+  the page foot, so it never covers content or an answer target.
+- Depth: the 2026-12-02 rule against any shadow is relaxed for the sheet in
+  hand and for menus only.
+- The review page has its own stylesheet, `review_workspace.css`; `review.css`
+  now serves report and delivery pages alone. The earlier ia-layout and
+  refinement-round rules for the review page are superseded by the sections above.

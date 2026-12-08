@@ -123,7 +123,8 @@
     const minutes = ask ? item.effort_minutes : item.total_minutes;
     const parts = [state, kind, minutes ? `~${minutes} min` : null].filter(Boolean);
     if (!ask && item.interactive && item.work_type === "prototype") parts.push("Interactive");
-    parts.forEach((part, index) => { if (index) line.append(" · "); line.append(part); });
+    // The space before a separator does not break, so a wrapped line never begins with the dot.
+    parts.forEach((part, index) => { if (index) line.append("\u00a0· "); line.append(part); });
     return line;
   }
   // Format author-written inline code without interpreting markup or changing the words.
@@ -138,11 +139,11 @@
   function appendReviewContext(line, value, source = "") {
     const inlineAge = reviewAge(value, source);
     if (inlineAge) {
-      const age = make("span", null, "row-age"); age.append(" · ", inlineAge); line.append(age);
+      const age = make("span", null, "row-age"); age.append("\u00a0· ", inlineAge); line.append(age);
     }
-    if (source) { line.append(make("span", " · ", "metadata-separator"), inlineText("span", source, "metadata-source")); }
-    line.title = line.textContent;
-    line.setAttribute("aria-label", line.textContent);
+    if (source) { line.append(make("span", "\u00a0· ", "metadata-separator"), inlineText("span", source, "metadata-source")); }
+    line.title = line.textContent.replace(/\u00a0/g, " ");
+    line.setAttribute("aria-label", line.title);
   }
   function reviewAge(value, source = "") {
     const age = elapsed(value);
@@ -211,12 +212,14 @@
   function createChoices(name, label, choices, chosen, disabled, change) {
     const group = make("div", null, "choices"); group.setAttribute("role", "radiogroup"); group.setAttribute("aria-label", label);
     for (const choice of choices) {
-      const row = make("label", null, "choice"), input = make("input"), text = make("span", choice.label, "choice-text");
+      // A choice may separate its name from its rationale: `title` is compared at a glance, `detail` is read in full.
+      const row = make("label", null, "choice"), input = make("input"), text = make("span", choice.title || choice.label, "choice-text");
       input.type = "radio"; input.name = name; input.value = choice.value; input.checked = choice.value === chosen; input.disabled = disabled;
       input.setAttribute("aria-label", choice.label);
       input.onclick = () => { if (chosen === choice.value) { input.checked = false; chosen = null; } else chosen = choice.value; change(chosen); };
       row.append(input, make("span", null, "choice-mark"), text);
       if (choice.tag) row.append(make("span", choice.tag, "choice-tag"));
+      if (choice.title && choice.detail) row.append(make("span", choice.detail, "choice-detail"));
       group.append(row);
     }
     return group;

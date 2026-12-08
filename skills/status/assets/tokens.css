@@ -63,7 +63,7 @@
 
 /* ia-layout: review geometry, neutral surfaces and motion. */
 :root {
-  --queue-width: 296px; --workspace-gap: 32px; --inspector-response: 380px;
+  --queue-width: 296px; --workspace-gap: 32px; --inspector-response: 400px;
   --workspace-height: calc(100dvh - 180px); --inspector-height: calc(100dvh - 172px);
   --workspace-minimum: 480px; --summary-width: 760px; --overview-label: 100px;
   --workspace-heading: 22px; --review-top: 24px; --review-body: 15px;
@@ -99,3 +99,31 @@
 
 :root { --field-width: 160px; --field-height: 88px; }
 :root { --ask-number-width: 88px; }
+
+/* reference-rethink (2026-12-08): one sheet at a time under a graduated rule. Seed digits 6060 set the
+   600 px class reading measure; 1111 gives the tally of single ticks, one per queue item. */
+:root {
+  --desk-width: 1248px; --desk-queue: 248px; --desk-gap: 40px; --desk-column-gap: 64px;
+  --sheet-inset: 40px; --sheet-inset-top: 32px; --sheet-margin: 248px; --sheet-measure: 592px; --sheet-radius: 14px;
+  --sheet-shadow: 0 1px 2px #1d1d1f0a, 0 10px 28px #1d1d1f0d;
+  --menu-shadow: 0 6px 20px #1d1d1f1f;
+  --text-11: 11px; --text-14: 14px; --text-17: 17px; --text-20: 20px; --text-22: 22px;
+  --leading-18: 18px; --leading-20: 20px; --leading-22: 22px; --leading-24: 24px; --leading-26: 26px; --leading-28: 28px;
+  --gap-2: 2px; --gap-6: 6px; --gap-10: 10px; --gap-14: 14px; --gap-20: 20px; --gap-64: 64px;
+  --tick-width: 2px; --tick-minor: 6px; --tick-major: 10px; --tick-index: 16px; --rule-band: 16px;
+  --icon-button: 32px; --icon-glyph: 16px; --wordmark: 22px; --tab-underline: 2px; --tab-height: 40px;
+  --composer-height: 72px; --strip-pad: 10px; --figure-column: 104px; --key-size: 20px; --check-size: 48px; --check-stroke: 2.5px;
+  --register-cell: 72px; --brief-preview-lines: 2;
+  --motion-quick: 120ms; --motion-step: 200ms; --motion-settle: 240ms; --motion-draw: 420ms;
+  --ease-out: cubic-bezier(.2, .8, .2, 1); --ease-in: cubic-bezier(.4, 0, 1, 1);
+  --sheet-travel: 14px; --sheet-lift: -10px; --layer-strip: 4; --layer-toolbar: 3;
+  --sheet-title: 26px; --sheet-title-leading: 32px; --ask-title: 22px; --ask-title-leading: 28px;
+  --queue-select: 184px; --search-rest: 128px; --register-wide: 1.7; --phone-chrome: 124px; --desk-chrome: 148px;
+  --ink-disabled: 45%;
+}
+@media (prefers-color-scheme: dark) {
+  :root { --sheet-shadow: 0 1px 2px #00000040, 0 10px 28px #00000033; --menu-shadow: 0 6px 20px #00000066; }
+}
+@media (max-width: 640px) {
+  :root { --sheet-inset: 20px; --sheet-inset-top: 20px; --sheet-radius: 18px; --sheet-title: 23px; --sheet-title-leading: 29px; --ask-title: 20px; --ask-title-leading: 26px; --icon-button: 44px; --tab-height: 44px; }
+}
