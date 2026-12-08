@@ -371,3 +371,11 @@ button.primary:disabled { background: color-mix(in srgb, var(--action) var(--dis
 .metric-visual { display: grid; gap: var(--space-2); margin-top: var(--space-3); width: 100%; }
 .metric-visual .sparkline { width: 100%; margin: 0; }
 .spark-hatch { fill: none; stroke: var(--rule-strong); stroke-width: var(--stroke); }
+
+/* Pair in the current browser container, using the same fields and quiet fallback as a response. */
+.ribbon-pairing { display: grid; gap: var(--space-3); min-width: 0; color: var(--ink-secondary); }
+.ribbon-pairing label { display: grid; gap: var(--space-1); color: var(--ink); font-size: var(--meta); }
+.ribbon-pairing input { width: 100%; min-width: 0; min-height: var(--touch-height); font-size: var(--reading); }
+.pairing-actions { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2); }
+.ribbon-pairing .pairing-actions :is(button, a) { min-height: var(--touch-height); }
+.ribbon-pairing .failure-text { overflow-wrap: anywhere; }

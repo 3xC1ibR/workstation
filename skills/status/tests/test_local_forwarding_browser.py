@@ -2,8 +2,12 @@
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import http.client
 import json
+import os
+import subprocess
 from pathlib import Path
 import ssl
+import socket
+from select import select
 import sys
 import tempfile
 import unittest
@@ -36,6 +40,7 @@ class LocalForwardingBrowserTests(unittest.TestCase):
         self.root = Path(directory.name)
         self.forwarded_for, self.forwarded, self.browser_reads, self.failures = (SELF_IPS[0],), [], [], []
         self.queue, self.resolutions = ConversationQueue("publisher"), []
+        self.pairings, self.request_paths = [], []
         self.ask = {"id": 7, "session_id": "asking-agent", "kind": "approval", "title": "Approve verification",
                     "options": [], "resolutions": ["approved", "declined", "dismissed"], "blocking": False,
                     "created_at": "2026-12-08T09:00:00+00:00", "cwd": "/ask-project", "thread_title": "Verification",
@@ -52,9 +57,36 @@ class LocalForwardingBrowserTests(unittest.TestCase):
         self.serve(relay)
         driver = fixtures.sync_playwright().start()
         self.addCleanup(driver.stop)
-        browser = driver.chromium.launch(args=[f"--host-resolver-rules=MAP {HOST}:443 127.0.0.1:{relay.server_port}"])
+        engine = os.environ.get("STATUS_PAIRING_BROWSER", "chromium")
+        launch_options = {"args": [f"--host-resolver-rules=MAP {HOST}:443 127.0.0.1:{relay.server_port}"]}
+        if engine != "chromium":
+            # Preserve real TLS and Set-Cookie behavior without changing system DNS. WebKit lacks Chromium's resolver flag.
+            class Tunnel(BaseHTTPRequestHandler):
+                def log_message(self, *args):
+                    pass
+
+                def do_CONNECT(self):
+                    if self.path != HOST + ":443":
+                        return self.send_error(403)
+                    with socket.create_connection(("127.0.0.1", relay.server_port), timeout=5) as upstream:
+                        self.send_response(200, "Connection established")
+                        self.end_headers()
+                        while True:
+                            readable, _, _ = select([self.connection, upstream], [], [], 5)
+                            if not readable:
+                                return
+                            for source in readable:
+                                data = source.recv(65536)
+                                if not data:
+                                    return
+                                (upstream if source is self.connection else self.connection).sendall(data)
+            proxy = self.serve(ThreadingHTTPServer(("127.0.0.1", 0), Tunnel))
+            launch_options = {"proxy": {"server": f"http://127.0.0.1:{proxy.server_port}"}}
+        browser = getattr(driver, engine).launch(**launch_options)
         self.addCleanup(browser.close)
-        self.context = browser.new_context(ignore_https_errors=True, viewport={"width": 1280, "height": 900})
+        # Network-error tests must intercept the page's request rather than a service worker's pass-through fetch.
+        self.context = browser.new_context(ignore_https_errors=True, service_workers="block",
+                                           viewport={"width": 1280, "height": 900})
         self.context.route("https://rs-macbook-pro.tailffa31c.ts.net:8447/**", lambda route: route.abort())
         self.page = self.context.new_page()
         self.page.on("pageerror", lambda error: self.failures.append(str(error)))
@@ -75,16 +107,19 @@ class LocalForwardingBrowserTests(unittest.TestCase):
             def log_message(self, *args):
                 pass
 
-            def answer(self, status, body):
+            def answer(self, status, body, cookie=None):
                 content = json.dumps(body).encode() if body is not None else b""
                 self.send_response(status)
                 self.send_header("Content-Type", "application/json")
                 self.send_header("Content-Length", str(len(content)))
+                if cookie:
+                    self.send_header("Set-Cookie", cookie)
                 self.end_headers()
                 self.wfile.write(content)
 
             def do_GET(self):
                 address = urlsplit(self.path)
+                test.request_paths.append(self.path)
                 length = int(self.headers.get("Content-Length", "0"))
                 body = self.rfile.read(length) if length else None
                 if address.path.startswith("/status/"):
@@ -108,6 +143,15 @@ class LocalForwardingBrowserTests(unittest.TestCase):
                         self.wfile.write(content)
                     finally:
                         connection.close()
+                elif address.path == "/api/remote/pair" and self.command == "POST":
+                    payload = json.loads(body)
+                    test.pairings.append(payload)
+                    if self.headers.get("Origin") != ORIGIN:
+                        return self.answer(403, {"error": "Invalid pairing origin."})
+                    if payload["token"] != "valid-pairing-token":
+                        return self.answer(400, {"error": "Pairing link is invalid or expired. Create a new link on your Mac."})
+                    return self.answer(200, {"paired": True},
+                        "__Host-agent-coord-device=paired; Path=/; Secure; HttpOnly; SameSite=Strict")
                 elif address.path.startswith("/api/browser/"):
                     test.browser_reads.append(self.path)
                     if "__Host-agent-coord-device=paired" not in self.headers.get("Cookie", ""):
@@ -223,6 +267,168 @@ class LocalForwardingBrowserTests(unittest.TestCase):
         self.assertEqual(self.queue.operations, ["reopen", "inspect", "enqueue"])
         self.assertIn("Recheck the result.", self.queue.messages[0]["message"])
         self.assertFalse(self.page.evaluate("StatusAsks.ribbonField.local"))
+        self.assertEqual(self.forwarded, [])
+        self.assertEqual(self.failures, [])
+
+
+    def open_triage_ask(self):
+        self.page.goto(ORIGIN + "/status/?mode=triage")
+        self.page.locator('.triage-rail-item[data-key="ask-7"] .triage-rail-btn').evaluate("button => button.click()")
+
+    def capture_pairing(self, name):
+        directory = os.environ.get("STATUS_PAIRING_ARTIFACTS")
+        if directory:
+            Path(directory).mkdir(parents=True, exist_ok=True)
+            self.page.screenshot(path=str(Path(directory) / (name + ".png")), full_page=True, animations="disabled")
+
+    def test_inline_pairing_unlocks_triage_in_place_on_mobile_tablet_and_desktop(self):
+        self.forwarded_for = ("100.64.0.99",)
+        for width, theme, platform, expected_name in ((390, "light", "iPhone", "Status on iPhone"),
+                (820, "dark", "iPad", "Status on iPad"), (1280, "light", "MacIntel", "Status browser")):
+            with self.subTest(width=width):
+                self.context.clear_cookies()
+                self.page.close()
+                self.page = self.context.new_page()
+                self.page.on("pageerror", lambda error: self.failures.append(str(error)))
+                self.page.set_viewport_size({"width": width, "height": 900})
+                self.page.emulate_media(color_scheme=theme)
+                self.page.add_init_script("Object.defineProperty(navigator, 'platform', {value: " + json.dumps(platform) + "})")
+                baseline = os.environ.get("STATUS_PAIRING_BASELINE")
+                if baseline:
+                    for asset in ("asks.js", "review.css"):
+                        content = subprocess.check_output(["git", "show", baseline + ":skills/status/assets/" + asset],
+                                                          cwd=Path(__file__).resolve().parents[3])
+                        self.page.route("**/" + asset + "*", lambda route, request, *, content=content, asset=asset:
+                            route.fulfill(body=content, content_type="text/css" if asset.endswith("css") else "text/javascript"))
+                    self.open_triage_ask()
+                    fixtures.expect(self.page.locator("#triage-card-host .ask-unavailable")).to_be_visible()
+                    self.capture_pairing(f"status-{width}-before")
+                    for asset in ("asks.js", "review.css"):
+                        self.page.unroute("**/" + asset + "*")
+                self.open_triage_ask()
+                card = self.page.locator("#triage-card-host")
+                form = card.locator(".ribbon-pairing")
+                fixtures.expect(form).to_be_visible()
+                fixtures.expect(form.get_by_label("Device name", exact=True)).to_have_value(expected_name)
+                form.get_by_label("Pairing link or token").fill(ORIGIN + "/pair#pair=valid-pairing-token")
+                self.capture_pairing(f"status-{width}-after")
+                current_url, position = self.page.url, self.page.locator(".triage-position").text_content()
+                self.page.evaluate("window.pairingDocument = document; document.querySelector('#triage-card-host').dataset.preserved = 'yes'")
+                form.get_by_role("button", name="Pair this browser").click()
+                fixtures.expect(card.get_by_role("button", name="Approve", exact=True)).to_be_visible()
+                fixtures.expect(card).to_have_attribute("data-preserved", "yes")
+                self.assertTrue(self.page.evaluate("window.pairingDocument === document"))
+                self.assertEqual(self.page.url, current_url)
+                self.assertEqual(self.page.locator(".triage-position").text_content(), position)
+                self.assertEqual(self.pairings[-1], {"token": "valid-pairing-token", "name": expected_name})
+                other = self.context.browser.new_context(ignore_https_errors=True)
+                self.addCleanup(other.close)
+                self.assertEqual(other.cookies(ORIGIN), [])
+                cookie = next(cookie for cookie in self.context.cookies() if cookie["name"] == "__Host-agent-coord-device")
+                self.assertEqual((cookie["path"], cookie["secure"], cookie["httpOnly"], cookie["sameSite"]), ("/", True, True, "Strict"))
+                self.assertNotIn("__Host-agent-coord-device", self.page.evaluate("document.cookie"))
+                self.assertFalse(self.page.evaluate("StatusAsks.ribbonField.local"))
+                card.get_by_role("button", name="Approve", exact=True).click()
+                fixtures.expect(self.page.locator("#review-notice")).to_contain_text("Approved")
+                self.assertTrue(self.page.evaluate("document.documentElement.scrollWidth <= innerWidth"))
+        self.assertEqual(len(self.resolutions), 3)
+        self.assertFalse(any("valid-pairing-token" in path for path in self.request_paths))
+        self.assertEqual(self.forwarded, [])
+        self.assertEqual(self.failures, [])
+
+    def test_pairing_errors_keep_input_allow_retry_and_preserve_existing_ask_drafts(self):
+        self.forwarded_for = ("100.64.0.99",)
+        self.context.add_cookies([{"name": "__Host-agent-coord-device", "value": "paired", "url": ORIGIN,
+                                  "httpOnly": True, "secure": True, "sameSite": "Strict"}])
+        row = self.open_ask()
+        row.locator(".ask-note").fill("Retain the review instruction.")
+        # Expire this container's cookie, then reopen the existing ask without navigating or discarding its draft.
+        self.context.clear_cookies()
+        self.page.evaluate("StatusAsks.ribbonField.connect(true)")
+        row.locator(".ask-toggle").click()
+        row.locator(".ask-toggle").click()
+        form = row.locator(".ribbon-pairing")
+        link = form.get_by_label("Pairing link or token")
+        link.fill(ORIGIN + "/pair#pair=expired-token")
+        form.get_by_label("Device name", exact=True).fill("Status review tablet")
+        form.get_by_role("button", name="Pair this browser").click()
+        fixtures.expect(form.get_by_role("alert")).to_have_text("Pairing link is invalid or expired. Create a new link on your Mac.")
+        fixtures.expect(link).to_have_value(ORIGIN + "/pair#pair=expired-token")
+        self.capture_pairing("status-pairing-error")
+        self.assertEqual(self.resolutions, [])
+        link.fill("valid-pairing-token")
+        form.get_by_role("button", name="Pair this browser").click()
+        fixtures.expect(row.locator(".ask-note")).to_have_value("Retain the review instruction.")
+        self.assertEqual(self.pairings[-1], {"token": "valid-pairing-token", "name": "Status review tablet"})
+        self.assertEqual(self.failures, [])
+
+    def test_pairing_refreshes_every_connected_form_and_keeps_other_drafts(self):
+        self.forwarded_for = ("100.64.0.99",)
+        row = self.open_ask()
+        fixtures.expect(row.locator(".ribbon-pairing")).to_be_visible()
+        # A second visible ask shares the connection but has its own response state and context.
+        self.page.evaluate("""() => {
+            const row = StatusAsks.createAskRow({id: 8, title: 'Review the second release', kind: 'approval',
+                resolutions: ['approved'], session_id: 'second', thread_link: 'agentcoord://thread/second'},
+                {changed: () => {}, publicUrl: location.origin + '/status', defaultOpen: true});
+            document.querySelector('#asks .rows').append(row);
+            const draft = document.createElement('textarea'); draft.id = 'unrelated-draft'; draft.value = 'Keep this report draft';
+            document.body.append(draft);
+        }""")
+        fixtures.expect(self.page.locator("#asks .ribbon-pairing")).to_have_count(2)
+        row.get_by_label("Pairing link or token").fill("#pair=valid-pairing-token")
+        # Duplicate submits must not redeem a single-use link twice.
+        row.locator("form").evaluate("form => { form.requestSubmit(); form.requestSubmit(); }")
+        fixtures.expect(self.page.locator(".ribbon-pairing")).to_have_count(0)
+        fixtures.expect(self.page.locator('[data-key="ask-8"] .ask-response')).to_be_visible()
+        fixtures.expect(self.page.locator("#unrelated-draft")).to_have_value("Keep this report draft")
+        self.assertEqual(len(self.pairings), 1)
+        self.assertEqual(self.failures, [])
+
+    def test_pairing_transport_errors_and_incomplete_success_keep_the_form(self):
+        self.forwarded_for = ("100.64.0.99",)
+        row = self.open_ask()
+        form = row.locator(".ribbon-pairing")
+        fixtures.expect(form).to_be_visible()
+        link = form.get_by_label("Pairing link or token")
+        link.fill("valid-pairing-token")
+        self.page.route("**/api/remote/pair", lambda route: route.abort())
+        form.get_by_role("button", name="Pair this browser").click()
+        fixtures.expect(form.get_by_role("alert")).to_have_text("Could not reach Ribbon Field. Your link is still here; try again.")
+        fixtures.expect(link).to_have_value("valid-pairing-token")
+        self.page.unroute("**/api/remote/pair")
+        self.page.route("**/api/remote/pair", lambda route: route.fulfill(status=200, json={"paired": False}))
+        form.get_by_role("button", name="Pair this browser").click()
+        fixtures.expect(form.get_by_role("alert")).to_contain_text("could not pair this browser")
+        fixtures.expect(link).to_have_value("valid-pairing-token")
+        self.page.unroute("**/api/remote/pair")
+        self.assertEqual(self.pairings, [])
+        form.get_by_role("button", name="Pair this browser").click()
+        fixtures.expect(row.locator(".ask-response")).to_be_visible()
+        self.assertEqual(self.failures, [])
+
+    def test_selection_pairing_preserves_question_and_sends_after_explicit_retry(self):
+        self.forwarded_for = ("100.64.0.99",)
+        self.page.goto(f"{ORIGIN}/status/deliveries/{self.delivery}")
+        self.page.locator("article.sheet h1").evaluate("""element => {
+            const range = document.createRange(); range.selectNodeContents(element);
+            getSelection().removeAllRanges(); getSelection().addRange(range);
+        }""")
+        panel = self.page.locator(".selection-panel")
+        panel.get_by_role("button", name="Question…", exact=True).click()
+        panel.locator("textarea").fill("What supports this verification?")
+        panel.get_by_role("button", name="Send", exact=True).click()
+        form = panel.locator(".ribbon-pairing")
+        fixtures.expect(form).to_be_visible()
+        form.get_by_label("Pairing link or token").fill("pair=valid-pairing-token")
+        form.get_by_label("Device name", exact=True).fill("")
+        form.get_by_role("button", name="Pair this browser").click()
+        fixtures.expect(form).to_have_count(0)
+        fixtures.expect(panel.locator("textarea")).to_have_value("What supports this verification?")
+        self.assertEqual(self.queue.messages, [])
+        panel.get_by_role("button", name="Send", exact=True).click()
+        fixtures.expect(panel).to_contain_text("Sent your question")
+        self.assertIn("What supports this verification?", self.queue.messages[0]["message"])
         self.assertEqual(self.forwarded, [])
         self.assertEqual(self.failures, [])
 

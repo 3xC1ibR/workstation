@@ -144,6 +144,8 @@ a.row-title:focus-visible, .row[data-open="false"] .ask-toggle:focus-visible { o
 /* The last word of an action line ends on the edge of the rule above it. */
 .ask-buttons > .quiet-link:last-child, .response-buttons .response-quiet > :last-child { margin-inline-end: calc(-1 * var(--space-3)); }
 .ask-unavailable { max-width: var(--measure); color: var(--ink-secondary); }
+.selection-panel .ribbon-pairing { margin-top: var(--space-3); }
+
 
 /* Served report and delivery pages */
 .page-navigation { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-1); min-height: var(--touch-height); margin-bottom: var(--space-4); }

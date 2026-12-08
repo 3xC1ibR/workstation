@@ -153,6 +153,77 @@
     } catch { connection = {state: "elsewhere"}; }
     return connection;
   }
+  // Pairing secrets stay in this form and the POST body, never in navigation, storage or request URLs.
+  function extractPairingToken(value) {
+    const text = value.trim();
+    let parameters;
+    if (/^https?:\/\//i.test(text)) {
+      const link = new URL(text);
+      if (link.origin !== location.origin || link.pathname !== "/pair" || link.username || link.password) {
+        throw Error("Use a pairing link from this Mac and address.");
+      }
+      parameters = new URLSearchParams(link.hash.slice(1));
+      if (!parameters.has("pair")) parameters = link.searchParams;
+    } else if (/^#?pair=/.test(text)) parameters = new URLSearchParams(text.replace(/^#/, ""));
+    const token = parameters ? parameters.getAll("pair").length === 1 && parameters.get("pair") : text;
+    if (typeof token !== "string" || !/^[A-Za-z0-9_-]{1,100}$/.test(token)) {
+      throw Error("Paste a pairing link or token from Remote access in Ribbon Field on your Mac.");
+    }
+    return token;
+  }
+  function pairingDeviceName() {
+    const platform = navigator.platform || "", agent = navigator.userAgent || "";
+    if (/iPad/i.test(platform + " " + agent) || /Mac/i.test(platform) && navigator.maxTouchPoints > 1) return "Status on iPad";
+    if (/iPhone/i.test(platform + " " + agent)) return "Status on iPhone";
+    return /Android|Mobile/i.test(agent) ? "Status mobile" : "Status browser";
+  }
+  let pairingBusy = false;
+  function createPairingForm(paired) {
+    const form = make("form", null, "ribbon-pairing"); form.method = "post";
+    form.append(make("p", "To answer here, create a pairing link in Ribbon Field on your Mac, then paste it below."));
+    const field = (text, input) => {
+      const label = make("label"); label.append(make("span", text), input); form.append(label);
+    };
+    const link = make("input"); link.type = "text"; link.required = true; link.maxLength = 4096;
+    link.autocomplete = "off"; link.autocapitalize = "off"; link.spellcheck = false; link.setAttribute("autocorrect", "off");
+    link.placeholder = "Paste a pairing link or token";
+    field("Pairing link or token", link);
+    const name = make("input"); name.type = "text"; name.maxLength = 80; name.autocomplete = "off";
+    const defaultName = pairingDeviceName(); name.value = defaultName; name.placeholder = defaultName;
+    field("Device name", name);
+    const submit = make("button", "Pair this browser", "primary"); submit.type = "submit";
+    const fallback = make("a", "Open Ribbon Field", "quiet-link"); fallback.href = "/";
+    const actions = make("div", null, "pairing-actions"); actions.append(submit, fallback);
+    const error = make("p", null, "failure-text"); error.hidden = true; error.setAttribute("role", "alert");
+    form.append(actions, error);
+    form.addEventListener("paired", paired);
+    form.onsubmit = async event => {
+      event.preventDefault();
+      if (pairingBusy) return;
+      error.hidden = true;
+      try {
+        const token = extractPairingToken(link.value);
+        const deviceName = name.value.replace(/[\u0000-\u001f\u007f]/g, "").trim() || defaultName;
+        if (deviceName.length > 80) throw Error("Give this device a name of 1–80 characters.");
+        pairingBusy = true; submit.disabled = true; submit.textContent = "Pairing…";
+        const response = await fetch("/api/remote/pair", {method: "POST", credentials: "same-origin", cache: "no-store",
+          headers: {"Content-Type": "application/json"}, body: JSON.stringify({token, name: deviceName})})
+          .catch(() => { throw Error("Could not reach Ribbon Field. Your link is still here; try again."); });
+        const result = await response.json().catch(() => ({}));
+        if (!response.ok || result.paired !== true) throw Error(result.error || "Ribbon Field could not pair this browser. Create a fresh link on your Mac.");
+        const current = await connect(true);
+        if (!["ready", "local"].includes(current.state)) throw Error("Ribbon Field paired this browser, but could not connect. Open Ribbon Field to check the connection.");
+        // Replace only the unavailable controls. The queue, selection, context and existing drafts stay in place.
+        document.querySelectorAll(".ribbon-pairing").forEach(node => node.dispatchEvent(new Event("paired")));
+      } catch (failure) {
+        error.textContent = failure.message || "Could not reach Ribbon Field. Your link is still here; try again.";
+        error.hidden = false;
+      } finally {
+        pairingBusy = false; submit.disabled = false; submit.textContent = "Pair this browser";
+      }
+    };
+    return form;
+  }
   async function ribbonRequest(path, body, headers = {}, retried = false) {
     const {state, token} = await connect();
     if (state === "unpaired") throw Error("This browser is not paired with Ribbon Field. Pair it in Ribbon Field on your Mac, or send from the Mac.");
@@ -438,10 +509,10 @@
       return block;
     };
     function unavailable() {
-      const note = make("p", null, "ask-unavailable");
+      const note = make("div", null, "ask-unavailable");
       if (connection.state === "unpaired") {
-        const pair = make("a", "Open Ribbon Field"); pair.href = "/";
-        note.append("This browser is not paired with Ribbon Field. To answer from this device, create a pairing link in Ribbon Field on your Mac, then open it here. ", pair);
+        note.append(createPairingForm(() => note.replaceWith(controls())));
+        return note;
       } else if (publicUrl && !location.href.startsWith(publicUrl)) {
         const address = make("a", publicUrl + "/"); address.href = publicUrl + "/";
         note.append("Answers are sent through Ribbon Field's tailnet address. Open this page at ", address, " to answer here, or answer in Ribbon Field.");
@@ -483,7 +554,7 @@
     return item;
   }
   // True while the user is part-way through an answer, so a list refresh must not disturb it.
-  const editing = () => [...drafts.values()].some(state => state.busy) || Boolean(document.activeElement?.closest?.(".ask-detail"));
+  const editing = () => pairingBusy || [...drafts.values()].some(state => state.busy) || Boolean(document.activeElement?.closest?.(".ask-detail"));
   // The same way to Ribbon Field serves messages about a selection (selection_messages.js).
-  window.StatusAsks = {appendRelatedLinks, createAskRow, editing, ribbonField: {connect, queueMessage, get local() { return LOCAL || connection?.state === "local"; }}};
+  window.StatusAsks = {appendRelatedLinks, createAskRow, editing, ribbonField: {connect, queueMessage, createPairingForm, get local() { return LOCAL || connection?.state === "local"; }}};
 })();

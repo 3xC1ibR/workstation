@@ -207,8 +207,25 @@ without asking Ribbon Field to pair this browser.
   Ribbon Field checks the paired-device cookie, the token, and the origin. The
   Status service takes no part and refuses its own forwarding endpoints for
   another device. When the browser is not paired (Ribbon Field answers 401),
-  create a pairing link in Ribbon Field on the Mac (Remote access) and open it
-  on that device.
+  create a pairing link in Ribbon Field on the Mac (Remote access), then paste
+  the full link or raw token into **Pairing link or token** inside the open ask
+  and press **Pair this browser**. The device name defaults to Status on iPhone,
+  Status on iPad, Status mobile, or Status browser and can be edited (1–80
+  characters; blank uses the default).
+
+  Pair inside the container you use for Status: an iOS/iPadOS Home Screen PWA
+  or in-app browser sheet can have cookies separate from Safari and the Ribbon
+  Field PWA, and has no editable address bar. No navigation is needed. Status
+  extracts `#pair=` or `pair=` locally and posts only `{token, name}` to the
+  same-origin `/api/remote/pair` with same-origin credentials and no caching.
+  The secret never enters a request URL or browser storage. On `{paired: true}`,
+  Ribbon Field sets its origin-wide Secure, HttpOnly, SameSite=Strict
+  `__Host-agent-coord-device` cookie. Status renews `/api/browser/config` and
+  replaces the visible unpaired controls in place, keeping the current Triage
+  item and drafts. Invalid or expired links show Ribbon Field's error beside
+  the unchanged input, so a fresh link can be pasted. **Open Ribbon Field**
+  remains a secondary fallback. Pairing does not grant Status loopback
+  forwarding to remote devices.
 - **This Mac, at loopback or its tailnet address.** No pairing is needed.
   Loopback includes `http://127.0.0.1:8766`. At the configured tailnet address,
   Status requires exactly one valid IP across every comma-separated entry in
@@ -342,7 +359,9 @@ section, the selection, its passage, and the request; how to respond is in SKILL
 `/api/item-message` and the service queues it in Ribbon Field (the same
 forwarding path and verification as an ask's reply, including the Mac's own
 tailnet address). On another tailnet device a paired browser queues it in
-Ribbon Field directly, and an unpaired one says so. Custom report and delivery
+Ribbon Field directly. An unpaired browser offers the same inline pairing
+form after a send attempt; pairing preserves the selected passage and written
+question, and the user then presses Send or Explain. Custom report and delivery
 responses and **Send & Hold** use this same connection discovery. The service
 resolves the conversation from the item; the page cannot choose another.
 Usage events record `item_message` with the action `explain` or `question`.

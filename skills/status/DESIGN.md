@@ -371,6 +371,13 @@ animation.
 
 ## Decision record
 
+- 2026-12-08: Unpaired asks and selected-text messages offer pairing in place,
+  because Home Screen PWAs and in-app browser sheets have no editable address
+  bar. Reuse native labelled fields, one solid Pair this browser button, and
+  a quiet Open Ribbon Field fallback. Errors keep the pasted link; success
+  replaces only unavailable controls, preserving the current item and drafts.
+  Use existing spacing, typography and touch targets without a new surface.
+
 - 2026-12-05: Service-generated pages share the quiet Feedback link for bugs and
   feature requests. It opens the shared form in a separate tab. Sandboxed and
   retained agent documents keep their existing script restrictions.

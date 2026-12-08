@@ -114,6 +114,14 @@
       setTimeout(() => { if (panel.contains(sent)) hide(); }, 6000);
     } catch (error) {
       pending.replaceWith(status(error.message || "The message was not sent. Your text is still here; try again.", true));
+      if ((await ribbonField.connect()).state === "unpaired" && !panel.querySelector(".ribbon-pairing")) {
+        expanded = true;
+        const pairing = ribbonField.createPairingForm(() => {
+          pairing.remove();
+          panel.querySelector(".selection-status")?.replaceWith(status("Browser paired. You can send your message now."));
+        });
+        panel.append(pairing);
+      }
     } finally { busy = false; }
   }
 
