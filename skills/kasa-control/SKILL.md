@@ -37,6 +37,9 @@ outside the repository. The credentials file is owner-only. `run` injects them
 into the child process environment, never the command line. Existing paired
 `KASA_USERNAME` and `KASA_PASSWORD` environment variables are also supported.
 Do not print the credential file, child environment, or authentication debug logs.
+Known device names, last observed addresses, and verification results are stored
+in `~/.local/state/kasa-control/devices.json` when available. Read that inventory
+before rediscovering; treat recorded state and energy values as historical.
 
 ## Commands
 
@@ -49,7 +52,7 @@ Do not print the credential file, child environment, or authentication debug log
 ~/.agents/skills/kasa-control/scripts/kasa_control run --target 192.168.1.255 --discovery-timeout 5 discover list
 
 # Query one known device by the address returned by discovery.
-~/.agents/skills/kasa-control/scripts/kasa_control run --host <address> state
+~/.agents/skills/kasa-control/scripts/kasa_control run --host <address> feature state
 ~/.agents/skills/kasa-control/scripts/kasa_control run --host <address> energy
 
 # Explicit, repeatable power commands.
@@ -60,10 +63,13 @@ Do not print the credential file, child environment, or authentication debug log
 The upstream command also supports `--alias '<exact device name>'` and `--json`.
 DHCP addresses can change; rediscover by name when an address stops responding.
 Check `run energy --help` for historical readings; `--erase` deletes history.
+For routine power checks, use `feature state`. The upstream `state` command
+prints every feature, including Matter pairing credentials on these plugs;
+do not include its unfiltered output in logs or conversation.
 
 Before switching a plug, establish which appliance it controls and that the
 requested power change covers that appliance. Follow an existing explicit
-authorization without asking again. Read back `state` after `on` or `off`;
+authorization without asking again. Read back `feature state` after `on` or `off`;
 report failure if the requested state cannot be verified. Prefer explicit
 `on`/`off` over `toggle` so retries preserve the intended result. Do not use
 credential changes, resets, Wi-Fi changes, reboots, or history erasure as
