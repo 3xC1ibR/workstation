@@ -348,6 +348,21 @@ class ControlTests(unittest.TestCase):
         self.assertEqual(caught.exception.status, 502)
         self.assertIn("Operation not permitted", str(caught.exception))
 
+    def test_property_lists_parse_without_the_xml_parser(self):
+        import builtins
+        real_import = builtins.__import__
+
+        def without_plistlib(name, *arguments, **keywords):
+            if name == "plistlib":
+                raise ImportError("pyexpat cannot load")
+            return real_import(name, *arguments, **keywords)
+
+        with mock.patch("builtins.__import__", side_effect=without_plistlib):
+            definition = launch_agents.read_property_list(self.directory / "local.reader.plist")
+        self.assertEqual(definition["Label"], "local.reader")
+        self.assertTrue(definition["KeepAlive"])
+        self.assertIsNone(launch_agents.read_property_list(self.directory / "broken.plist"))
+
     def test_log_tail_reads_only_the_end(self):
         log = Path(self.tmp.name) / "job.log"
         log.write_text("".join(f"line {number}\n" for number in range(500)))

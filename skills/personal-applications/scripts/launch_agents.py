@@ -15,9 +15,9 @@ from __future__ import annotations
 
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
+import json
 import os
 from pathlib import Path
-import plistlib
 import re
 import subprocess
 import threading
@@ -119,6 +119,32 @@ def launch_detached(arguments: list[str]) -> None:
         stderr=subprocess.DEVNULL,
         start_new_session=True,
     )
+
+
+def read_property_list(path: Path) -> dict | None:
+    """Parse a property list with plistlib, or with plutil when the interpreter's XML parser is unusable.
+
+    Some Homebrew Python builds ship a pyexpat that cannot load against the system libexpat;
+    plutil keeps the inventory working there, as it does for application_check.
+    """
+    try:
+        import plistlib
+    except ImportError:
+        plistlib = None
+    if plistlib is not None:
+        try:
+            with path.open("rb") as handle:
+                value = plistlib.load(handle)
+        except (OSError, plistlib.InvalidFileException, ValueError, OverflowError):
+            return None
+        return value if isinstance(value, dict) else None
+    try:
+        completed = subprocess.run(["plutil", "-convert", "json", "-o", "-", str(path)], stdin=subprocess.DEVNULL,
+                                   capture_output=True, text=True, timeout=COMMAND_TIMEOUT_SECONDS)
+        value = json.loads(completed.stdout) if completed.returncode == 0 else None
+    except (OSError, subprocess.SubprocessError, ValueError):
+        return None
+    return value if isinstance(value, dict) else None
 
 
 class ControlError(Exception):
@@ -545,12 +571,8 @@ class LaunchAgentManager:
         if not self.directory.is_dir():
             return found
         for path in sorted(self.directory.glob("*.plist")):
-            try:
-                with path.open("rb") as handle:
-                    definition = plistlib.load(handle)
-            except (OSError, plistlib.InvalidFileException, ValueError, OverflowError):
-                continue
-            if not isinstance(definition, dict):
+            definition = read_property_list(path)
+            if definition is None:
                 continue
             label = str(definition.get("Label") or path.stem)
             if LABEL_PATTERN.fullmatch(label):
