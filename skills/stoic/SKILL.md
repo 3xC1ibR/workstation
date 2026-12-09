@@ -35,6 +35,28 @@ agent Bearer token from `STOIC_API_TOKEN`, then `STOIC_API_TOKEN_FILE`, then
 `~/.config/stoic/codex-token` (0600). Keep it out of prompts, URLs and logs.
 For opt-in, fork behavior, sync status or credential renewal, see [local operations](references/local-operations.md).
 
+Stoic tasks are the shared agenda. `agreement.responsibility` says who is responsible;
+`assignee_role` names the holding agent role. Use the task CLI instead of raw requests:
+
+```sh
+tasks="$HOME/.agents/skills/stoic/scripts/tasks.py"
+python3 "$tasks" park "Renew passport" --who agent --role Adjutant --remind 21:30 --source URL
+python3 "$tasks" inbox                    # agent agenda; --role R, --unassigned, --all-open, --format json
+python3 "$tasks" touch TASK_ID --hold "Not urgent until Friday"
+python3 "$tasks" touch TASK_ID --punt "User deferred to tomorrow" --remind 2026-12-10T09:00
+```
+
+`park` adds a mention to an open task with the same title (typos and word order aside) instead
+of duplicating it; a distinct name, number or date creates a new task, and near-duplicates are
+listed under `similar` in the receipt (`--force-new` skips matching).
+For "park it" with no date, park without `--remind`. Review `inbox` periodically, surface only
+what needs the user now, and record every decision with `touch`: `--hold` (not surfaced;
+counted), `--punt`, `--acted`, `--dismiss`, `--mention`, `--done`, `--wont-do`, `--role R|none`.
+`--remind` takes ISO, HH:MM, or a lead (`0min` … `1week`) before the due time. A time at or after
+the due time moves it (a punt); a time before it must be an exact lead, or pass `--due` too.
+A reminder on an agent-held task targets the role: Stoic wakes the role holder through
+Ribbon Field instead of notifying the user. Output is one JSON receipt per call.
+
 Use the file transfer CLI to store personal files, exchange inbox attachments,
 and download an exact version. It streams large files and verifies SHA-256.
 
