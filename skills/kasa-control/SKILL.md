@@ -26,7 +26,10 @@ this route. Control requires the Mac and plugs to have local network access.
    ~/.agents/skills/kasa-control/scripts/kasa_control configure
    ```
 
-3. Discover the plugs, then query the intended plug's state and energy readings.
+3. Discover the plugs. If discovery reports TPAP encryption, have the user enable
+   **Me > Settings > Third-Party Compatibility** in Kasa Smart, then rediscover.
+   Newer KP125M firmware can advertise TPAP, unsupported by python-kasa 0.13.0.
+4. Query the intended plug's state and energy readings.
    A discovery that finds no devices is not evidence that provisioning succeeded.
 
 Credentials and the Python environment live in `~/.local/state/kasa-control/`,
@@ -72,12 +75,21 @@ routine connectivity fixes.
   that guest-network isolation is not separating the Mac and plugs. Broadcast
   discovery does not cross a normal Tailscale connection.
 - Authentication failure: verify credentials locally with `configure`; use the
-  same TP-Link account used to provision the plug. If the app exposes a
-  third-party compatibility setting, check it before changing firmware or resets.
+  same TP-Link account used to provision the plug.
+- `UNSUPPORTED ENCRYPTION TPAP`: connectivity is working, but the advertised
+  protocol is unsupported. Have the user enable **Me > Settings > Third-Party
+  Compatibility** in Kasa Smart, then rediscover. Upstream reports this can help
+  on some firmware; do not promise it will work until `state` succeeds. Discovery
+  can exit successfully while listing unsupported devices. If compatibility
+  mode still leaves TPAP or fails authentication, investigate the exact firmware
+  and a supported Matter controller route before replacing the library or
+  changing the device's firmware.
 - Matter pairing is separate. The FAQ card's QR code opens documentation; a
   device's Matter code is on its casing or in the app. Do not mistake one for
   the other. This skill does not need the Matter pairing code.
 
 Sources: [TP-Link KP125MP2](https://www.tp-link.com/us/home-networking/smart-plug/kp125mp2/v1/),
 [python-kasa CLI](https://python-kasa.readthedocs.io/en/latest/cli.html),
-[supported devices and local authentication](https://www.home-assistant.io/integrations/tplink/).
+[supported devices and local authentication](https://www.home-assistant.io/integrations/tplink/),
+[TP-Link compatibility setting](https://www.tp-link.com/us/support/faq/4416/),
+[firmware-specific TPAP limitations](https://github.com/python-kasa/python-kasa/blob/master/SUPPORTED.md).
