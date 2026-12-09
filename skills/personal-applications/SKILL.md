@@ -235,6 +235,39 @@ Runtime state lives outside Git in `~/.local/state/personal-applications/`
 (overridable via `PERSONAL_APPLICATIONS_HOME`). Never commit runtime state,
 logs, or user data to `workstation`.
 
+## Operations view
+
+`https://rs-macbook-pro.tailffa31c.ts.net:8447/operations` (the pulse button in the
+launcher bar) accounts for every personal application, published page and LaunchAgent
+in one place, read live on each load:
+
+- **Jobs**: every plist in `~/Library/LaunchAgents`, with kind (service, scheduled, on
+  demand), live `launchctl print` state, last exit, schedule in plain language, project
+  under `/opt/projects`, the ports and applications a running job serves, and detected
+  language model configuration with its source (`*_MODEL`/`*_PROVIDER`/`*_CLIENT`
+  variables in the plist, `--model`/`--provider`/`--client` arguments, agent programs
+  such as `codex` or `claude`, and `os.environ.get("…_MODEL", "default")`-style defaults in
+  the project source whose name matches the job). Credential values are never shown.
+  Third-party jobs (`com.google.*`, `homebrew.mxcl.*`, `sh.brew.*`) are listed read-only.
+- **Applications**: launcher entries and `/opt/projects/apps/*` repositories with kind
+  (service, page, artifact with expiry, no web interface), health, last opened,
+  repository or source, and the `personal-applications check` findings.
+- **Controls**: Run now (`kickstart`, loading the job first when it is stopped), Restart
+  (`kickstart -k`), Stop (`bootout`) and Resume (`bootstrap`). Requests must come from
+  the directory's own origin with its session token. `com.workstation.personal-applications`
+  and `com.workstation.status` can be restarted but never stopped here.
+
+| Method and path | Purpose |
+| --- | --- |
+| GET /api/operations/inventory | Jobs, applications and counts (live; a few seconds) |
+| GET /api/operations/compliance | Definition-of-done reports for every application (about 15 s; concurrent calls share one run) |
+| GET /api/operations/jobs/{label} | One job |
+| GET /api/operations/jobs/{label}/log | The last 40 lines of the job's log |
+| POST /api/operations/jobs/control | `{label, action}` with action `run`, `restart`, `stop` or `resume` |
+
+Tests simulate `launchctl`; `tests/conftest.py` fails any test that would run a real
+`launchctl` mutation.
+
 ## Notifications
 
 Install **Apps** from the launcher URL on an iPhone or iPad, open the installed app, tap the bell, then **Enable on this device**. One launcher subscription receives events from every unmuted application. The drawer lists recent events and clears unread counts. The icon menu controls each application's mute setting. A standalone application can subscribe from its own installation.

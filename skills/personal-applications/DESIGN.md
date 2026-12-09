@@ -21,6 +21,7 @@ typography:
   meta:    { fontFamily: system-ui, fontSize: 13px, fontWeight: 400, lineHeight: 1.45 }
 layout:
   page: 856px               # max launcher column: --grid-columns (6) x --tile-track (132px) + insets
+  operations: 1040px        # --operations-width: Operations record column
   gutter: 24px
 rounded:
   sm: 4px
@@ -75,6 +76,8 @@ Inherits the workstation ivory-and-graphite tokens verbatim:
 | Application | title, short label, icon (declared or generated), summary, availability (`Hosted`, `Running`, `Offline`), address, pinned, archived, last opened time, open count | Open, Pin / Unpin, Rename, Copy link, Open direct (when a direct address is available), Archive / Restore |
 | Application icon | declared by the application (`apple-touch-icon`, `icon` link, or a conventional file at a hosted site root) and served from `/api/icons/<id>`; otherwise a generated monogram tile | none (set by the application) |
 | Application viewport (`/open/<id>`) | hosted or proxied application frame, title, back link to directory, direct-address escape link | Return to directory, Open direct (for standalone Home Screen install) |
+| Job (a LaunchAgent in `~/Library/LaunchAgents`) | name, label, kind (`Service`, `Scheduled`, `On demand`), state (`Running · PID`, `Scheduled`, `Idle`, `Stopped`, `Failed · exit N`), schedule, project, ports and applications it serves, language model configuration, log | Run now, Restart, Stop (two-step), Resume, Show log |
+| Application record (Operations) | the application above plus kind (`Service`, `Page`, `Artifact`, `No web interface`), health, repository or source, expiry, definition-of-done findings | Open, reveal its jobs |
 
 ### Lexicon
 
@@ -83,6 +86,10 @@ Inherits the workstation ivory-and-graphite tokens verbatim:
 | Hosted | Static HTML/assets served directly by this directory on `:8447` | deployed, widget |
 | Tailnet service | Local web server exposed via `tailscale serve` | port app, tunnel |
 | Dock | The pinned applications group (bottom of the phone screen, top shelf on desktop) | favorites bar |
+| Job | One LaunchAgent the user owns | daemon (in UI copy), plist, agent |
+| Stopped | Unloaded with `launchctl bootout`; stays off until Resume | paused, disabled, killed |
+| Protected core service | This directory and Status: restart only, never Stop | locked, system |
+| Needs attention | Failed or stopped jobs and unreachable services, listed first | errors, alerts |
 
 ## Layout and hierarchy
 
@@ -122,6 +129,38 @@ Inherits the workstation ivory-and-graphite tokens verbatim:
 8. **Hosted application viewer (`/open/<id>`)**: slim 44 px top bar
    (`← Applications`, centered title, `Direct ↗`) over a `100dvh - 44px`
    full-bleed same-origin iframe so iOS standalone users always retain a way back.
+
+9. **Operations view (`/operations`)**: the accounting and control surface, reached from
+   a square icon-only `Operations` button (pulse glyph) in the launcher bar between search
+   and the bell. Nothing else on the launcher face changes, and the launcher fetches no
+   operations data.
+   - Header: `‹ Applications` back link and Refresh on one line, the `Operations` title
+     (title token) beneath.
+   - A two-segment control (`Jobs N` · `Applications N`, hash-addressable) and a Filter
+     field share one row on desktop and stack full width on phone.
+   - One summary line of counts in secondary ink; only failures use `--critical`, only
+     stopped jobs use `--attention`.
+   - Records are ruled rows in white cards grouped under headings. `Needs attention`
+     comes first, its card marked by a 3 px `--critical` leading rule; then Jobs group by
+     kind (Services, Scheduled, On demand) and Applications by kind (Services, Pages,
+     Artifacts by expiry, No web interface). Third-party jobs and archived or expired
+     pages sit in collapsed disclosures.
+   - Desktop rows are a grid (status dot, name over label, then State · Schedule · Model
+     or Health · Last opened · Definition of done); the first group heading carries the
+     column labels on the same grid. Rows show exceptions, not repetition: `Running`
+     without the PID, empty cells where nothing applies. Phone rows fold the columns
+     into one tertiary line under the name and keep the dot and chevron; rows are at
+     least 60 px tall.
+   - Status dots: `--positive` running or reachable, `--critical` failed or unreachable,
+     a hollow `--attention` ring for stopped, `--rule-strong` for scheduled and idle.
+   - A row expands in place (`<details>`): actions first, then a term/value list that
+     omits what the row already says; paths use monospace. Actions are equal outline
+     buttons (44 px on phone); Stop is red text, 128 px wide, and needs a second tap
+     within 4 s (`Confirm stop`, filled red). Protected and third-party jobs say why
+     their actions are limited. Show log opens the last 40 lines in a quiet inset.
+     Definition-of-done findings list only warnings and failures, else one summary line.
+   - The view reads live state on load, Refresh and return to the tab; it never polls.
+     The definition-of-done check loads separately (about 15 s) and fills its column.
 
 ## States
 
@@ -172,6 +211,18 @@ surrounding application's link. The shared form uses the existing directory toke
 selector and one 16 px note field. It retains drafts and retry IDs, shows saving/error/saved
 states, and confirms success only after durable acknowledgement. No counters or badges are
 added to the application chrome.
+
+### Operations view · 2026-12-09
+
+The user asked for one place to inspect and control every personal application,
+published page and LaunchAgent from phone or desktop, without coupling this plumbing into
+Ribbon Field or Stoic. It is a second page of this directory rather than a launcher tab,
+so the launcher keeps its icons-only face and loads nothing extra (the 2026-12-02
+decision against hosting-implementation tabs stands for the launcher). The page reuses
+the launcher's bar buttons, search field, banner, toast and tokens; new tokens are only
+the record column widths and heights. Control is same-origin and token protected like
+the launcher's mutations. This directory and Status cannot be stopped from the page,
+because doing so from a phone would remove the means of restarting them.
 
 ### Feedback placement · 2026-12-06
 

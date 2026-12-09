@@ -195,7 +195,8 @@ svg {
   border: var(--stroke) solid var(--rule-strong);
 }
 
-.refresh-glyph {
+.refresh-glyph,
+.operations-glyph {
   width: var(--glyph);
   height: var(--glyph);
 }

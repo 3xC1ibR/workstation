@@ -1,0 +1,73 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="theme-color" content="#f6f5f1" media="(prefers-color-scheme: light)"><!-- drift-ok: meta theme colors mirror --canvas; CSS variables do not apply here -->
+  <meta name="theme-color" content="#141416" media="(prefers-color-scheme: dark)"><!-- drift-ok: mirrors dark --canvas -->
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-title" content="Apps">
+  <title>Operations · Applications</title>
+  <link rel="manifest" href="/manifest.webmanifest">
+  <link rel="icon" href="/favicon.svg" type="image/svg+xml">
+  <link rel="apple-touch-icon" href="/apple-touch-icon.png">
+  <link rel="stylesheet" href="/tokens.css">
+  <link rel="stylesheet" href="/directory.css">
+  <link rel="stylesheet" href="/operations.css">
+</head>
+<body>
+  <main class="operations" id="operations">
+    <header class="operations-bar">
+      <a class="operations-back" href="/">
+        <svg viewBox="0 0 16 16" aria-hidden="true" focusable="false"><path d="M10 3 5 8l5 5" /></svg>
+        Applications
+      </a>
+      <h1 class="operations-title">Operations</h1>
+      <button type="button" class="bar-button bar-button--icon" id="refresh-button" aria-label="Refresh" title="Refresh">
+        <svg class="refresh-glyph" viewBox="0 0 16 16" aria-hidden="true" focusable="false">
+          <path d="M13.25 8a5.25 5.25 0 1 1-1.54-3.71" />
+          <path d="M12.25 1.75v3h-3" />
+        </svg>
+      </button>
+    </header>
+
+    <div class="operations-tools">
+      <div class="segmented" role="tablist" aria-label="Inventory">
+        <button type="button" class="segment" role="tab" id="tab-jobs" aria-controls="panel-jobs" aria-selected="true">
+          Jobs <span class="segment-count" id="count-jobs"></span>
+        </button>
+        <button type="button" class="segment" role="tab" id="tab-applications" aria-controls="panel-applications" aria-selected="false" tabindex="-1">
+          Applications <span class="segment-count" id="count-applications"></span>
+        </button>
+      </div>
+      <label class="search-field operations-filter">
+        <svg class="search-glyph" viewBox="0 0 16 16" aria-hidden="true" focusable="false">
+          <circle cx="7" cy="7" r="4.75" />
+          <path d="M10.5 10.5 14 14" />
+        </svg>
+        <input type="search" class="search-input" id="filter-input" placeholder="Filter"
+          aria-label="Filter jobs and applications" autocomplete="off" autocapitalize="off" spellcheck="false">
+      </label>
+    </div>
+
+    <p class="operations-summary" id="summary" aria-live="polite"></p>
+
+    <div class="banner" id="error-banner" role="alert" hidden>
+      <span class="banner-message" id="error-message"></span>
+      <button type="button" class="bar-button" id="retry-button">Retry</button>
+    </div>
+
+    <section class="panel panel--jobs" id="panel-jobs" role="tabpanel" aria-labelledby="tab-jobs" aria-busy="true">
+      <p class="panel-placeholder">Reading LaunchAgents…</p>
+    </section>
+    <section class="panel panel--applications" id="panel-applications" role="tabpanel" aria-labelledby="tab-applications" hidden>
+      <p class="panel-placeholder">Reading applications…</p>
+    </section>
+
+    <p class="operations-footnote" id="footnote"></p>
+  </main>
+
+  <div class="toast" id="toast" role="status" aria-live="polite" hidden></div>
+  <script src="/operations.js"></script>
+</body>
+</html>

@@ -27,6 +27,8 @@ from application_feedback import FeedbackStore
 from feedback_http import handle_feedback
 from notification_http import handle_notifications, trusted_notification_origin
 from notification_runtime import install_runtime
+from operations_http import handle_operations
+from operations_inventory import OperationsInventory
 from directory_icons import ICON_RESPONSE_CSP
 from directory_store import (
     DirectoryError,
@@ -65,6 +67,8 @@ STATIC_ASSETS = {
     "/tokens.css": ("tokens.css", "text/css; charset=utf-8"),
     "/directory.css": ("directory.css", "text/css; charset=utf-8"),
     "/directory.js": ("directory.js", "text/javascript; charset=utf-8"),
+    "/operations.css": ("operations.css", "text/css; charset=utf-8"),
+    "/operations.js": ("operations.js", "text/javascript; charset=utf-8"),
     "/viewer.css": ("viewer.css", "text/css; charset=utf-8"),
     "/service-worker.js": ("service-worker.js", "text/javascript; charset=utf-8"),
     "/favicon.svg": ("favicon.svg", "image/svg+xml"),
@@ -237,6 +241,7 @@ def make_server(
     *,
     port: int = DEFAULT_PORT,
     public_url: str | None = None,
+    operations: OperationsInventory | None = None,
 ) -> ThreadingHTTPServer:
     effective_public = public_url or store.saved_public_url()
     public = parse_public_origin(effective_public)
@@ -248,6 +253,7 @@ def make_server(
 
     notifications = NotificationStore(store.root, public[0] if public else f"http://127.0.0.1:{port}")
     feedback = FeedbackStore(store.root)
+    operations = operations or OperationsInventory(store)
 
     class Handler(BaseHTTPRequestHandler):
         protocol_version = "HTTP/1.1"
@@ -507,11 +513,17 @@ def make_server(
                 return
             if handle_feedback(self, feedback, public):
                 return
+            if handle_operations(self, operations, token):
+                return
             parsed = urlsplit(self.path)
             path = parsed.path
 
             if path == "/":
                 html_bytes = (ASSETS_DIR / "directory.html").read_bytes()
+                html_bytes = attach_feedback(html_bytes, "personal-applications")
+                self.send_payload(200, html_bytes, "text/html; charset=utf-8")
+            elif path == "/operations":
+                html_bytes = (ASSETS_DIR / "operations.html").read_bytes()
                 html_bytes = attach_feedback(html_bytes, "personal-applications")
                 self.send_payload(200, html_bytes, "text/html; charset=utf-8")
             elif path == "/feedback":
@@ -627,6 +639,8 @@ def make_server(
             if handle_notifications(self, notifications, public):
                 return
             if handle_feedback(self, feedback, public):
+                return
+            if handle_operations(self, operations, token):
                 return
             path = urlsplit(self.path).path
             if path.startswith("/proxy/"):

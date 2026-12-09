@@ -224,3 +224,31 @@
     --tile-plate-pad: 6px;
   }
 }
+
+/* Operations view: ruled record lists in the directory's palette. Desktop values first; phone overrides below. */
+:root {
+  --operations-width: 1040px;
+  --record-height: 52px;
+  --record-inline: 16px;
+  --row-icon: 28px;
+  --column-narrow: 112px;
+  --column-medium: 168px;
+  --column-wide: 208px;
+  --chevron: 12px;
+  --log-height: 240px;
+  --text-code: 12px;
+  --fact-term: 104px;
+  --finding-status: 56px;
+  --segment-inset: 3px;
+  --attention-rule: 3px;
+  --action-confirm-width: 128px;
+}
+
+@media (max-width: 640px) {
+  :root {
+    --record-height: 60px;
+    --record-inline: 14px;
+    --fact-term: 84px;
+    --finding-status: 48px;
+  }
+}
