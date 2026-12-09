@@ -123,6 +123,13 @@ Don't propose alternatives that are merely different. If you can't name a concre
 
 In any thread where Stoic has been enabled (`/stoic`, `$stoic`, or "use Stoic"), after conversation compaction, re-run `python3 ~/.agents/skills/stoic/scripts/read_context.py start` before answering so verbatim `llm_directives` and `long_term_memory` are restored into context.
 
+# Event-driven waiting in Ribbon Field
+
+Never use recurring `agent-coord schedule` (`schedule_prompt`) polling loops to check whether delegated work finished, CI completed, user responses arrived, or machine/service state changed—polling wakes re-read the entire accumulated conversation context on no-op checks. Use Ribbon Field's event-driven primitives instead:
+- Wait on background commands, watchers, or condition gates with `agent-coord job start --wake-self --continue '<instructions>' --timeout <seconds> -- <command> <args...>` (a zero-token OS process that blocks until an actual state change occurs and wakes the conversation once).
+- Wait on delegated app agents or specific turns with `agent-coord thread create` (which subscribes to initial turn completion automatically) or `agent-coord subscribe --session <id>` / `--turn <session>:<turn>` / `--job <job-id>`.
+- When an automatic or scheduled wake finds nothing worth interrupting the user for, run `agent-coord turn silent` before ending the turn.
+
 # Deployments and Git
 
 - for direct requests from the user: unless specified otherwise, you should always commit your changes to main and deploy your changes. 
