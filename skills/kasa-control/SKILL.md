@@ -1,0 +1,83 @@
+---
+name: kasa-control
+description: Discover and control Ronnie's TP-Link Kasa or Tapo smart plugs over the local network, read power and energy consumption, or diagnose plug connectivity and authentication. Use for Kasa KP125M plugs, including the KP125MP2 two-pack.
+---
+
+# Kasa control
+
+Use the installed, dependency-locked `python-kasa` command through this launcher:
+
+```sh
+~/.agents/skills/kasa-control/scripts/kasa_control run --help
+```
+
+The KP125MP2 contains two KP125M plugs. The user's package is US hardware 1.6.
+These plugs support direct Wi-Fi control; a Matter controller is optional for
+this route. Control requires the Mac and plugs to have local network access.
+
+## First setup
+
+1. Have the user provision each plug in Kasa Smart on their home 2.4 GHz Wi-Fi.
+   Give each plug a distinct name describing its connected appliance.
+2. Have the user run this command in their own Terminal to store the TP-Link
+   account credentials. Never ask for the password in chat or tool arguments:
+
+   ```sh
+   ~/.agents/skills/kasa-control/scripts/kasa_control configure
+   ```
+
+3. Discover the plugs, then query the intended plug's state and energy readings.
+   A discovery that finds no devices is not evidence that provisioning succeeded.
+
+Credentials and the Python environment live in `~/.local/state/kasa-control/`,
+outside the repository. The credentials file is owner-only. `run` injects them
+into the child process environment, never the command line. Existing paired
+`KASA_USERNAME` and `KASA_PASSWORD` environment variables are also supported.
+Do not print the credential file, child environment, or authentication debug logs.
+
+## Commands
+
+```sh
+# Confirm local installation and whether credentials are available.
+~/.agents/skills/kasa-control/scripts/kasa_control doctor
+
+# Discover devices; select the LAN's broadcast address if needed.
+~/.agents/skills/kasa-control/scripts/kasa_control run --discovery-timeout 5 discover list
+~/.agents/skills/kasa-control/scripts/kasa_control run --target 192.168.1.255 --discovery-timeout 5 discover list
+
+# Query one known device by the address returned by discovery.
+~/.agents/skills/kasa-control/scripts/kasa_control run --host <address> state
+~/.agents/skills/kasa-control/scripts/kasa_control run --host <address> energy
+
+# Explicit, repeatable power commands.
+~/.agents/skills/kasa-control/scripts/kasa_control run --host <address> on
+~/.agents/skills/kasa-control/scripts/kasa_control run --host <address> off
+```
+
+The upstream command also supports `--alias '<exact device name>'` and `--json`.
+DHCP addresses can change; rediscover by name when an address stops responding.
+Check `run energy --help` for historical readings; `--erase` deletes history.
+
+Before switching a plug, establish which appliance it controls and that the
+requested power change covers that appliance. Follow an existing explicit
+authorization without asking again. Read back `state` after `on` or `off`;
+report failure if the requested state cannot be verified. Prefer explicit
+`on`/`off` over `toggle` so retries preserve the intended result. Do not use
+credential changes, resets, Wi-Fi changes, reboots, or history erasure as
+routine connectivity fixes.
+
+## Connectivity
+
+- No devices: confirm provisioning, the LAN interface, broadcast address, and
+  that guest-network isolation is not separating the Mac and plugs. Broadcast
+  discovery does not cross a normal Tailscale connection.
+- Authentication failure: verify credentials locally with `configure`; use the
+  same TP-Link account used to provision the plug. If the app exposes a
+  third-party compatibility setting, check it before changing firmware or resets.
+- Matter pairing is separate. The FAQ card's QR code opens documentation; a
+  device's Matter code is on its casing or in the app. Do not mistake one for
+  the other. This skill does not need the Matter pairing code.
+
+Sources: [TP-Link KP125MP2](https://www.tp-link.com/us/home-networking/smart-plug/kp125mp2/v1/),
+[python-kasa CLI](https://python-kasa.readthedocs.io/en/latest/cli.html),
+[supported devices and local authentication](https://www.home-assistant.io/integrations/tplink/).

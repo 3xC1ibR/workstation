@@ -1,0 +1,7 @@
+#!/bin/sh
+set -eu
+script_directory=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
+skill_directory=$(dirname -- "$script_directory")
+state_directory=${KASA_CONTROL_STATE_DIRECTORY:-"$HOME/.local/state/kasa-control"}
+export UV_PROJECT_ENVIRONMENT="$state_directory/venv"
+exec uv run --frozen --project "$skill_directory" --python 3.12 python "$script_directory/kasa_control.py" "$@"
