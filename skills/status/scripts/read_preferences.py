@@ -130,7 +130,7 @@ def change_preference(path, body):
             record = next((r for r in records if r["id"] == body["id"]), None)
             expected = "proposed" if action in ("accept", "dismiss") else "active"
             if not record or record["status"] != expected:
-                raise ValueError(f"This action requires a {expected} preference.")
+                raise ValueError(f"This action requires {'a proposed' if expected == 'proposed' else 'an active'} preference.")
             if action == "edit" or "fields" in body:
                 record.update(editable_fields(body.get("fields")))
             if action == "delete":

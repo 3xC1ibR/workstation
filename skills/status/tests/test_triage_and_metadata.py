@@ -314,10 +314,10 @@ class DeliveryTriageAndApiTests(UnifiedTriageWorkspace):
         rep_id = self.register(make_report(work_type="prototype", domain="research", impact="medium", effort_minutes=12), agent="lab")
         dlv_id = self.publish(make_delivery(work_type="staff_work", domain="infra", impact="high", effort_minutes=5))
 
-        # Health reports version 7
+        # Health reports version 8
         status, _, body = self.request("/health")
         self.assertEqual(status, 200)
-        self.assertEqual(json.loads(body)["version"], 7)
+        self.assertEqual(json.loads(body)["version"], 8)
 
         # POST /api/operation-triage
         status, _, body = self.request("/api/operation-triage", {"id": rep_id, "action": "later"})

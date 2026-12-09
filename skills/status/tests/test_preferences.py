@@ -170,3 +170,24 @@ def test_import_preserves_user_decisions_and_conditions(tmp_path):
     change_preference(path, {"action": "delete", "id": "a", "revision": 3})
     assert import_proposals(fixture, path)["added"] == 0
     assert not active_preferences(path, operation="weekly")
+
+
+def test_inferred_preferences_stay_proposals_until_the_owner_accepts(tmp_path):
+    """No import, edit or field payload can activate an inferred instruction; only Accept does."""
+    from import_preference_proposals import import_proposals
+    path, fixture = tmp_path / "preferences.json", tmp_path / "proposals.json"
+    activated = {**proposal("forced"), "status": "active"}
+    fixture.write_text(json.dumps({"version": 1, "revision": 0, "preferences": [proposal("p"), activated]}))
+    with pytest.raises(ValueError, match="Only proposed"):
+        import_proposals(fixture, path)
+    fixture.write_text(json.dumps({"version": 1, "revision": 0, "preferences": [proposal("p")]}))
+    import_proposals(fixture, path)
+    assert active_preferences(path) == []
+    with pytest.raises(ValueError, match="requires an active"):
+        change_preference(path, {"action": "edit", "id": "p", "revision": 1, "fields": fields()})
+    with pytest.raises(ValueError):
+        change_preference(path, {"action": "edit", "id": "p", "revision": 1,
+                                 "fields": {**fields(), "status": "active"}})
+    assert read_store(path)["preferences"][0]["status"] == "proposed" and active_preferences(path) == []
+    change_preference(path, {"action": "accept", "id": "p", "revision": 1})
+    assert active_preferences(path) == [fields()]
