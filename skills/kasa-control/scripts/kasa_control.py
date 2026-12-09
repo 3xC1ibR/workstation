@@ -76,6 +76,11 @@ def main() -> int:
     commands = parser.add_subparsers(dest="command", required=True)
     commands.add_parser("configure", help="Enter TP-Link credentials privately in your Terminal.")
     commands.add_parser("doctor", help="Check the installation without displaying secrets.")
+    recorder = commands.add_parser("record", add_help=False, help="Record plug measurements without changing power.")
+    recorder.add_argument("arguments", nargs=argparse.REMAINDER)
+    if len(sys.argv) > 1 and sys.argv[1] == "record":
+        from power_recorder import main as record_main
+        return record_main(sys.argv[2:])
     upstream = commands.add_parser("run", add_help=False, help="Run the upstream kasa command with local credentials.")
     upstream.add_argument("arguments", nargs=argparse.REMAINDER)
     # Preserve upstream options, including --help, exactly as supplied.

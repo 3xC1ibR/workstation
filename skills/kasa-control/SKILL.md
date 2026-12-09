@@ -99,3 +99,35 @@ Sources: [TP-Link KP125MP2](https://www.tp-link.com/us/home-networking/smart-plu
 [supported devices and local authentication](https://www.home-assistant.io/integrations/tplink/),
 [TP-Link compatibility setting](https://www.tp-link.com/us/support/faq/4416/),
 [firmware-specific TPAP limitations](https://github.com/python-kasa/python-kasa/blob/master/SUPPORTED.md).
+
+## Passive power recording
+
+Use `record` when the user requests collecting measurements over time. It adds a
+macOS LaunchAgent defined by `scripts/power_recorder.py`; collection continues
+after this conversation and restarts after a crash or login until its deadline.
+The recorder never sends relay commands. It samples aggregate power, voltage,
+current, cumulative energy and numeric vendor meter fields, with UTC timestamps
+and query durations. Connection errors are separate rows with missing values,
+not zeroes. It pins the first verified device MAC, and reconnects by that identity.
+
+```sh
+~/.agents/skills/kasa-control/scripts/kasa_control record start --alias NAME --host ADDRESS --hours 48 --interval 2 --note 'User-reported starting device placement; charging state unknown.'
+~/.agents/skills/kasa-control/scripts/kasa_control record status --alias NAME
+~/.agents/skills/kasa-control/scripts/kasa_control record note --alias NAME --text 'User reports removing the watch at this time.'
+~/.agents/skills/kasa-control/scripts/kasa_control record stop --alias NAME
+```
+
+Files live under `~/.local/state/kasa-control/recordings/`: one private SQLite
+database per recorder name and a private job configuration. New sessions append
+to the database. Starting an already-running session preserves its deadline.
+The `samples`, `sessions` and `annotations` tables are available for later
+analysis. Keep user observations in `annotations`; placement does not prove
+active charging, and one observation does not label the whole recording.
+
+An owned `caffeinate` process prevents idle sleep during recording. Lid closure,
+network loss and shutdown can still create gaps; preserve them in analysis.
+The LaunchAgent stops successfully at the requested deadline rather than
+restarting forever. `stop` unloads it and removes its plist while retaining data.
+Confirm that successful sample counts increase before saying collection works.
+If TPAP blocks the plug, the recorder can retain timed errors and automatically
+begin real measurements once Kasa compatibility is enabled; report that gap.
