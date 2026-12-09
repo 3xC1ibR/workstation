@@ -77,49 +77,19 @@ class TriageMetadataTests(unittest.TestCase):
         self.assertEqual(triage_metadata.parse_effort_minutes("30s"), 1)
         self.assertIsNone(triage_metadata.parse_effort_minutes(""))
 
-    def test_fallback_domain_and_work_type_inference(self):
-        self.assertEqual(
-            triage_metadata.infer_domain(title="HoldCo pipeline review", agent="proactive-agent"),
-            "income",
-        )
-        self.assertEqual(
-            triage_metadata.infer_domain(title="Ribbon Field latency audit", workspace="/opt/projects/ribbon-field"),
-            "infra",
-        )
-        self.assertEqual(
-            triage_metadata.infer_domain(title="HSK 4 Mandarin practice deck"),
-            "learning",
-        )
-        self.assertEqual(
-            triage_metadata.infer_domain(title="Chicago apartment lease renewal"),
-            "life",
-        )
-        self.assertEqual(
-            triage_metadata.infer_domain(title="Holiday Lab proof-of-life kernel"),
-            "meta",
-        )
-        self.assertEqual(
-            triage_metadata.infer_domain(title="Combinatorics conjecture disproof"),
-            "research",
-        )
-        self.assertEqual(
-            triage_metadata.infer_work_type(kind="delivery", title="Interactive prototype demo"),
-            "prototype",
-        )
-        self.assertEqual(
-            triage_metadata.infer_work_type(kind="delivery", title="Architecture audit and findings"),
-            "exploratory",
-        )
-        self.assertEqual(
-            triage_metadata.infer_work_type(
-                kind="delivery", title="Ship billing fix", has_recommended_default=True, has_decision=True,
-            ),
-            "staff_work",
-        )
-        self.assertEqual(
-            triage_metadata.infer_work_type(kind="operation", title="Daily health monitor", state="on_track"),
-            "standing",
-        )
+    def test_labels_are_the_authors_own_and_never_inferred_from_words(self):
+        self.assertFalse(hasattr(triage_metadata, "infer_domain"))
+        self.assertFalse(hasattr(triage_metadata, "infer_work_type"))
+        operation = triage_metadata.enrich_operation(
+            {"title": "HoldCo pipeline review", "summary": "Daily health monitor.", "state": "on_track"})
+        self.assertIsNone(operation["domain"])
+        self.assertIsNone(operation["work_type"])
+        delivery = triage_metadata.enrich_delivery(
+            {"title": "Interactive prototype demo", "summary": "A Mandarin practice deck.", "recommended_default": "Ship it."})
+        self.assertIsNone(delivery["domain"])
+        self.assertIsNone(delivery["work_type"])
+        labelled = triage_metadata.enrich_operation({"title": "Lease renewal", "domain": "life", "work_type": "standing"})
+        self.assertEqual((labelled["domain"], labelled["work_type"]), ("life", "standing"))
 
     def test_is_snooze_active(self):
         now = datetime(2026, 11, 30, 12, 0, tzinfo=timezone.utc)
@@ -213,47 +183,67 @@ class ReportMetadataAndOperationTriageTests(UnifiedTriageWorkspace):
     def test_operation_triage_lifecycle_and_version_superseding(self):
         v1 = self.register(make_report("v1", work_type="exploratory", domain="research"), agent="lab-agent")
 
-        # Absorb
-        absorbed = self.reports.triage(v1, "absorb", note="Good findings")
+        # Close with a reason
+        absorbed = self.reports.triage(v1, "absorb", note="Good findings", reason="noted")
         self.assertEqual(absorbed["triage"]["type"], "absorbed")
+        self.assertEqual(absorbed["triage"]["reason"], "noted")
+        self.assertEqual(absorbed["place"], "closed")
         self.assertIsNone(self.reports.operations()["operations"][0]["dismissed_at"])
+        with self.assertRaises(StatusError):
+            self.reports.triage(v1, "absorb", reason="because")
+        with self.assertRaises(StatusError):
+            self.reports.triage(v1, "snooze", snooze_until="2026-12-20T09:00:00Z", reason="noted")
 
-        # Later persists across a newer version
+        # The earlier "later" on a report that asks nothing is a saved read: no response stands
         later = self.reports.triage(v1, "later")
-        self.assertEqual(later["triage"]["type"], "later")
+        self.assertIsNone(later["triage"])
+        self.assertIsNotNone(later["saved_at"])
 
         v2 = self.register(make_report("v2", work_type="exploratory", domain="research"), agent="lab-agent")
         op_after_v2 = self.reports.operations()["operations"][0]
-        self.assertEqual(op_after_v2["triage"]["type"], "later")
+        self.assertIsNone(op_after_v2["triage"])
+        self.assertIsNotNone(op_after_v2["saved_at"])
+        self.assertEqual(op_after_v2["place"], "unread_report")
 
         # Cannot triage an older version
         with self.assertRaises(ResponseConflict):
             self.reports.triage(v1, "dismiss")
 
-        # Snooze with future timestamp is active; expired snooze wakes up
+        # Not now with a future time is active; a past time has ended
         future = (datetime.now(timezone.utc) + timedelta(days=2)).strftime("%Y-%m-%dT%H:%M:%SZ")
         snoozed = self.reports.triage(v2, "snooze", snooze_until=future)
         self.assertEqual(snoozed["triage"]["type"], "snoozed")
         self.assertEqual(snoozed["triage"]["snooze_until"], future.replace("Z", "+00:00"))
+        self.assertEqual(snoozed["place"], "not_now")
 
         past = (datetime.now(timezone.utc) - timedelta(hours=1)).strftime("%Y-%m-%dT%H:%M:%SZ")
         self.reports.triage(v2, "snooze", snooze_until=past)
         self.assertIsNone(self.reports.operations()["operations"][0]["triage"])
 
-        # Dismiss syncs legacy dismissed flag and is cleared by newer version
-        dismissed = self.reports.triage(v2, "dismiss")
+        # A closure stands across a version that asks nothing new
+        dismissed = self.reports.triage(v2, "dismiss", reason="unwanted")
         self.assertEqual(dismissed["triage"]["type"], "dismissed")
+        self.assertEqual(dismissed["triage"]["reason"], "unwanted")
         self.assertIsNotNone(self.reports.operations()["operations"][0]["dismissed_at"])
 
         v3 = self.register(make_report("v3", work_type="exploratory", domain="research"), agent="lab-agent")
         op_after_v3 = self.reports.operations()["operations"][0]
-        self.assertIsNone(op_after_v3["triage"])
-        self.assertIsNone(op_after_v3["dismissed_at"])
+        self.assertEqual(op_after_v3["triage"]["type"], "dismissed")
+        self.assertEqual(op_after_v3["triage"]["version"], v2)
+        self.assertEqual(op_after_v3["place"], "closed")
 
-        # Reopen clears absorbed
-        self.reports.triage(v3, "absorb")
-        reopened = self.reports.triage(v3, "reopen")
+        # A version that asks something returns the operation to him
+        self.register(make_report("v4", needs_you=[{"action": "Sign the lease"}]), agent="lab-agent")
+        op_after_v4 = self.reports.operations()["operations"][0]
+        self.assertIsNone(op_after_v4["triage"])
+        self.assertEqual(op_after_v4["place"], "needs_response")
+        self.assertTrue(op_after_v4["asks"])
+
+        # Reopen clears a response
+        self.reports.triage(op_after_v4["latest"], "absorb", reason="handled")
+        reopened = self.reports.triage(op_after_v4["latest"], "reopen")
         self.assertIsNone(reopened["triage"])
+        self.assertEqual(reopened["place"], "needs_response")
 
 
 class DeliveryTriageAndApiTests(UnifiedTriageWorkspace):
@@ -277,9 +267,13 @@ class DeliveryTriageAndApiTests(UnifiedTriageWorkspace):
         self.assertEqual(absorbed["response"]["type"], "absorbed")
         self.assertEqual(absorbed["response"]["note"], "Reviewed and noted")
 
-        # Later
+        # The earlier "later" on a delivery that asks something reads as Not now for one week
         later = self.deliveries.respond(delivery_id, "later")
-        self.assertEqual(later["response"]["type"], "later")
+        self.assertEqual(later["response"]["type"], "snoozed")
+        returns = triage_metadata.parse_timestamp(later["response"]["snooze_until"])
+        set_aside = triage_metadata.parse_timestamp(later["response"]["at"])
+        self.assertEqual(returns - set_aside, timedelta(days=7))
+        self.assertEqual(later["place"], "not_now")
 
         # Snooze active vs expired
         future = (datetime.now(timezone.utc) + timedelta(days=3)).strftime("%Y-%m-%dT%H:%M:%SZ")
@@ -314,15 +308,18 @@ class DeliveryTriageAndApiTests(UnifiedTriageWorkspace):
         rep_id = self.register(make_report(work_type="prototype", domain="research", impact="medium", effort_minutes=12), agent="lab")
         dlv_id = self.publish(make_delivery(work_type="staff_work", domain="infra", impact="high", effort_minutes=5))
 
-        # Health reports version 8
+        # Health reports version 9
         status, _, body = self.request("/health")
         self.assertEqual(status, 200)
-        self.assertEqual(json.loads(body)["version"], 8)
+        self.assertEqual(json.loads(body)["version"], 9)
 
-        # POST /api/operation-triage
-        status, _, body = self.request("/api/operation-triage", {"id": rep_id, "action": "later"})
+        # POST /api/operation-triage: close with a reason
+        status, _, body = self.request("/api/operation-triage", {"id": rep_id, "action": "absorb", "reason": "noted"})
         self.assertEqual(status, 200)
-        self.assertEqual(json.loads(body)["triage"]["type"], "later")
+        self.assertEqual(json.loads(body)["triage"]["type"], "absorbed")
+        self.assertEqual(json.loads(body)["triage"]["reason"], "noted")
+        status, _, _ = self.request("/api/operation-triage", {"id": rep_id, "action": "absorb", "reason": "tired"})
+        self.assertEqual(status, 400)
 
         # Missing snooze_until returns 400
         status, _, _ = self.request("/api/operation-triage", {"id": rep_id, "action": "snooze"})
@@ -338,12 +335,16 @@ class DeliveryTriageAndApiTests(UnifiedTriageWorkspace):
         status, _, body = self.request("/api/review")
         self.assertEqual(status, 200)
         payload = json.loads(body)
-        self.assertEqual(payload["operations"][0]["triage"]["type"], "later")
+        self.assertEqual(payload["operations"][0]["triage"]["type"], "absorbed")
+        self.assertEqual(payload["operations"][0]["place"], "closed")
+        self.assertFalse(payload["operations"][0]["asks"])
         self.assertEqual(payload["operations"][0]["work_type"], "prototype")
         self.assertEqual(payload["deliveries"][0]["response"]["type"], "snoozed")
+        self.assertEqual(payload["deliveries"][0]["place"], "not_now")
+        self.assertTrue(payload["deliveries"][0]["asks"])
         self.assertEqual(payload["deliveries"][0]["domain"], "infra")
 
-        # Delivery HTML shows clean 1-line metadata; report HTML has #operation-triage
+        # Delivery HTML shows clean 1-line metadata; report HTML has the response panel's place and no navigation buttons
         status, _, dlv_html = self.request(f"/deliveries/{dlv_id}")
         self.assertEqual(status, 200)
         self.assertIn(b"<span>Infra</span>", dlv_html)
@@ -351,7 +352,8 @@ class DeliveryTriageAndApiTests(UnifiedTriageWorkspace):
 
         status, _, rep_html = self.request(f"/reports/{rep_id}")
         self.assertEqual(status, 200)
-        self.assertIn(b'id="operation-triage"', rep_html)
+        self.assertIn(b'id="item-response"', rep_html)
+        self.assertNotIn(b'id="operation-triage"', rep_html)
 
         # read_responses.py CLI surfaces new fields
         cli_dlv = subprocess.run(
@@ -368,7 +370,9 @@ class DeliveryTriageAndApiTests(UnifiedTriageWorkspace):
             capture_output=True, text=True, check=True,
         )
         rep_out = json.loads(cli_rep.stdout)["responses"][0]
-        self.assertEqual(rep_out["triage"]["type"], "later")
+        self.assertEqual(rep_out["triage"]["type"], "absorbed")
+        self.assertEqual(rep_out["triage"]["reason"], "noted")
+        self.assertEqual(rep_out["place"], "closed")
 
     def test_hold_waiting_and_operation_decision_accept_and_sheet_framing(self):
         self.serve()
@@ -410,7 +414,7 @@ class DeliveryTriageAndApiTests(UnifiedTriageWorkspace):
         self.assertEqual(op_state["triage"]["type"], "accepted")
         self.assertEqual(op_state["triage"]["choice"], "Adopt everywhere")
 
-        # Hold (Send & Hold waiting state) on both Operation and Delivery, waking automatically when v2 arrives
+        # Reply (the waiting state) on both Operation and Delivery, returning automatically when v2 arrives
         status, _, body = self.request("/api/operation-triage", {"id": rep_id, "action": "hold", "note": "Add engineering benchmark first"})
         self.assertEqual(status, 200)
         self.assertEqual(json.loads(body)["triage"]["type"], "waiting")

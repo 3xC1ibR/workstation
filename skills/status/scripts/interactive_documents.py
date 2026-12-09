@@ -72,3 +72,24 @@ def recorded(manifest):
         validate_address(record["address"])
         return record
     raise ValueError("Invalid interactive record")
+
+
+BRIDGE_NAME = "document_bridge.js"
+# A retained document is served at <page>/reports/<id>/interactive or <page>/deliveries/<id>/interactive.
+BRIDGE_TAG = f'<script src="../../{BRIDGE_NAME}"></script>'
+
+
+def with_bridge(content):
+    """The document with the page's bridge script loaded, added only when its author did not load it.
+
+    The bridge keeps the frame as tall as the document. Without it the frame keeps its default height and the
+    document shows through a small window.
+    """
+    if BRIDGE_NAME in content:
+        return content
+    lowered = content.lower()
+    for closing in ("</body>", "</html>"):
+        position = lowered.rfind(closing)
+        if position >= 0:
+            return content[:position] + BRIDGE_TAG + content[position:]
+    return content + BRIDGE_TAG

@@ -345,7 +345,8 @@ class Blocks:
                         if item.get("unblocks") else "")
             link = f'<p class="decision-link">{self.link(item["link"])}</p>' if item.get("link") else ""
             rows.append(
-                f'<li data-decision-item="true"><p class="decision-title">{self.escape(item["question"])}</p>'
+                # A decision that names a Ribbon Field ask is answered in that ask; the page's response stands beside the others.
+                f'<li{"" if item.get("ask") else ' data-decision-item="true"'}><p class="decision-title">{self.escape(item["question"])}</p>'
                 f'{meta_html}{recommendation}{why}{options_html}{assumptions_html}{if_wrong}{unblocks}{link}'
                 f'<div class="operation-decision-controls"></div></li>')
         count = f' <span class="count">{len(items)}</span>' if len(items) > 1 else ""

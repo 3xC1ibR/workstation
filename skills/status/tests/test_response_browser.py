@@ -81,44 +81,158 @@ class ReviewPageBrowserTests(unittest.TestCase):
     def fits(self):
         self.assertTrue(self.page.evaluate("document.documentElement.scrollWidth <= innerWidth"))
 
-    def test_done_and_dismiss_keep_distinct_wire_outcomes(self):
-        item = publish_delivery({"title": "Payout audit", "summary": "Payouts reconciled."}, workspace="/project", root=self.root)
+    def test_close_reasons_keep_distinct_wire_outcomes_and_send_nothing(self):
+        item = publish_delivery({"title": "Payout audit", "summary": "Payouts reconciled.", "recommended_default": "File the reconciliation."},
+                                workspace="/project", thread_id="thread-a", root=self.root)
         doc = document()
         report = register(doc, render(doc), workspace="/project", root=self.root)
         reports = StatusReports(self.root)
-        reports.triage(report, "absorb")
-        page = self.page
+        reports.triage(report, "absorb", reason="noted")
+        page, sent = self.page, []
+        page.on("request", lambda request: sent.append(request.url) if "/api/item-message" in request.url else None)
         page.goto(self.origin + "/reports/" + report)
-        expect(page.locator("#operation-triage")).to_contain_text("Done")
+        expect(page.locator("#operation-triage")).to_have_count(0)        # no response controls in the navigation bar
+        expect(page.locator("#item-response .response-status")).to_have_text("ClosedNoted")
         page.goto(self.origin + "/deliveries/" + item)
-        done = page.get_by_role("button", name="Mark done", exact=True)
-        dismiss = page.get_by_role("button", name="Dismiss", exact=True)
-        expect(done).to_have_attribute("title", "Useful or resolved. No further action needed.")
-        expect(dismiss).to_have_attribute("title", "Reject this item or mark it as unhelpful.")
-        done.click()
-        expect(page.locator(".response-outcome")).to_contain_text("Done")
-        self.assertEqual(Deliveries(self.root).record(item)["response"]["type"], "absorbed")
+        expect(page.get_by_role("button", name="Mark done", exact=True)).to_have_count(0)
+        expect(page.get_by_role("button", name="Dismiss", exact=True)).to_have_count(0)
+        menu = page.locator('#delivery-response details[data-menu="close"]')
+        expect(menu.locator("summary")).to_have_text("Close")
+        menu.locator("summary").click()
+        expect(menu.locator("button[data-reason]")).to_have_text(["Noted", "Already handled", "Don't want this", "No longer relevant"])
+        expect(menu.locator(".menu-note")).to_have_text("Nothing is sent to the agent.")
+        menu.get_by_role("button", name="Already handled", exact=True).click()
+        expect(page.locator(".response-outcome .response-status")).to_have_text("ClosedAlready handled")
+        response = Deliveries(self.root).record(item)["response"]
+        self.assertEqual((response["type"], response["reason"], response.get("notified_at")), ("absorbed", "handled", None))
         page.goto(self.origin + "/?mode=all&view=done")
-        expect(page.locator("#mode-all .outcome-accepted")).to_have_text(["Done", "Done"])
+        expect(page.locator("#mode-all .row .flag-state")).to_have_text(["Closed", "Closed"])
         command = [sys.executable, "-B", str(Path(__file__).resolve().parents[1] / "scripts" / "read_responses.py"),
                    "--inbox", str(self.root), "--delivery", item]
         saved = json.loads(subprocess.check_output(command))["deliveries"][0]
-        self.assertEqual((saved["status"], saved["response"]["type"]), ("absorbed", "absorbed"))
+        self.assertEqual((saved["status"], saved["response"]["type"], saved["response"]["reason"], saved["place"]),
+                         ("absorbed", "absorbed", "handled", "closed"))
         self.assertEqual(saved["history"][-1]["action"], "absorb")
         page.goto(self.origin + "/deliveries/" + item)
         page.get_by_role("button", name="Reopen").click()
-        dismiss.click()
-        expect(page.locator(".response-outcome")).to_contain_text("Dismissed")
-        self.assertEqual(Deliveries(self.root).record(item)["response"]["type"], "dismissed")
+        menu.locator("summary").click()
+        menu.get_by_role("button", name="Don't want this", exact=True).click()
+        expect(page.locator(".response-outcome .response-status")).to_have_text("ClosedDon't want this")
+        response = Deliveries(self.root).record(item)["response"]
+        self.assertEqual((response["type"], response["reason"]), ("dismissed", "unwanted"))
+        self.assertEqual((sent, self.messages), ([], []))                  # closing an item tells the agent nothing
+        self.assertEqual(self.failures, [])
+
+    def test_not_now_takes_a_date_and_the_caption_names_what_reaches_the_agent(self):
+        item = publish_delivery({"title": "Payout audit", "summary": "Payouts reconciled.", "recommended_default": "File the reconciliation."},
+                                workspace="/project", agent="ledger", thread_id="thread-a", root=self.root)
+        unlinked = publish_delivery({"title": "Ledger notes", "summary": "Notes only."}, workspace="/project", agent="ledger", root=self.root)
+        page, deliveries = self.page, Deliveries(self.root)
+        page.goto(self.origin + "/deliveries/" + item)
+        panel = page.locator("#delivery-response")
+        expect(panel.locator(".response-caption")).to_have_text("Approve and Reply go to ledger now. Not now and Close notify no one.")
+        expect(panel.locator(".triage-commit")).to_have_css("position", "static")        # no strip is fixed to an item's page
+        menu = panel.locator('details[data-menu="not-now"]')
+        menu.locator("summary").click()
+        expect(menu.locator(".menu-note")).to_have_text("Comes back on the date, or sooner if the ask changes.")
+        expect(menu.locator(".ask-snooze-choices > button")).to_have_text(["Tomorrow", "This weekend", "Next week"])
+        menu.get_by_role("button", name="Tomorrow", exact=True).click()
+        expect(page.locator(".response-outcome .response-status")).to_contain_text("Not now until ")
+        record = deliveries.record(item)
+        self.assertEqual((record["response"]["type"], record["place"]), ("snoozed", "not_now"))
+        self.assertTrue(record["response"]["snooze_until"])
+        expect(panel.get_by_role("button", name="Approve", exact=True)).to_have_count(0)   # set aside: the choices return with Reopen
+        self.fits()
+        page.goto(self.origin + "/?mode=all")
+        expect(page.locator("#decisions")).to_be_hidden()
+        page.locator("#not-now summary").click()
+        expect(page.locator("#not-now .row")).to_contain_text("Not now until ")
+        page.goto(self.origin + "/deliveries/" + item)
+        page.get_by_role("button", name="Reopen", exact=True).click()
+        expect(panel.get_by_role("button", name="Approve", exact=True)).to_be_enabled()
+        self.assertIsNone(deliveries.record(item)["response"])
+        page.goto(self.origin + "/deliveries/" + unlinked)                # no conversation: the caption says so instead
+        expect(page.locator("#delivery-response .response-caption")).to_have_text(
+            "No conversation is linked to this item, so ledger sees your response the next time it checks.")
+        self.assertEqual(self.messages, [])
+        self.assertEqual(self.failures, [])
+
+    def test_a_delivery_that_asks_nothing_is_cleared_by_reading_and_takes_marks(self):
+        item = publish_delivery({"title": "Ledger notes", "summary": "Notes only."}, workspace="/project", agent="ledger",
+                                thread_id="thread-a", root=self.root)
+        page, deliveries = self.page, Deliveries(self.root)
+        self.assertEqual(deliveries.record(item)["place"], "unread_report")
+        page.goto(self.origin + "/deliveries/" + item)
+        panel = page.locator("#delivery-response")
+        expect(panel.locator(".response-caption")).to_have_text("Reply goes to ledger now. Like, Dislike and Save notify no one.")
+        for absent in ("Approve", "Done", "Next"):
+            expect(panel.get_by_role("button", name=absent, exact=True)).to_have_count(0)
+        expect(panel.locator("details[data-menu]")).to_have_count(0)        # nothing to defer or close: reading clears it
+        panel.get_by_role("button", name="Reply", exact=True).click()       # with nothing written, Reply moves to the field
+        expect(panel.locator(".response-note")).to_be_focused()
+        self.assertIsNone(deliveries.record(item)["response"])
+        expect(panel.locator(".mark-toggle")).to_have_text(["Like", "Dislike", "Save"])
+        page.wait_for_function("document.querySelector('#delivery-response .mark-toggle') && !document.querySelector('#delivery-response .mark-toggle').disabled")
+        self.assertEqual(deliveries.record(item)["place"], "closed")       # opening the page was reading it
+        panel.locator(".response-note").fill("The reconciliation table is what I needed.")
+        panel.get_by_role("button", name="Like", exact=True).click()
+        expect(panel.get_by_role("button", name="Like", exact=True)).to_have_attribute("aria-pressed", "true")
+        panel.get_by_role("button", name="Save", exact=True).click()
+        saved = panel.get_by_role("button", name="Saved", exact=True)
+        expect(saved).to_have_attribute("aria-pressed", "true")
+        record = deliveries.record(item)
+        self.assertEqual((record["rating"]["value"], record["rating"]["note"], bool(record["saved_at"]), record["response"], record["place"]),
+                         ("liked", "The reconciliation table is what I needed.", True, None, "closed"))
+        page.reload()
+        expect(panel.get_by_role("button", name="Like", exact=True)).to_have_attribute("aria-pressed", "true")
+        expect(panel.get_by_role("button", name="Dislike", exact=True)).to_have_attribute("aria-pressed", "false")
+        expect(panel.get_by_role("button", name="Saved", exact=True)).to_have_attribute("aria-pressed", "true")
+        self.fits()
+        page.goto(self.origin + "/?mode=all&view=saved")
+        expect(page.locator("#reports .row")).to_contain_text("Ledger notes")
+        self.assertEqual(self.messages, [])                                # a mark is never a message
+        self.assertEqual(self.failures, [])
+
+    def test_a_report_decision_is_approved_beside_the_decision_and_reopened(self):
+        doc = document()
+        del doc["response_fields"]
+        doc["decisions"] = [{"question": "Release the audit?", "recommendation": "Release on Monday.", "why": "Review complete.",
+                             "options": [{"label": "Release on Monday.", "recommended": True}, {"label": "Hold for the auditor"}]}]
+        report = register(doc, render(doc), workspace="/project", agent="ledger", thread_id="thread-a", root=self.root)
+        page, reports = self.page, StatusReports(self.root)
+        self.assertEqual(reports.operation(reports.operations()["operations"][0]["id"])["place"], "needs_response")
+        page.goto(self.origin + "/reports/" + report)
+        beside = page.locator("#operation-decisions li[data-decision-item] .operation-decision-controls")
+        expect(page.locator("#item-response")).to_be_hidden()              # the response stands beside the decision it answers
+        expect(beside.get_by_role("radio", name="Release on Monday.", exact=True)).to_be_checked()      # only the recommendation starts chosen
+        expect(page.locator("#operation-decisions .decision-options")).to_be_hidden()                    # the options are stated once, as choices
+        expect(beside.locator(".response-caption")).to_have_text("Approve and Reply go to ledger now. Not now and Close notify no one.")
+        beside.get_by_role("radio", name="Hold for the auditor", exact=True).check()
+        beside.get_by_role("button", name="Approve", exact=True).click()
+        outcome = beside.locator(".response-outcome")
+        expect(outcome.locator(".response-status")).to_have_text("ApprovedSent to the agent")
+        expect(outcome.locator(".response-choice")).to_have_text("Hold for the auditor")
+        expect(beside.get_by_role("button", name="Approve", exact=True)).to_have_count(0)
+        triage = reports.operations()["operations"][0]["triage"]
+        self.assertEqual((triage["type"], triage["choice"], triage["version"], bool(triage["notified_at"])), ("accepted", "Hold for the auditor", report, True))
+        self.assertEqual(len(self.messages), 1)
+        self.assertEqual(self.messages[0][0], "thread-a")
+        self.assertIn("Approved: Hold for the auditor", self.messages[0][1])
+        self.fits()
+        outcome.get_by_role("button", name="Reopen", exact=True).click()
+        expect(beside.get_by_role("button", name="Approve", exact=True)).to_be_enabled()
+        expect(beside.get_by_role("radio", name="Release on Monday.", exact=True)).to_be_checked()
+        self.assertIsNone(reports.operations()["operations"][0]["triage"])
+        self.assertEqual(self.failures, [])
 
     def test_read_context_and_return_to_the_exact_open_ask(self):
         doc = document()
         first = register(doc, render(doc), workspace="/ledger", operation="ledger", root=self.root)
         latest_doc = {**doc, "title": "Latest payout audit"}
         latest = register(latest_doc, render(latest_doc), workspace="/ledger", operation="ledger", root=self.root)
-        old = publish_delivery({"title": "Payout totals", "summary": "Original totals."},
+        old = publish_delivery({"title": "Payout totals", "summary": "Original totals.", "recommended_default": "Pay the totals."},
                                workspace="/ledger", thread_id="thread-a", root=self.root)
-        new = publish_delivery({"title": "Revised totals", "summary": "Corrected totals."},
+        new = publish_delivery({"title": "Revised totals", "summary": "Corrected totals.", "recommended_default": "Pay the totals."},
                                workspace="/ledger", replaces=old, thread_id="other-agent", root=self.root)
         self.asks[0]["context"] = f"Read the audit ({self.origin}/reports/{first})."
         self.asks.append({**self.asks[0], "id": 8, "title": "Unrelated question", "context": None, "session_id": "unrelated"})
@@ -149,7 +263,7 @@ class ReviewPageBrowserTests(unittest.TestCase):
                 expect(page.locator(".overview-asks .related-links")).to_have_count(0)
                 page.locator(".overview-asks").get_by_role("button", name="Approve the payout", exact=False).click()
                 expect(page.locator("#triage-card-host").get_by_role("link", name="Read delivery: Revised totals")).to_be_visible()
-        page.goto(self.origin + "/?mode=all")
+        page.goto(self.origin + "/?mode=all")                            # the delivery asks something, so it stays in Open once read
         page.locator(f'[data-key="delivery-{old}"]').get_by_role("link", name="Open ask: Approve the payout").click()
         expect(page.locator('#asks [data-key="ask-7"] .ask-toggle')).to_have_attribute("aria-expanded", "true")
         row = page.locator('#asks [data-key="ask-7"]')
@@ -176,14 +290,14 @@ class ReviewPageBrowserTests(unittest.TestCase):
     def test_review_titles_keep_their_click_target_when_actions_appear(self):
         title = "Review the deployment readiness report and confirm the rollback plan"
         identifier = publish_delivery({"title": title, "summary": "The rollout passed verification.",
-                                       "recommended_default": "Approve the next stage.", "reversibility": "reversible",
-                                       "work_type": "staff_work"}, workspace="/project", root=self.root)
+                                       "recommended_default": "Approve the next stage.", "reversibility": "reversible"},
+                                      workspace="/project", root=self.root)
         page, deliveries = self.page, Deliveries(self.root)
         for width in (390, 641, 1184, 1440):
             with self.subTest(width=width):
                 page.set_viewport_size({"width": width, "height": 844})
                 page.goto(self.origin + "/?mode=all")
-                row = page.locator("#staff-work .row")
+                row = page.locator("#decisions .row")
                 link = row.get_by_role("link", name=title, exact=False)
                 actions = row.locator(".row-actions")
                 link.hover()
@@ -202,43 +316,61 @@ class ReviewPageBrowserTests(unittest.TestCase):
                 self.assertIsNone(deliveries.record(identifier)["response"])
                 self.fits()
 
-    def test_delivery_is_read_accepted_with_a_note_and_reopened(self):
+    def test_delivery_is_read_approved_with_a_note_and_reopened(self):
         identifier = publish_delivery({"title": "CI is green again", "summary": "Every run had failed since October.",
                                        "recommended_default": "Merge pull request 3.",
                                        "decision": {"question": "Merge it?", "options": ["Hold for changes"]}},
                                       workspace="/project", agent="proactive", thread_id="thread-a", body="# CI is green again\n\nDetails.", root=self.root)
         page, deliveries = self.page, Deliveries(self.root)
         page.goto(self.origin + "/?mode=all")
-        row = page.locator("#staff-work .row")
+        row = page.locator("#decisions .row")
         expect(row).to_have_attribute("data-state", "unread")
         expect(row).to_contain_text("Merge pull request 3.")
         expect(page.locator("#asks .row")).to_contain_text("Approve the payout")
-        expect(page.locator("#review-counts")).to_contain_text("1 ask (1 blocking) · 1 decision ready")
+        expect(page.locator("#review-counts")).to_have_text("2 items need a response (1 blocking)")
+        expect(page.locator("#mode-triage-count")).to_have_text("2")
         self.fits()
         row.locator(".row-title").click()
-        expect(page.get_by_role("button", name="Approve", exact=True)).to_be_visible()
+        approve = page.get_by_role("button", name="Approve", exact=True)
+        expect(approve).to_be_visible()
         expect(page.locator(".document h2")).to_have_count(0)            # the repeated title heading is not shown twice
-        expect(page.get_by_role("link", name="Discuss in Ribbon Field")).to_have_attribute("href", "agentcoord://thread/thread-a")
+        expect(page.locator(".recommendation")).to_be_hidden()            # the recommendation is the first choice, stated once
+        expect(page.get_by_role("radio", name="Merge pull request 3.", exact=True)).to_be_checked()
+        expect(page.get_by_role("link", name="Open the agent's conversation in Ribbon Field")).to_have_attribute("href", "agentcoord://thread/thread-a")
         expect(page.locator("time").first).to_contain_text(",")
         self.assertTrue(deliveries.record(identifier)["read_at"])
-        page.get_by_label("Note for the agent").fill("After Tuesday")             # the note line is always present
+        for removed in ("Send", "Send & Hold", "Mark done", "Later", "Snooze", "Dismiss"):
+            expect(page.get_by_role("button", name=removed, exact=True)).to_have_count(0)
+        expect(page.get_by_role("radio", name="Custom response", exact=True)).to_have_count(0)
+        page.get_by_label("Note or reply for the agent").fill("After Tuesday")     # the note line is always present
         page.get_by_role("radio", name="Hold for changes", exact=True).check()   # an option is chosen, then sent
-        page.get_by_role("button", name="Approve", exact=True).click()
-        expect(page.locator(".response-outcome")).to_contain_text("Accepted")
+        approve.click()
+        outcome = page.locator(".response-outcome")
+        expect(outcome.locator(".response-status")).to_have_text("ApprovedSent to the agent")
+        expect(outcome.locator(".response-choice")).to_have_text("Hold for changes")
+        expect(outcome).to_contain_text("Your note: After Tuesday")
         response = deliveries.record(identifier)["response"]
         self.assertEqual((response["type"], response["choice"], response["note"]), ("accepted", "Hold for changes", "After Tuesday"))
+        self.assertTrue(response["notified_at"])
+        self.assertEqual(len(self.messages), 1)                            # an approval reaches the agent at once
+        self.assertEqual(self.messages[0][0], "thread-a")
+        for words in ('Approved on the Status review page: your delivery "CI is green again".', "Question: Merge it?",
+                      "Approved: Hold for changes", "Note: After Tuesday"):
+            self.assertIn(words, self.messages[0][1])
         self.fits()
         page.get_by_role("link", name="Review", exact=True).click()
         page.get_by_role("radio", name="All", exact=True).check()
-        expect(page.locator("#staff-work")).to_be_hidden()                 # responded items leave the Open view
+        expect(page.locator("#decisions")).to_be_hidden()                  # responded items leave the Open view
         page.set_viewport_size({"width": 1440, "height": 844})
-        page.get_by_role("radio", name="Done", exact=True).check()
-        done = page.locator("#staff-work .row")
-        expect(done).to_contain_text("Accepted")
+        page.get_by_role("radio", name="Closed", exact=True).check()
+        done = page.locator("#decisions .row")
+        expect(done).to_contain_text("Approved")
         done.get_by_role("button", name="Reopen", exact=True).focus()
         done.get_by_role("button", name="Reopen", exact=True).click()
-        expect(page.locator("#staff-work")).to_be_hidden()
+        expect(page.locator("#decisions")).to_be_hidden()
         self.assertIsNone(deliveries.record(identifier)["response"])
+        page.get_by_role("radio", name="Open", exact=True).check()
+        expect(page.locator("#decisions .row")).to_have_count(1)           # reopened: it waits for a response again
         events = [(event["type"], event["action"]) for event in UsageEvents(self.root).read()]
         self.assertIn(("page_open", None), events)
         self.assertIn(("item_open", None), events)
@@ -349,12 +481,14 @@ class ReviewPageBrowserTests(unittest.TestCase):
         second = {**first, "summary": "Second version."}
         register(first, render(first), workspace="/project", agent="operator", thread_id="thread-a", root=self.root)
         latest = register(second, render(second), workspace="/project", agent="operator", thread_id="thread-a", root=self.root)
-        page = self.page
+        page, reports = self.page, StatusReports(self.root)
         page.goto(self.origin + "/?mode=all")
-        row = page.locator("#standing .row")
+        row = page.locator("#reports .row")
         expect(row).to_have_count(1)
         expect(row).to_have_attribute("data-state", "unread")
         expect(row).to_contain_text("Second version.")
+        expect(page.locator("#review-counts")).to_have_text("1 item needs a response (1 blocking) · 1 report to read")
+        expect(page.locator("#mode-triage-count")).to_have_text("1")       # a report to read is never counted as waiting
         row.locator(".row-title").click()
         expect(page.locator(".version-history summary")).to_have_text("Version 2 of 2")
         expect(page.locator("#operation-asks")).to_contain_text("Approve the payout")
@@ -363,14 +497,26 @@ class ReviewPageBrowserTests(unittest.TestCase):
         page.get_by_role("link", name="Version 1", exact=True).click()
         expect(page.locator(".version-notice")).to_contain_text("You are reading version 1 of 2")
         expect(page.locator(".assessment")).to_have_text("First version.")
+        expect(page.locator("#item-response")).to_be_hidden()              # responses are given on the latest version
         page.get_by_role("link", name="Review", exact=True).click()
         page.get_by_role("radio", name="All", exact=True).check()
-        expect(page.locator("#standing .row")).to_have_attribute("data-state", "read")
+        expect(page.locator("#reports")).to_be_hidden()                    # reading the latest version cleared it; nothing to mark done
+        self.assertEqual(reports.operations()["operations"][0]["place"], "closed")
+        page.goto(self.origin + "/?mode=all&view=done")
+        closed = page.locator("#reports .row")
+        expect(closed).to_have_attribute("data-state", "read")
+        expect(closed).to_contain_text("Read")
         page.goto(self.origin + "/reports/" + latest)
-        page.get_by_role("button", name="Dismiss", exact=True).click()
-        expect(page.get_by_role("button", name="Reopen", exact=True)).to_be_visible()
+        panel = page.locator("#item-response")
+        for absent in ("Approve", "Done", "Dismiss", "Mark done"):
+            expect(panel.get_by_role("button", name=absent, exact=True)).to_have_count(0)
+        expect(panel.locator("details[data-menu]")).to_have_count(0)        # a finished report offers nothing to defer or close
+        panel.get_by_role("button", name="Save", exact=True).click()
+        expect(panel.get_by_role("button", name="Saved", exact=True)).to_have_attribute("aria-pressed", "true")
+        page.goto(self.origin + "/?mode=all&view=saved")
+        expect(page.locator("#reports .row")).to_contain_text("HoldCo bridge")
         page.goto(self.origin + "/?mode=all")
-        expect(page.locator("#standing")).to_be_hidden()
+        expect(page.locator("#reports")).to_be_hidden()                    # saving moves nothing back into Open
         self.assertEqual(self.failures, [])
 
     def test_quiet_operations_remain_reachable_and_search_opens_the_disclosure(self):
@@ -380,8 +526,10 @@ class ReviewPageBrowserTests(unittest.TestCase):
             register(report, render(report), workspace="/project", agent=state, root=self.root)
         page = self.page
         page.goto(self.origin + "/?mode=all")
-        expect(page.locator("#standing .row")).to_have_count(5)
+        expect(page.locator("#ongoing .row")).to_have_count(4)             # work still running, whatever its state
+        expect(page.locator("#reports .row")).to_contain_text("Operation done")      # finished work is a report to read
         group = page.locator(".operation-disclosure")
+        expect(group.locator(":scope > summary")).to_have_text("On track and paused · 2")
         expect(group).not_to_have_attribute("open", "")
         expect(page.get_by_role("link", name="Unread: Operation blocked · Blocked · Full context.", exact=True)).to_be_visible()
         paused = page.locator('[data-operation-state="paused"]')
@@ -495,7 +643,7 @@ document.getElementById("grow").onclick = () => {{ document.getElementById("cont
         page.wait_for_timeout(1000)                                                  # proposals are accepted at most once a second
         document.locator("#propose").click()
         proposal = page.locator(".response-proposal")
-        expect(proposal).to_contain_text("The document proposes: accept “Hold for changes”.")
+        expect(proposal).to_contain_text("The document proposes: approve “Hold for changes”.")
         expect(proposal).to_contain_text("With the note: From the plan")
         expect(proposal.get_by_role("button", name="Confirm", exact=True)).to_be_enabled()
         record = deliveries.record(identifier)
@@ -507,7 +655,8 @@ document.getElementById("grow").onclick = () => {{ document.getElementById("cont
         page.wait_for_timeout(1000)
         document.locator("#propose").click()
         page.locator(".response-proposal").get_by_role("button", name="Confirm", exact=True).click()
-        expect(page.locator(".response-outcome")).to_contain_text("Accepted")
+        expect(page.locator(".response-outcome")).to_contain_text("Approved")
+        expect(page.locator(".response-outcome .response-choice")).to_have_text("Hold for changes")
         response = deliveries.record(identifier)["response"]
         self.assertEqual((response["type"], response["choice"], response["note"], response["version"]),
                          ("accepted", "Hold for changes", "From the plan", identifier))
@@ -547,43 +696,60 @@ document.getElementById("grow").onclick = () => {{ document.getElementById("cont
         page.wait_for_function("document.getElementById('embedded-document').offsetHeight >= 900")
         self.assertEqual(self.failures, [])
 
-    def test_a_newer_version_reopens_the_row_and_names_the_version_he_answered(self):
+    def test_a_newer_version_returns_the_row_only_when_it_asks_something_new(self):
         first = publish_delivery({"title": "Thanksgiving plan", "summary": "First plan.", "recommended_default": "Book the turkey."},
                                  workspace="/project", agent="proactive", key="thanksgiving-plan", root=self.root)
         page, deliveries = self.page, Deliveries(self.root)
         page.goto(f"{self.origin}/deliveries/{first}")
         page.get_by_role("button", name="Approve", exact=True).click()
-        expect(page.locator(".response-outcome")).to_contain_text("Accepted")
+        expect(page.locator(".response-outcome")).to_contain_text("Approved")
+        expect(page.locator(".response-outcome .response-status")).not_to_contain_text("Sent to the agent")     # no conversation is linked
         expect(page.locator(".version-history")).to_have_count(0)                    # a single version has no version menu
-        second = publish_delivery({"title": "Thanksgiving plan", "summary": "Second plan.", "recommended_default": "Book the ham."},
+        # The same question and recommendation with new evidence: his approval stands and the row stays closed.
+        second = publish_delivery({"title": "Thanksgiving plan", "summary": "Second plan.", "recommended_default": "Book the turkey."},
                                   workspace="/project", agent="proactive", key="thanksgiving-plan", root=self.root)
         page.goto(self.origin + "/?mode=all")
-        row = page.locator("#staff-work .row")
-        expect(row).to_have_count(1)                                                 # one row for the delivery, back in Open
-        expect(row).to_have_attribute("data-state", "unread")
-        expect(row).to_contain_text("Accepted version 1")
-        expect(row).to_contain_text("Book the ham.")
+        expect(page.locator("#decisions")).to_be_hidden()
+        self.assertEqual(deliveries.record(second)["place"], "closed")
+        page.goto(self.origin + "/?mode=all&view=done")
+        row = page.locator("#decisions .row")
+        expect(row).to_have_count(1)                                                 # one row for the delivery
+        expect(row).to_contain_text("Approved on version 1")
+        expect(row).to_contain_text("Book the turkey.")
         self.fits()
         row.locator(".row-title").click()
         expect(page.locator(".version-history summary")).to_have_text("Version 2 of 2")
-        expect(page.locator(".response-version")).to_have_text("You accepted version 1; this is version 2.")
+        expect(page.locator(".response-version")).to_have_text("You responded to version 1; this is version 2.")
         expect(page.get_by_role("button", name="Reopen", exact=True)).to_be_visible()
-        expect(page.locator(".recommendation")).to_contain_text("Book the ham.")
+        expect(page.locator(".recommendation")).to_contain_text("Book the turkey.")
         self.fits()
         page.locator(".version-history summary").click()
         page.get_by_role("link", name="Version 1", exact=True).click()
         expect(page.locator(".version-notice")).to_contain_text("You are reading version 1 of 2")
         expect(page.get_by_role("button", name="Reopen", exact=True)).to_have_count(0)      # responses are given on the latest version
-        page.get_by_role("link", name="Open the latest version").first.click()
-        page.get_by_role("button", name="Reopen", exact=True).click()
+        expect(page.locator("#delivery-response")).to_contain_text("Responses are given on the latest version.")
+        # A different recommendation is a new ask: the row returns, unread, with nothing answered.
+        third = publish_delivery({"title": "Thanksgiving plan", "summary": "Third plan.", "recommended_default": "Book the ham."},
+                                 workspace="/project", agent="proactive", key="thanksgiving-plan", root=self.root)
+        self.assertEqual((deliveries.record(third)["place"], deliveries.record(third)["response"]), ("needs_response", None))
+        page.goto(self.origin + "/?mode=all")
+        row = page.locator("#decisions .row")
+        expect(row).to_have_count(1)                                                 # the same row, back in Open
+        expect(row).to_have_attribute("data-state", "unread")
+        expect(row).to_contain_text("Book the ham.")
+        expect(row).not_to_contain_text("Approved")
+        row.locator(".row-title").click()
+        expect(page.locator(".version-history summary")).to_have_text("Version 3 of 3")
+        expect(page.locator(".response-version")).to_be_hidden()
+        expect(page.get_by_role("radio", name="Book the ham.", exact=True)).to_be_checked()
         page.get_by_role("button", name="Approve", exact=True).click()
-        expect(page.locator(".response-outcome")).to_contain_text("Accepted")
-        expect(page.locator(".response-version")).to_have_count(0)
-        record = deliveries.record(second)
-        self.assertEqual((record["response"]["version"], record["unread"]), (second, False))
+        expect(page.locator(".response-outcome")).to_contain_text("Approved")
+        expect(page.locator(".response-version")).to_be_hidden()
+        record = deliveries.record(third)
+        self.assertEqual((record["response"]["version"], record["unread"]), (third, False))
         page.get_by_role("link", name="Review", exact=True).click()
         page.get_by_role("radio", name="All", exact=True).check()
-        expect(page.locator("#staff-work")).to_be_hidden()                           # answered and read: it leaves Open
+        expect(page.locator("#decisions")).to_be_hidden()                            # answered and read: it leaves Open
         self.assertEqual(self.failures, [])
 
     def test_a_report_document_saves_state_for_its_operation_and_cannot_propose_a_response(self):
@@ -625,7 +791,35 @@ document.getElementById("propose").onclick = () => {{ StatusDocument.propose({{a
         self.assertEqual(states.read(operation)["revision"], 1)
         self.assertEqual(self.failures, [])
 
-    def test_triage_supports_free_text_resolution_and_text_selection_annotations(self):
+    def test_a_report_with_an_interactive_document_folds_its_written_report(self):
+        content = "<!doctype html><title>Explorer</title><div style=\"height: 640px\">Explorer</div>"      # loads no bridge of its own
+        report = {"title": "Bridge explorer", "subject": "operator", "generated_at": "2026-11-22T10:00:00Z", "summary": "Explore the bridge loads.",
+                  "sections": [{"title": "Method", "text": "Loads were sampled hourly."}]}
+        plain = register({**report, "title": "Bridge notes"}, render({**report, "title": "Bridge notes"}), root=self.root, workspace="/project", agent="analyst")
+        identifier = register(report, render(report), root=self.root, workspace="/project", agent="operator", interactive_document=content)
+        page = self.page
+        page.goto(f"{self.origin}/reports/{identifier}")
+        expect(page.locator("#embedded-document")).to_have_attribute("sandbox", "allow-scripts allow-forms allow-modals allow-popups allow-downloads")
+        # The service adds the bridge to a document that omits it, so the frame is as tall as the content and never a small window.
+        page.wait_for_function("document.getElementById('embedded-document').offsetHeight >= 640")
+        written = page.locator("details.written-report")
+        expect(written).to_have_count(1)
+        expect(written).not_to_have_attribute("open", "")                  # the page shows the summary, the response and the document
+        expect(written.locator("summary")).to_have_text("Written report")
+        expect(page.get_by_text("Loads were sampled hourly.")).to_be_hidden()
+        self.assertTrue(page.evaluate("""() => {
+            const frame = document.getElementById('embedded-document'), written = document.querySelector('details.written-report');
+            return Boolean(frame.compareDocumentPosition(written) & Node.DOCUMENT_POSITION_FOLLOWING);
+        }"""))                                                              # the written report follows the document
+        written.locator("summary").click()
+        expect(page.get_by_text("Loads were sampled hourly.")).to_be_visible()
+        self.fits()
+        page.goto(f"{self.origin}/reports/{plain}")                         # without a document the report reads as before
+        expect(page.locator("details.written-report")).to_have_count(0)
+        expect(page.get_by_text("Loads were sampled hourly.")).to_be_visible()
+        self.assertEqual(self.failures, [])
+
+    def test_triage_supports_a_written_reply_and_text_selection_annotations(self):
         identifier = publish_delivery({
             "title": "Proactive prompt calibration",
             "summary": "Week-one telemetry shows 3-item daily cap cuts noise in half.",
@@ -638,7 +832,6 @@ document.getElementById("propose").onclick = () => {{ StatusDocument.propose({{a
             "decision": {"question": "How should the prompt change?", "options": ["Leave unchanged"]},
             "reversibility": "reversible",
             "confidence": "high",
-            "work_type": "staff_work",
         }, workspace="/project", agent="proactive", thread_id="thread-proactive", root=self.root)
         page, deliveries = self.page, Deliveries(self.root)
         page.set_viewport_size({"width": 1440, "height": 900})
@@ -646,8 +839,11 @@ document.getElementById("propose").onclick = () => {{ StatusDocument.propose({{a
         # Select the delivery in the Triage rail (ask #7 is item 1, delivery is item 2)
         page.locator(".triage-rail-btn", has_text="Proactive prompt calibration").click()
         card = page.locator("#triage-card-host .triage-card")
+        expect(card).to_have_attribute("data-asks", "true")
         expect(card.get_by_role("button", name="Do it")).to_have_count(0)
         expect(card.get_by_role("button", name="Approve", exact=True)).to_be_visible()
+        expect(card.locator(".response-caption")).to_have_text("Approve and Reply go to proactive now. Not now and Close notify no one.")
+        expect(card.locator('.spine-row[data-part="call"]')).to_have_count(0)      # the recommended choice states the call once
 
         # Highlight text inside the Triage card and send a selection annotation question
         page.evaluate("""() => {
@@ -671,22 +867,31 @@ document.getElementById("propose").onclick = () => {{ StatusDocument.propose({{a
         self.assertIn('under "Why"', self.messages[0][1])
         self.assertIn("Which nudges had zero engagement?", self.messages[0][1])
 
-        # Switch to Custom response -> button changes from Approve to Send, disabled until text is entered
-        card.get_by_role("radio", name="Custom response", exact=True).check()
-        send_btn = card.get_by_role("button", name="Send", exact=True)
-        expect(send_btn).to_be_disabled()
+        # A written reply needs no special choice: with no words Reply moves to the field, then sends them and holds the item.
+        expect(card.get_by_role("radio", name="Custom response", exact=True)).to_have_count(0)
+        for removed in ("Send", "Send & Hold"):
+            expect(card.get_by_role("button", name=removed, exact=True)).to_have_count(0)
+        reply = card.get_by_role("button", name="Reply", exact=True)
+        reply.click()
+        expect(card.locator(".response-note")).to_be_focused()
+        self.assertIsNone(deliveries.record(identifier)["response"])
         card.locator(".response-note").fill("Cap at 2 items per day and skip the fallback branch")
-        expect(send_btn).to_be_enabled()
-        send_btn.click()
+        reply.click()
 
-        expect(page.locator("#review-notice")).to_contain_text("Answered")
+        expect(page.locator("#review-notice")).to_contain_text("Reply sent to proactive")
+        expect(page.locator("#review-undo")).to_be_hidden()                # a sent reply cannot be taken back from here
         record = deliveries.record(identifier)
-        self.assertEqual(record["response"]["type"], "answered")
+        self.assertEqual((record["response"]["type"], record["place"]), ("waiting", "with_agent"))
         self.assertEqual(record["response"]["note"], "Cap at 2 items per day and skip the fallback branch")
+        self.assertTrue(record["response"]["notified_at"])
         self.assertEqual(len(self.messages), 2)
         self.assertEqual(self.messages[1][0], "thread-proactive")
-        self.assertIn("marked Answered on Status", self.messages[1][1])
+        self.assertIn('Reply from the Status review page on your delivery "Proactive prompt calibration":', self.messages[1][1])
         self.assertIn("Cap at 2 items per day and skip the fallback branch", self.messages[1][1])
+        self.assertIn("The item now waits for you.", self.messages[1][1])
+        expect(page.locator("#review-counts")).to_contain_text("1 with an agent")
+        page.goto(self.origin + "/?mode=all&view=waiting")
+        expect(page.locator("#decisions .row")).to_contain_text("With the agent")
         self.fits()
         self.assertEqual(self.failures, [])
 
@@ -837,7 +1042,7 @@ document.getElementById("copy").onclick = () => navigator.clipboard.writeText("T
         self.page.route(SHARED + "/api/browser/**", respond)
         return queue
 
-    def test_selected_passage_and_custom_responses_reopen_the_publisher(self):
+    def test_selected_passage_reply_and_approval_reopen_the_publisher(self):
         session = "publisher"
         queue = self.paired_queue(session)
         doc = document()
@@ -860,17 +1065,24 @@ document.getElementById("copy").onclick = () => navigator.clipboard.writeText("T
         self.assertIn("Explain this", queue.messages[0]["message"])
         self.assertIn("> Audit", queue.messages[0]["message"])
 
-        for path, action, outcome in [(f"deliveries/{delivery}", "Send", "Answered"),
-                                      (f"reports/{report}", "Send & Hold", "Waiting on agent")]:
+        # A reply on a delivery that asks nothing, and an approval with a note on a report's decision.
+        for path, action, outcome, words in [(f"deliveries/{delivery}", "Reply", "With the agent", "Reply from the Status review page"),
+                                             (f"reports/{report}", "Approve", "Approved", "Approved: Release")]:
             with self.subTest(action=action):
                 queue.attention, queue.quiet = "archived", True
                 page.goto(f"{SHARED}/status/{path}")
                 page.locator(".response-note").fill("Check the audit.")
                 page.get_by_role("button", name=action, exact=True).click()
-                expect(page.locator(".response-outcome")).to_contain_text(outcome)
+                status = page.locator(".response-outcome .response-status")
+                expect(status).to_contain_text(outcome)
+                expect(status).to_contain_text("Sent to the agent")       # recorded once this browser's own pairing delivered it
+                self.assertIn(words, queue.messages[-1]["message"])
                 self.assertIn("Check the audit.", queue.messages[-1]["message"])
+                self.assertTrue(queue.messages[-1]["requestId"].startswith("review-page-response-"))
                 self.assertFalse(queue.quiet)
         self.assertEqual(queue.operations, ["reopen", "inspect", "enqueue"] * 3)
+        self.assertTrue(Deliveries(self.root).record(delivery)["response"]["notified_at"])
+        self.assertTrue(StatusReports(self.root).operations()["operations"][0]["triage"]["notified_at"])
         self.assertEqual(self.failures, [])
 
     def test_ask_reply_resumes_closure_and_retries_the_same_submission(self):
@@ -948,6 +1160,9 @@ document.getElementById("copy").onclick = () => navigator.clipboard.writeText("T
         expect(page.get_by_role("link", name="Open on its own")).to_have_attribute("href", SHARED + "/thanksgiving/")
         page.get_by_role("link", name="Thanksgiving plan", exact=True).click()       # the way back
         page.wait_for_url(f"{SHARED}/status/deliveries/{retained}")
+        folded = page.locator("details.written-report")                    # the write-up folds beneath the interactive document
+        expect(folded).not_to_have_attribute("open", "")
+        folded.locator("summary").click()
         written = page.locator(".document")
         expect(written.get_by_role("link", name="menu application")).to_have_attribute(
             "href", f"/status/embedded?address=/thanksgiving/&from={retained}")

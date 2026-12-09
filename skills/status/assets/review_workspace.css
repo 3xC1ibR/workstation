@@ -70,10 +70,11 @@ code { padding: 0 var(--gap-2); background: var(--surface-quiet); border-radius:
 
 /* ---- Queue toolbar: scope, the rule, position ------------------------------------------------------------ */
 .triage-toolbar { display: flex; align-items: center; justify-content: space-between; gap: var(--space-3); min-height: var(--touch-height); margin-bottom: var(--space-2); }
-.queue-selector { position: relative; display: inline-flex; align-items: center; justify-self: start; max-width: 100%; color: var(--ink-secondary); }
-.queue-selector select { appearance: none; width: var(--queue-select); min-height: var(--control-height); padding: 0 var(--space-5) 0 var(--space-3); margin-inline-start: calc(-1 * var(--space-3)); border-color: transparent; background: none; color: var(--ink); font-size: var(--table); font-weight: var(--weight-strong); cursor: pointer; }
-.queue-selector select:hover { background: var(--surface-quiet); }
-.queue-selector .control-chevron { position: absolute; right: var(--space-2); pointer-events: none; }
+.queue-selector { position: relative; display: inline-flex; align-items: center; gap: var(--space-2); justify-self: start; max-width: 100%; min-height: var(--control-height); padding-inline: var(--space-3) var(--space-2); margin-inline-start: calc(-1 * var(--space-3)); border-radius: var(--radius-control); color: var(--ink); font-size: var(--table); font-weight: var(--weight-strong); white-space: nowrap; }
+.queue-selector:hover { background: var(--surface-quiet); }
+.queue-selector:has(select:focus-visible) { outline: var(--focus) solid var(--accent); outline-offset: var(--focus); }
+.queue-selector select { position: absolute; inset: 0; width: 100%; height: 100%; min-height: 0; margin: 0; padding: 0; border: 0; opacity: 0; cursor: pointer; }
+.queue-selector .control-chevron { pointer-events: none; color: var(--ink-secondary); }
 /* Position: the count over a small graduated meter. It is a reading, never a control. */
 .triage-place { display: grid; justify-items: center; gap: var(--gap-2); min-width: var(--register-cell); }
 .queue-rule { display: flex; align-items: flex-end; gap: var(--tick-gap); height: var(--tick-minor); }
@@ -343,8 +344,8 @@ p.related-links { font-size: var(--meta); }
 .register-label { color: var(--ink-secondary); font-size: var(--meta); line-height: var(--leading-18); }
 .register-cell:has(.register-states) { flex-grow: var(--register-wide); }
 .register-states { white-space: nowrap; font-size: var(--meta); line-height: var(--leading-18); color: var(--ink-tertiary); }
-.standing-summary-link { color: var(--attention); }
-.standing-summary-link[data-state="blocked"] { color: var(--critical); }
+.ongoing-summary-link { color: var(--attention); }
+.ongoing-summary-link[data-state="blocked"] { color: var(--critical); }
 .brief-column:empty, .all-main:empty, .all-secondary:empty { display: none; }
 .brief-column { display: grid; gap: var(--space-6); align-content: start; min-width: 0; }
 .overview-section { min-width: 0; scroll-margin-top: var(--space-4); }
@@ -367,8 +368,8 @@ p.related-links { font-size: var(--meta); }
 .overview-entry > .related-links { margin-top: calc(-1 * var(--space-2)); padding-bottom: var(--space-3); }
 .overview-all { display: inline-flex; align-items: center; min-height: var(--touch-height); font-size: var(--text-14); }
 .overview-quiet { padding-top: var(--space-3); color: var(--ink-secondary); font-size: var(--text-14); }
-.overview-standing, #standing { padding: var(--gap-20) var(--space-5) var(--space-2); border-radius: var(--sheet-radius); background: var(--surface-register); --row-surface: var(--surface-register); }
-.overview-standing .brief-heading, #standing > h2 { border-bottom: 0; padding-bottom: 0; }
+.overview-ongoing, #ongoing { padding: var(--gap-20) var(--space-5) var(--space-2); border-radius: var(--sheet-radius); background: var(--surface-register); --row-surface: var(--surface-register); }
+.overview-ongoing .brief-heading, #ongoing > h2 { border-bottom: 0; padding-bottom: 0; }
 @media (min-width: 1184px) {
   #mode-brief { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); }
   .overview-header { grid-column: 1 / -1; }
@@ -409,16 +410,16 @@ p.related-links { font-size: var(--meta); }
 .row-actions { display: none; }
 @media (min-width: 641px) {
   .row-actions:not(:empty) { position: absolute; right: 0; bottom: var(--space-2); z-index: var(--layer-row-action); display: flex; align-items: center; gap: var(--gap-2); padding-inline-start: var(--space-3); border-radius: var(--radius-control); background: var(--canvas); opacity: 0; pointer-events: none; transition: opacity var(--motion-quick); }
-  #standing .row-actions { background: var(--surface-register); }
+  #ongoing .row-actions { background: var(--surface-register); }
   .row .row-actions button, .row .row-actions .ask-snooze summary { min-height: var(--leading-28); font-size: var(--meta); }
   .row-actions button:not(.quiet) { padding-inline: var(--space-3); }
   .row:focus-within > .row-actions, .row:has(.triage-snooze[open]) > .row-actions { opacity: 1; pointer-events: auto; z-index: var(--layer-menu); }
 }
 @media (min-width: 641px) and (hover: hover) { .row:hover > .row-actions { opacity: 1; pointer-events: auto; } }
-.older > summary, .snoozed-disclosure > summary, .operation-disclosure > summary { display: inline-flex; justify-content: flex-start; gap: var(--space-2); min-height: var(--touch-height); padding: 0; color: var(--ink-secondary); font-size: var(--text-14); font-weight: var(--weight-medium); letter-spacing: 0; }
-:is(.older, .snoozed-disclosure, .operation-disclosure) > summary:hover { color: var(--ink); }
-:is(.older, .snoozed-disclosure, .operation-disclosure)[open] > summary .control-chevron { transform: rotate(180deg); }
-:is(.older, .snoozed-disclosure, .operation-disclosure) .count { margin: 0; }
+.older > summary, .not-now-disclosure > summary, .operation-disclosure > summary { display: inline-flex; justify-content: flex-start; gap: var(--space-2); min-height: var(--touch-height); padding: 0; color: var(--ink-secondary); font-size: var(--text-14); font-weight: var(--weight-medium); letter-spacing: 0; }
+:is(.older, .not-now-disclosure, .operation-disclosure) > summary:hover { color: var(--ink); }
+:is(.older, .not-now-disclosure, .operation-disclosure)[open] > summary .control-chevron { transform: rotate(180deg); }
+:is(.older, .not-now-disclosure, .operation-disclosure) .count { margin: 0; }
 .operation-subhead { display: flex; align-items: baseline; margin-top: var(--space-4); padding-bottom: var(--space-1); border-bottom: var(--stroke) solid var(--rule); color: var(--ink-secondary); font-size: var(--text-14); line-height: var(--leading-20); font-weight: var(--weight-strong); }
 .operation-subhead[data-state="blocked"] { color: var(--critical); }
 .operation-subhead[data-state="off_track"], .operation-subhead[data-state="at_risk"] { color: var(--attention); }
@@ -438,6 +439,7 @@ p.related-links { font-size: var(--meta); }
 .key-hints span { display: inline-flex; align-items: center; gap: var(--space-1); }
 .feedback-link { display: inline-flex; align-items: center; min-height: var(--touch-height); margin-inline-start: auto; color: var(--ink-tertiary); }
 .feedback-link:hover { color: var(--ink); }
+.preferences-footer-link { display: none; }
 .review:not([data-mode="triage"]) .key-hints, .review[data-queue="clear"] .key-hints { visibility: hidden; }
 .transient-notice { position: fixed; left: var(--space-4); right: var(--space-4); bottom: var(--space-5); z-index: var(--layer-strip); display: flex; align-items: center; gap: var(--space-3); width: fit-content; margin-inline: auto; padding: var(--space-2) var(--space-2) var(--space-2) var(--space-4); border-radius: var(--radius); background: var(--ink); color: var(--canvas); font-size: var(--text-14); animation: clear-settle var(--motion-step) var(--ease-out) both; }
 .transient-notice[hidden] { display: none; }
@@ -461,6 +463,9 @@ p.related-links { font-size: var(--meta); }
   .review-header { gap: var(--space-1); margin-bottom: 0; }
   .review-header h1 { font-size: var(--text-20); }
   .review-controls { gap: 0; margin-inline-end: calc(-1 * var(--space-2)); }
+  /* The phone header holds the name, the three places, search and notifications; Preferences moves to the foot. */
+  .review-controls .preferences-link { display: none; }
+  .preferences-footer-link { display: inline-flex; align-items: center; min-height: var(--touch-height); color: var(--ink-tertiary); }
   .segmented.mode-switch { gap: 0; }
   .segmented span { padding: 0 var(--space-2); }
   .mode-switch span::after { left: var(--space-2); right: var(--space-2); bottom: var(--gap-6); }
@@ -529,7 +534,7 @@ p.related-links { font-size: var(--meta); }
   .overview-open { grid-template-columns: minmax(0, 1fr); }
   .overview-open > :is(.row-aside, .row-arrow) { display: none; }
   .overview-meta .row-age { display: inline; }
-  .overview-standing, #standing { margin-inline: calc(-1 * var(--space-2)); padding: var(--space-4) var(--space-4) var(--space-1); }
+  .overview-ongoing, #ongoing { margin-inline: calc(-1 * var(--space-2)); padding: var(--space-4) var(--space-4) var(--space-1); }
   /* One row like the Triage toolbar: a native menu of views on the left, the filter control on the right. */
   .streams-bar { gap: 0 var(--space-2); margin-bottom: 0; }
   .view-switch { display: none; }
@@ -572,4 +577,9 @@ p.related-links { font-size: var(--meta); }
 }
 @media print {
   .review-controls, .filter-bar, .row-actions, .transient-notice, .review-footer, .triage-toolbar, .triage-rail { display: none; }
+}
+
+/* Response vocabulary (2026-12-08): on a phone the marks of a report take the strip's quiet row, one column each. */
+@media (max-width: 640px) {
+  .triage-utility-buttons > .item-marks { display: contents; }
 }

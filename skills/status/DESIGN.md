@@ -67,16 +67,27 @@ graphite and system sans visual language is unchanged.
 
 Three places have distinct jobs: **Triage** acts on one item, **Brief**
 scans the open work, and **All** finds every retained item. Existing
-`mode=triage|brief|all` links map to those places. Triage has a single
-asks-and-decisions queue; prototypes and reads are reached from the other
-places or the queue's native selector. Counts share the queue's definition:
-open non-standing staff work or work with a decision, plus matching asks.
-Standing monitors remain a separate register, never counted as ready decisions.
+`mode=triage|brief|all` links map to those places. Triage has two queues behind one native selector: **Needs a response**
+(asks, and reports and deliveries that ask something he has not answered) and
+**Reports to read** (unread items that ask nothing). The count beside the
+Triage tab is the first queue alone: it is what waits on him. Reports to read
+is a feed that reading clears, and ongoing operations are a separate register;
+neither is ever counted as waiting.
+
+One fact places every item: **whether it asks something**. A delivery asks
+when it has a decision or a recommended default; a report asks when it has
+decisions or something that needs him. A decision or action that names a
+Ribbon Field ask is that ask: it waits and is answered there, so one question
+is listed and counted once. The service computes the place
+(`needs_response`, `unread_report`, `ongoing`, `with_agent`, `not_now`,
+`closed`) and every view reads it. No view infers a kind of work from an
+item's words.
 
 The phone is the first design. One hand reaches everything that commits: a
-fixed strip at the bottom holds the commitments as buttons (the one solid
-button, and Send & Hold outlined beside it) above one quiet row of deferrals
-(Later, Snooze, Mark done for staff work; Snooze and Dismiss for an ask). The
+fixed strip at the bottom of Triage holds the commitments as buttons (the one
+solid button, and Reply outlined beside it) above one quiet row (Not now and
+Close for an item that asks; Like, Dislike and Save for one that does not; Not
+now and Dismiss for an ask). The
 sheet reads in the order of the decision: what it is, the key figures, the
 question, the comparable choices, the note, then the reasoning. The desktop
 sets the same sheet beside the queue and moves the call, its reasoning, the
@@ -90,8 +101,20 @@ related reports are labelled blocks of the opened ask only.
 
 Ask titles always remain whole. An Ask links to related reports and deliveries.
 Their pages show the related asks and their status, and open asks link directly
-to the response controls. Mark done closes useful or resolved work. Dismiss
-records that the work was rejected or unhelpful.
+to the response controls.
+
+**What reaches the agent is always stated.** Approve, Done and Reply are sent
+to the agent's conversation at once; Not now, Close, Like, Dislike and Save
+notify no one. One caption under the note field says so in the names of the
+buttons on that card, and after a response the outcome line says "Sent to the
+agent" only when this page delivered it. Close always carries one of four
+reasons (Noted, Already handled, Don't want this, No longer relevant), because
+the reason is what a writer learns from.
+
+**A response stands until the ask changes.** A new version returns an answered,
+closed or deferred item to Triage only when it asks something the answered
+version did not; an item he replied to returns on any new version; a Not now
+item also returns on its date.
 
 ## Palette and typography
 
@@ -119,7 +142,8 @@ margin column and the two-column Brief and All begin at 1184 px.
 
 - **Desk:** 1280 px container (`--desk-width`). The header is one row: the
   name, the three places as underlined text tabs, search, notifications,
-  preferences. The
+  preferences. On phones the row has no room for a third 44 px icon, so
+  Preferences is a text link in the foot beside Feedback. The
   queue's size sits beside Triage on every screen, at the label's size on its
   baseline, so the tab never changes width between places.
 - **Queue toolbar:** one row. The native Queue selector (Decisions & asks,
@@ -143,8 +167,8 @@ margin column and the two-column Brief and All begin at 1184 px.
   choices, note, commitment. Margin, in groups divided by hairlines: Call then
   Why; the measures; changes since the last version; related asks. Narrower
   than 1184 px the sheet is one column and the key figures sit directly above
-  the question. On a phone the sheet is full-bleed with a rounded top;
-  Dismiss and Discuss close its foot.
+  the question. On a phone the sheet is full-bleed with a rounded top; the
+  Conversation link closes its foot.
 - **Choices:** native radios in one bordered list (radius 12) the width of
   the note box beneath it, rows of at least 44 px divided by hairlines. The
   chosen row is filled edge to edge with the quiet surface and carries a 3 px
@@ -163,21 +187,48 @@ margin column and the two-column Brief and All begin at 1184 px.
   72 px tall and ends in a ruled footer strip: the caption “Sent with your
   answer, or” and the outlined Reply without resolving control (32 px visible
   on desktop, 36 px on phones, with a 44 px touch area). The control is dimmed
-  until words are written. Work that offers no choice has the same strip with
-  Send. Staff work with choices has no footer.
-- **Commitment:** commitments stand together as buttons; deferrals sit beneath
-  a hairline as quiet text. Staff work: Approve (Send when Custom response is
-  chosen) is the one solid button and Send & Hold is an outlined button of the
-  same height beside it. Staff work without choices: Mark done until words
-  are written, then Send. An ask: its resolutions, the first solid; on an ask
-  without an answer resolution, once words are written Reply without
-  resolving becomes the solid button and the resolutions become outlined.
-  Desktop: 40 px buttons, then Later, Snooze, Mark done, Dismiss and an accent
-  Discuss ↗ after a divider. Phone: one fixed strip whose first row is the
-  commitments as equal 44 px halves and whose second row is Later, Snooze and
-  Mark done (asks: Snooze and Dismiss) as equal quiet targets; the Snooze menu
-  opens across the strip's width. The document keeps clearance beneath for
-  the measured strip.
+  until words are written. A report or delivery has the plain field with no
+  footer, and beneath it one 13 px caption in tertiary ink naming which
+  buttons reach the agent now.
+- **Response panel:** one component (`createResponsePanel`,
+  `createResponseOutcome` and `mountItemResponse` in `controls.js`) draws the
+  response to a report or delivery in the Triage sheet, on the report's page
+  and on the delivery's page. Order: the question, reversibility and
+  confidence, the choices, what needs him under its own label ("Needs you",
+  or "Also needs you" after choices), the note field, the caption, the
+  buttons. Commitments stand together as buttons; the rest sits beneath as
+  quiet text. Reply is never dimmed: with nothing written it moves to the
+  note field. On a report's page the panel stands with the decision when the
+  report asks, and after the whole report when it asks nothing, so a report
+  or its interactive document is read before it is rated.
+  - An item that asks: **Approve** is the one solid button when there are
+    choices (only the recommendation starts chosen, and Approve is disabled
+    until something is chosen); **Done** is the solid button when the item
+    names an action and no choices; **Reply** is outlined beside it, dimmed
+    until words are written, and is the solid button where a written answer
+    is the only answer. Beneath: **Not now** (a menu of dates) and **Close**
+    (a menu of the four reasons). Each menu ends with one line saying what
+    it does and that nothing is sent.
+  - An item that asks nothing: **Next** is the solid button in Triage, where
+    another item follows, and reading is what clears the item; **Reply** is
+    outlined. Beneath: **Like**, **Dislike** and **Save** as pressed-state
+    toggles, and Close while the operation is ongoing.
+  - After a response the panel is replaced by the outcome: a state word
+    (Approved, With the agent, Not now until a date, Saved, Closed with its
+    reason, Withdrawn by the agent), the approved choice and his note in
+    full, **Reopen**, and **Send to agent** when an approval or reply was
+    recorded without reaching the agent.
+  - An ask keeps Ribbon Field's resolutions, the first solid; on an ask
+    without an answer resolution, once words are written Reply without
+    resolving becomes the solid button and the resolutions become outlined.
+    Its quiet row is Not now and Dismiss.
+  - Desktop: 40 px buttons, the quiet row beneath a hairline, and an accent
+    Conversation ↗ at the sheet's foot. Phone Triage: one fixed strip whose
+    first row is the commitments as equal 44 px halves and whose second row
+    is the quiet controls as equal targets; a menu opens across the strip's
+    width, and the document keeps clearance beneath for the measured strip.
+    Item pages have no fixed strip: the panel stands in the page beside the
+    decision it answers.
 - **Asks:** one full title and one metadata line (state, kind, effort, age).
   Opened: the ask's text and context first at the 592 px measure, the first of
   them in full ink at the reading size, then the response. Its margin holds
@@ -189,8 +240,8 @@ margin column and the two-column Brief and All begin at 1184 px.
   never sends.
 - **Full report:** an outlined control on the sheet's metadata line, “Full
   report ↗” with the `i` key shown on desktop. It opens the report beside the
-  response on desktop (400 px response column, the queue hidden; Dismiss and
-  Discuss move to the sheet's foot) and replaces the sheet on phones, with
+  response on desktop (400 px response column, the queue hidden) and replaces
+  the sheet on phones, with
   Close report and a standalone-page link. Report and delivery internals keep
   their own layout and trust boundaries. A report reads current work first:
   the assessment, For you to do, Decisions and what changed, then the
@@ -198,50 +249,50 @@ margin column and the two-column Brief and All begin at 1184 px.
   count; closed asks (resolved, withdrawn) fold behind one Closed asks
   control with its count, each state word in a column before its title.
 - **Brief:** the date, then a register of four counted cells (Needs you,
-  Decisions, Explore, Standing) that jump to their sections, and one solid
+  Decisions, Reports, Ongoing) that jump to their sections, and one solid
   Triage N items → button. From 641 px the register and the button share one
   row: the register fills the row up to the button, so the row's two ends
-  align with the columns beneath. Each cell carries a small down arrow. Standing's
+  align with the columns beneath. Each cell carries a small down arrow. Ongoing's
   cell names its off-track and at-risk counts on desktop; on phones the same
   words sit on one line under the register. Sections: the first five asks (and every blocking one)
   with one metadata line; the first six decisions with the agent's call in two
-  lines; three exploratory items; Standing shows exceptions only, with a link
-  to all monitors. Every truncated list ends in a link to the whole list. Every
+  lines; three reports to read; Ongoing shows exceptions only, with a link
+  to all ongoing work. Every truncated list ends in a link to the whole list. Every
   row in every section is one format: from 641 px the title, then a
   right-aligned age and a trailing arrow, with the details and preview beneath
   the title; on phones the age is inline in the details. Two columns from
-  1184 px: the left holds Needs you then Standing (what waits on the owner and
-  what is off course), the right Decisions then Explore (the work to read).
-  One column below that in the order Needs you, Decisions, Explore, Standing.
-- **All:** views Open / Waiting / Later / Done / Everything as quiet text
-  tabs with a filled current view on desktop. Domain, Work type and Time are
-  themed native selects in the view row. On phones the toolbar mirrors
+  1184 px: the left holds Needs you then Ongoing (what waits on the owner and
+  what is off course), the right Decisions then Reports (the work to read).
+  One column below that in the order Needs you, Decisions, Reports, Ongoing.
+- **All:** views Open / With agents / Saved / Closed / Everything as quiet
+  text tabs with a filled current view on desktop. Area and Time are themed
+  native selects in the view row. Open lists Needs you, Decisions, Reports to
+  read, Ongoing and a closed Not now disclosure. On phones the toolbar mirrors
   Triage's: one native Show menu of the five views on the left and a Filters
-  icon button on the right that discloses the three selects in the flow (open
+  icon button on the right that discloses the two selects in the flow (open
   while a filter is active; Clear appears only then). The phone section index
   is sticky with neutral counts and a 2 px ink underline on the current
   section. Every row shares one template: the title flush left, metadata
   beneath, one trailing glyph. An ask's glyph is a chevron and the row opens
   in place; staff work's is an arrow and the row is one navigation target with
   a preview line and a compact “Open ask” link when an ask depends on it. A
-  metadata line never begins with its separator dot. Standing sits
-  on the quiet inset surface with severity groups and a closed On track and
-  done group. Quick actions appear on hover or focus from 641 px; touch users
+  metadata line never begins with its separator dot. Ongoing sits
+  on the quiet inset surface with severity groups and a closed On track
+  group. Quick actions appear on hover or focus from 641 px; touch users
   open the item.
 - **Foot:** keyboard hints (J K step, I full report, Esc close) while
   triaging on a pointer device, and the Feedback link. The shared floating
   Feedback control is not shown on the review page; the link opens the same
   form. Report and delivery pages keep the floating control.
-- **Counts:** Decisions means open, non-standing staff work or decision-bearing
-  work. Asks are separate; their sum is the Triage count. Open prototypes/reads
-  and standing monitors are separate populations. A query or filter narrows the
-  same population in every place. The complete All lists every retained
-  item in Everything, with quiet standing states disclosed and searchable.
+- **Counts:** the Triage count is asks plus Decisions: items whose place is
+  `needs_response`. Reports to read and Ongoing are separate populations and
+  are stated beside it ("34 items need a response · 15 reports to read · 3
+  ongoing off course"). A query or filter narrows the same population in
+  every place. All lists every retained item in Everything.
 - **Completion:** a cleared queue draws a check, says “Nothing needs you.”,
   states how many were cleared this visit and offers the remaining reads or
   Brief. A search or filter that matches nothing says so without the check.
-  Waiting holds Send & Hold items until a newer version arrives. Later,
-  Snooze, Mark done and Dismiss retain their established meanings; item
+  With agents holds items he replied to until a newer version arrives. Item
   actions offer Undo and restore the selected item. Ribbon Field owns ask
   resolutions and exposes no reopen operation here.
 - **Motion:** 120 ms for presses and hovers, 200 ms for a step, 240 ms to
@@ -250,10 +301,14 @@ margin column and the two-column Brief and All begin at 1184 px.
   and fades while the next is already usable; a meter tick darkens as the
   position advances; the place underline grows from its centre.
   Reduced motion removes all of it and no information depends on it.
-- Reports: state and exact As of time (plus quiet `Domain · Work type · ~Xm`
-  metadata when present), then unified triage actions in the page navigation on
-  the latest version, then the owner's tasks and decisions, followed by the full
-  assessment and evidence. Task blocks have an inset surface and a graphite edge.
+- Reports: state and exact As of time (plus quiet `Domain · ~Xm` metadata
+  when present), then the owner's tasks and decisions with the response panel
+  beside the first decision (or after the tasks when there is no decision),
+  followed by the full assessment and evidence. The assessment's Call is
+  omitted when the report asks something, because the recommended choice
+  states it. With an interactive document the page shows the summary, the
+  response and the document, and folds the remaining evidence and sections
+  under one **Written report** control. Task blocks have an inset surface and a graphite edge.
   A single task or decision has neither a count nor a numeral; two or more have
   both. Measures use 13 px labels, 24 px numeric values and 20 px/500 qualitative
   values longer than 18 characters. Trends span the panel text width, 32 px tall,
@@ -264,12 +319,13 @@ margin column and the two-column Brief and All begin at 1184 px.
   quiet footer. Complete details and sources follow in Measure details, two
   columns (one on phone).
 - Deliveries: full summary left and decision right on desktop, with quiet
-  `Domain · Work type · ~Xm` metadata under the title. On phones the complete
-  summary precedes the choices, with a Decision anchor beside the timestamp. The
-  response panel offers `Approve` (or `Send` for a custom written response) plus quiet unified triage
-  actions (`Mark done`, `Later`, `Snooze`, `Dismiss`, `Discuss`). Response actions
-  stay within reach in a fixed bottom strip while awaiting a response; the
-  document has space below for the strip. Choices align to the first text line.
+  `Domain · ~Xm` metadata under the title. On phones the complete summary
+  precedes the choices, with a Decision anchor beside the timestamp. The
+  decision column holds the shared response panel; the recommendation is its
+  first choice and is not repeated as a paragraph. The panel stands in the
+  page and no strip is fixed to the viewport. With an interactive document
+  the Markdown write-up folds under **Written report**. Choices align to the
+  first text line.
 
 ## Refinement rules
 
@@ -281,9 +337,9 @@ margin column and the two-column Brief and All begin at 1184 px.
   queue omit it; the opened ask names it under From.
 - Labels in the sheet margin (Unblocks, Related, From, Why, Call, Since last
   version) are 13 px semibold secondary ink; their text is never the faintest ink.
-- Staff-work and Standing rows show one 14/20 px secondary preview line; Brief
-  staff work permits two. Prototypes and exploratory work preview their own
-  summary, never the call. Backtick spans use inline code styling; unmatched
+- Decision and Ongoing rows show one 14/20 px secondary preview line; Brief
+  decisions permit two. Reports to read preview their own summary, never the
+  call. Backtick spans use inline code styling; unmatched
   backticks are removed in previews. Full packets retain the complete text.
 - Desktop ages sit in a right-aligned column with tabular figures; phone ages
   are inline in the metadata. Each viewport shows age once.
@@ -307,8 +363,9 @@ margin column and the two-column Brief and All begin at 1184 px.
 3. **Main and margin.** Prose and response share one 592 px measure; the call,
    its reasoning, the measures and related reports sit in a margin of labelled
    groups divided by hairlines.
-4. **One solid button per panel**, a second commitment outlined beside it,
-   and deferrals as quiet text beneath; on phones all of it in one fixed strip.
+4. **One solid button per panel**, Reply outlined beside it, and the controls
+   that send nothing as quiet text beneath; in phone Triage all of it in one
+   fixed strip. One caption says which buttons reach the agent.
 5. Underlined place tabs, a native queue selector, native radios and themed
    native filters. Blue remains for links, focus and unread; semantic colours
    name state only.
@@ -335,14 +392,14 @@ active packet preserves every passage. Background metadata may be disclosed.
 
 | Object | Key attributes | Actions | Appears in |
 |---|---|---|---|
-| Operation | title, latest summary, state, work_type, domain, impact, impact_note, deadline, read_minutes, effort_minutes, total_minutes, triage, decision count, needs-you count, origin, version count, unread, open asks | open, mark done, later, snooze, dismiss until next version, reopen | Review list, report page |
+| Operation | title, latest summary, state, domain, impact, impact_note, deadline, read_minutes, effort_minutes, total_minutes, place, asks, response, rating, saved, withdrawn, decision count, needs-you count, origin, version count, unread, open asks | open, approve a decision's option, done, reply, not now, close with a reason, like, dislike, save, reopen; withdrawn by its agent | Review list, report page |
 | Report version | state (with optional confidence), work_type, domain, impact, deadline, effort_minutes, decisions, needs-you, changes, notices, metrics, actions, sections, response fields | read, answer response fields, open another version | Report page |
-| Delivery | title, summary, work_type, domain, impact, impact_note, deadline, read_minutes, effort_minutes, total_minutes, recommended default, decision, reversibility, confidence, links, document, attachments, category, agent, key or series, latest version, version count, unread, triage/response | read, do it (default or an option), mark done, later, snooze, dismiss with a reason, discuss in Ribbon Field, reopen | Review list, delivery page |
+| Delivery | title, summary, domain, impact, impact_note, deadline, read_minutes, effort_minutes, total_minutes, recommended default, decision, reversibility, confidence, links, document, attachments, category, agent, key or series, latest version, version count, unread, place, asks, response, rating, saved, withdrawn | read, approve (default or an option), reply, not now, close with a reason, like, dislike, save, open the conversation in Ribbon Field, reopen; withdrawn by its agent | Review list, delivery page |
 | Delivery version | one immutable publication of a delivery; number, received time | read, open another version; responses are given on the latest | Delivery page |
 | Interactive document | kind (retained document or address of an application), the item version it belongs to | use inside the item's page; follow its links in the same tab | Report page, delivery page |
 | Document state | the value the document saved, save time, revision, saving version | saved and loaded by the document through the page; read by agents | Not shown; `read_responses.py` |
 | Embedded application | address on the tailnet host, the item it was opened from | read inside the page's frame, go back, open on its own | Embedded view |
-| Ask (owned by Ribbon Field) | kind, title, full question, choices, blocking, what it unblocks, thread | answer in place (choose and send, or write), resolve by kind with one tap and an optional note, snooze, dismiss, discuss in the thread | Review list, report page of its operation |
+| Ask (owned by Ribbon Field) | kind, title, full question, choices, blocking, what it unblocks, thread | answer in place (choose and send, or write), resolve by kind with one tap and an optional note, not now, dismiss, open the conversation | Review list, report page of its operation |
 
 ### Lexicon
 
@@ -354,18 +411,27 @@ active packet preserves every passage. Background metadata may be disclosed.
 | Propose | An interactive document suggesting a response that the owner confirms or ignores | submit, respond, record |
 | Delivery | Finished unrequested work handed to the owner | suggestion, notification |
 | Ask | Something an agent needs from the owner, kept in Ribbon Field | decision, question, task |
-| Mark done | Close useful or resolved work that needs no further action | dismiss, archive |
-| Later | Move an interesting prototype or deep read to the Later reading list | bookmark, star |
-| Snooze | Hide from Open until a chosen wake time (or next version) | mute, delay |
-| Dismiss | Reject / remove from Open as not useful (negative signal to agents) | archive, delete |
-| Approve | Accept the recommended default or a listed option | do it, submit |
-| Send | Resolve an item with custom written instructions (`answered`) | do it, submit |
+| Asks something | A delivery with a decision or recommended default; a report with decisions or something that needs him | staff work, actionable, ready |
+| Approve | Accept the recommended default or a listed option; sent to the agent | do it, submit, accept |
+| Done | Say that the action an item named is finished; sent to the agent | mark done, complete |
+| Reply | Send his words to the agent's conversation; the item waits with the agent | send, send & hold, custom response, discuss |
+| Not now | Defer an item to a date; it returns then, or sooner when the ask changes | later, snooze, mute |
+| Close | End an item with one reason: Noted, Already handled, Don't want this, No longer relevant | mark done, dismiss, archive |
+| Dismiss | Decline an ask in Ribbon Field, which tells the agent. Asks only | close, archive |
+| Like, Dislike | A rating of how an item was written, kept as an example for writers. Never a response | approve, reject, vote |
+| Save | Keep an item in the Saved view to come back to | later, bookmark, star |
+| Withdraw | An agent removing the latest version of its own item, with a reason | delete, retract |
+| Reports to read | Unread items that ask nothing | prototypes, exploratory, explore |
+| Ongoing | Operations still running, grouped by state | standing, monitors |
+| With agents | Items he replied to, until the agent publishes again | waiting, held |
+| Conversation | The agent's Ribbon Field thread behind an item | discuss, thread |
 | Selection message | Selected text sent to the agent behind an item, with Explain or the owner's own words | comment, ask, feedback |
 
 ## States
 
-Empty, loading, failure, source-unavailable, earlier-version, snoozed, later,
-Done, Dismissed, Answered and Accepted states remain explicit. Counts announce to
+Empty, loading, failure, source-unavailable, earlier-version, Approved, With
+the agent, Not now, Saved, Closed (with its reason) and Withdrawn states remain
+explicit, as does a response that was recorded but did not reach the agent. Counts announce to
 assistive technology. Errors preserve unsaved text. Reversible actions offer
 Undo or Reopen. Reduced motion removes transitions; no information depends on
 animation.
@@ -798,3 +864,60 @@ ask screens are pixel-identical to round 2.
 - Rejected: narrowing Brief to 1120 px (its edges would leave the masthead's
   on the desk shared with Triage), and a hairline-framed register without a
   box (a second register style for the same four counts).
+
+### One response model: asks or does not ask, one panel, stated delivery · 2026-12-08
+
+The owner's notes on the page (twenty, the same day) named one fault many
+ways: he could not tell what a button did, which buttons reached an agent,
+why a card he had answered came back, or why the Triage count disagreed with
+All. Usage data agreed: of 82 decisive responses in fourteen days, 39% were
+made from the card alone, and ten items were answered on more than one
+version.
+
+- Placement follows one fact, whether the item asks something. The keyword
+  classifier that sorted items into staff work, prototypes and standing work
+  by their words (and by personal names) is deleted. `work_type` is an
+  optional label an author may set; it places nothing, and the Work type
+  filter is removed.
+- Eight controls with overlapping meanings (Approve, Send, Send & Hold, Mark
+  done, Later, Snooze, Dismiss, Discuss) become four on an item that asks
+  (Approve or Done, Reply, Not now, Close with a reason) and three on an item
+  that does not (Reply, Like and Dislike, Save). Later and Snooze merge into
+  Not now, which always has a date. Mark done and Dismiss merge into Close,
+  whose reason carries the difference.
+- The page states which buttons reach the agent, and Approve, Done and Reply
+  are sent at once. Close sends nothing: stopping work is said with Reply.
+- A response stands until the ask changes. A new version with the same ask no
+  longer returns an answered item to Triage.
+- An item that asks nothing has no Done. Reading clears it.
+- One component draws the response in Triage and on both item pages, which
+  removes the navigation-bar buttons on reports and the fixed strip on item
+  pages.
+- An interactive document is always as tall as its content (the service adds
+  the bridge when the document omits it), and the written report folds
+  beneath it so the content is not shown twice.
+- Agents can withdraw their own items, and a finished report that asks
+  nothing closes once read.
+- Like and Dislike appear only on items that ask nothing. On an item that
+  asks, his approval, his Close reason and his reply are the signal.
+- Rejected: an independent report writer (it would write without knowing the
+  work; the author writes and a reader without context checks the card
+  before publication), merging reports on one topic into one living report
+  (held by the owner: two agents editing one report needs coordination that
+  does not exist yet), and sending Close to the agent (a quiet closure must
+  not interrupt work).
+- A question is counted once. A report's decision or action that names a
+  Ribbon Field ask is answered in that ask and is not asked again by the
+  report. On the owner's inbox four reports would otherwise have waited for
+  answers he had already given in eight asks.
+- From a blind comparison of five screens before and after (the new page was
+  preferred on three): on a report that asks nothing the panel moved from
+  above the report to after it, the actions beside a question gained a label
+  and moved below the choices, Reply is no longer dimmed while the note is
+  empty, and the caption says "notify no one" in place of "stay on this
+  page". Left alone: the order of facts and question in the Triage sheet,
+  the three places the count shows, and a button label that repeats the
+  chosen option.
+- Measured in `status_metrics.py`: the share of responses made from the card
+  alone, items answered on more than one version, the age of the oldest item
+  waiting for a response, and ratings.

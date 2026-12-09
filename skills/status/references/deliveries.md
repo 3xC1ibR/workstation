@@ -61,7 +61,7 @@ python3 -B <skill-directory>/scripts/publish_delivery.py /absolute/path/delivery
 | `confidence_basis` | no | Short clause (max 300 characters) naming what was verified vs. inferred; requires `confidence`. |
 | `category` | no | Legacy short label such as People, Money, Health, Learning, Travel, Projects, Tools (prefer `domain`). |
 | `links` | no | Up to 20 `{label, target}`. Targets are `http(s)` addresses, `agentcoord://` links, or absolute file paths. |
-| `thread` | no | `agentcoord://thread/<id>` for **Discuss**. Defaults to `--thread-id`, which defaults to the publishing conversation. |
+| `thread` | no | `agentcoord://thread/<id>`: the conversation that receives Approve, Done and Reply, and that **Conversation** opens. Defaults to `--thread-id`, which defaults to the publishing conversation. |
 | `created_at` | no | When the work was finished, ISO 8601 with a timezone. Defaults to the publication time. |
 
 Unknown fields are errors. `--document` is the full write-up in Markdown; it is
@@ -147,11 +147,12 @@ identical to the latest version returns that version and adds nothing.
 
 What he sees: one row for the delivery with its latest version. The delivery
 page shows the latest version, a version menu, and an "earlier version" notice
-on older ones. When a new version arrives after he read or responded, the row
-is unread again and returns to Open, and the page states which version his
-response was given on ("You accepted version 1; this is version 2") with
-**Reopen** still available. A response is always given on the latest
-version and is validated against that version's default and options.
+on older ones. When a new version arrives after he responded, the page states
+which version his response was given on ("You responded to version 1; this is
+version 2") with **Reopen** still available. The delivery returns to Triage
+only when the new version asks something the answered version did not, or
+when he had replied and was waiting for it. A response is always given on the
+latest version and is validated against that version's default and options.
 
 Publish a new version when the same piece of work changed: a correction, new
 information, or the plan revised after his response. Publish a new delivery
@@ -164,15 +165,24 @@ accepted.
 
 | Response | How | Recorded as |
 | --- | --- | --- |
-| Read | Opening the delivery | `read_at` (first opening only) |
-| Approve | **Approve** accepts `recommended_default` or a chosen listed option, with an optional note | `response.type` `accepted`, `response.choice` `recommended_default` or the option text |
-| Send | Choosing **Custom response** (or unchecking options) and clicking **Send** resolves with written direction | `response.type` `answered`, direction in `response.note` (forwarded to `thread` when linked) |
-| Done | **Mark done** closes useful or resolved work that needs no further action | `response.type` `absorbed`, optional `response.note` |
-| Later | **Later** moves an interesting prototype or deep read to the Later reading list | `response.type` `later`, optional `response.note` |
-| Snooze | **Snooze** hides the item in a collapsed Snoozed group until `snooze_until`, then wakes it automatically | `response.type` `snoozed`, `response.snooze_until` |
-| Dismiss | **Dismiss** rejects or flags unhelpful work (explicit negative signal for proactive agents) | `response.type` `dismissed`, reason in `response.note` |
-| Discuss | **Discuss** opens `thread` in Ribbon Field | `discussed_at` |
+| Read | Opening the delivery | `read_at` (first opening) and the version read |
+| Approve | **Approve** accepts `recommended_default` or the option he chose, with an optional note. Sent to `thread`. | `response.type` `accepted`, `response.choice` `recommended_default` or the option text |
+| Reply | **Reply** sends his words to `thread`; the delivery waits for the agent | `response.type` `waiting`, his words in `response.note` |
+| Not now | **Not now** defers the delivery to a date he picks. Not sent. | `response.type` `snoozed`, `response.snooze_until` |
+| Close | **Close** with a reason: Noted, Already handled, Don't want this, No longer relevant. Not sent. | `response.type` `absorbed` with `response.reason` `noted`, `handled` or `obsolete`; or `dismissed` with `reason` `unwanted` |
+| Like, Dislike | A rating of the write-up, with an optional reason. Never a response. | `rating` `{value, note, at, version}` |
+| Save | Keeps the delivery in the Saved view | `saved_at` |
+| Conversation | Opens `thread` in Ribbon Field | `discussed_at` |
 | Reopen | **Reopen** or Undo | `response` returns to null |
+
+A delivery that asks nothing (no `decision` and no `recommended_default`)
+offers Reply, Like, Dislike and Save, and reading it clears it. `response.ask`
+is a fingerprint of what the delivery asked when he responded: the response
+stands on later versions while they ask the same thing, and the delivery
+returns to him when a version asks something else. `response.notified_at` is
+set once the page delivered an Approve or Reply to `thread`. Older deliveries
+may carry `answered` (a written resolution) or `later` (a deferral with no
+date).
 
 Responses belong to the delivery, across its versions. `response` and every
 `history` event record the `version` they were given on, with the time.
@@ -209,7 +219,9 @@ record, describing its latest version. Output:
 }
 ```
 
-`status` is `new`, `read`, `accepted`, or `dismissed`. `id` and `version` are
+`status` is `new`, `read`, `accepted`, or `dismissed`. Each record also has
+`place` (see [review-page.md](review-page.md)), `asks`, `rating`, `saved_at`
+and `withdrawn`. `id` and `version` are
 the latest version; `key` is null without `--key`; `response.version` differs
 from `version` when he responded before the latest version arrived.
 `recommended_default` and `decision` are the latest version's.
@@ -217,6 +229,8 @@ from `version` when he responded before the latest version arrived.
 `document_state` is what that document saved, such as selections or a draft;
 it is never a response or an approval. Read responses on the
 next wake before proposing more work. An acceptance approves exactly the chosen
-default or option, with the note as a condition. A response does not wake an
-agent or start work by itself; act on it within your existing authorization. A
-dismissal is his decision: do not publish the same proposal again.
+default or option, with the note as a condition. Approve, Done and Reply are
+sent to `thread` as a message when the page can reach Ribbon Field; Not now and
+Close are not, so read them here. Act on a response within your existing
+authorization. A dismissal is his decision: do not publish the same proposal
+again.

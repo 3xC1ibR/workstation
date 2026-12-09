@@ -149,8 +149,7 @@ def version_navigation(base, label, address, versions, current, controls=""):
 
 def report_navigation(base, operation, report):
     """Navigation above a served report. The operation's asks are placed separately, under the report's title (OPERATION_ASKS)."""
-    return version_navigation(base, "Report", lambda index, version: "/reports/" + version, operation["versions"], report,
-                              '<div id="operation-triage" class="page-triage" hidden></div>')
+    return version_navigation(base, "Report", lambda index, version: "/reports/" + version, operation["versions"], report)
 
 
 def delivery_route(series, version, latest):
@@ -225,8 +224,11 @@ def without_repeated_title(body):
     return "\n".join(lines[1:]) if lines and re.match(r"#\s+\S", lines[0]) else body
 
 
-def render_spine_block(spine, stats=None, fallback_summary=""):
-    """Render a structured at-a-glance Spine card (What / Why / Call) plus optional stat chips."""
+def render_spine_block(spine, stats=None, fallback_summary="", *, call=True):
+    """Render a structured at-a-glance Spine card (What / Why / Call) plus optional stat chips.
+
+    `call` is False for an item that asks something: its question and choices state the call once, in the response.
+    """
     stats_html = ""
     if stats:
         chips = "".join(
@@ -240,7 +242,7 @@ def render_spine_block(spine, stats=None, fallback_summary=""):
             f'<div class="spine-row"><dt>What</dt><dd>{escape(spine["what"])}</dd></div>',
             f'<div class="spine-row"><dt>Why</dt><dd>{escape(spine["why"])}</dd></div>',
         ]
-        if spine.get("call"):
+        if call and spine.get("call"):
             rows.append(f'<div class="spine-row spine-row-call"><dt>Call</dt><dd>{escape(spine["call"])}</dd></div>')
         return f'<section class="spine-section assessment" aria-label="At a glance"><dl class="spine-card">{"".join(rows)}</dl>{stats_html}</section>'
     return f'<p class="assessment text">{escape(fallback_summary)}</p>{stats_html}'
@@ -290,15 +292,20 @@ def related_ask_links(base, asks, *, legacy=False):
     return f'<section class="context-asks" aria-label="Related asks">{current}{closed}</section>'
 
 
+def written_report(markup):
+    """The written report of an item that also has an interactive document: kept, and folded behind one control,
+    because the document above it presents the same work."""
+    return f'<details class="written-report"><summary>Written report</summary>{markup}</details>' if markup else ""
+
+
 def delivery_page(addresses, delivery, body, embedded="", public_url=None, *, sheet=False, ask_links=""):
     """One version of a delivery. `embedded` is the markup of its interactive document, placed under the response panel."""
     base = addresses.base
     body = without_repeated_title(body) if body else body
     decision = delivery.get("decision") or {}
-    has_explicit_spine = isinstance(delivery.get("spine"), dict) and delivery["spine"].get("what") and delivery["spine"].get("why")
-    # If delivery has an explicit Spine, inspect delivery.json directly vs derived spine: always show structured Spine when why is distinct.
-    raw_spine = delivery.get("spine") if has_explicit_spine and delivery["spine"].get("why") else None
-    assessment_html = render_spine_block(raw_spine, delivery.get("stats"), delivery.get("summary", ""))
+    # The record's spine is the derived one: its call is the recommendation when the delivery has one.
+    spine = delivery.get("spine") if isinstance(delivery.get("spine"), dict) and delivery["spine"].get("why") else None
+    assessment_html = render_spine_block(spine, delivery.get("stats"), delivery.get("summary", ""), call=not delivery.get("asks"))
     surprisal_html = render_surprisal_diff(delivery.get("surprisal_diff")) if delivery.get("version_count", 1) > 1 else ""
     recommendation = (f'<p class="recommendation"><strong>Recommended:</strong> {escape(delivery["recommended_default"])}</p>'
                       if delivery.get("recommended_default") else "")
@@ -333,6 +340,7 @@ def delivery_page(addresses, delivery, body, embedded="", public_url=None, *, sh
     if delivery.get("deadline"):
         header_parts.append(f'<span><span class="tone-attention">Due {moment_tag(delivery["deadline"])}</span></span>')
     jump = '<a class="decision-jump" href="#delivery-decision">Decision ↓</a>' if (decision or delivery.get("recommended_default")) else ""
+    written = f'<section class="document">{markdown_text.render(body, delivery_resolver(addresses, delivery))}</section>' if body else ""
     content = (
         f'{navigation}'
         f'<article class="sheet delivery"><header class="sheet-header"><h1>{escape(delivery["title"])}</h1>'
@@ -340,10 +348,12 @@ def delivery_page(addresses, delivery, body, embedded="", public_url=None, *, sh
         f'</header>'
         f'{assessment_html}{ask_links}'
         f'<section id="delivery-decision" class="response-panel" aria-label="Your response">{question}{decision_meta}{recommendation}'
-        f'<div id="delivery-response"><noscript><p class="note">Enable JavaScript to respond to this delivery.</p></noscript></div></section>'
+        f'<p class="response-version note" hidden></p>'
+        f'<div id="delivery-response"><noscript><p class="note">Enable JavaScript to respond to this delivery.</p></noscript></div>'
+        f'<div id="delivery-proposal"></div></section>'
         + surprisal_html
         + embedded
-        + (f'<section class="document">{markdown_text.render(body, delivery_resolver(addresses, delivery))}</section>' if body else "")
+        + (written_report(written) if embedded else written)
         + (f'<section><h2 class="section-heading">{heading}</h2><ul class="link-list">{references}</ul></section>' if references else "")
         + '</article>')
     configuration = {"delivery": {key: value for key, value in delivery.items() if key != "document_state"}, "public_url": public_url}

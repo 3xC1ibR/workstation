@@ -42,8 +42,8 @@
     <!-- Triage: one item at a time under the queue rule. -->
     <section id="mode-triage" class="mode-panel" aria-label="Triage">
       <div id="triage-toolbar" class="triage-toolbar">
-        <label class="queue-selector"><select id="triage-scope" aria-label="Queue">
-          <option value="decisions">Decisions &amp; asks</option><option value="all_open">All open</option>
+        <label class="queue-selector"><span id="triage-scope-current" class="queue-current" aria-hidden="true"></span><select id="triage-scope" aria-label="Queue">
+          <option value="needs">Needs a response</option><option value="reports">Reports to read</option>
         </select></label>
         <div class="triage-stepper">
           <button id="triage-previous" type="button" class="step-button" aria-label="Previous item" aria-keyshortcuts="k"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M10 3.5 5.5 8 10 12.5"/></svg><kbd>k</kbd></button>
@@ -66,41 +66,41 @@
       <div class="streams-bar">
         <div class="segmented view-switch" role="radiogroup" aria-label="Show">
           <label><input type="radio" name="view" value="open" checked><span>Open</span></label>
-          <label><input type="radio" name="view" value="waiting"><span>Waiting</span></label>
-          <label><input type="radio" name="view" value="later"><span>Later</span></label>
-          <label><input type="radio" name="view" value="done"><span>Done</span></label>
+          <label><input type="radio" name="view" value="waiting"><span>With agents</span></label>
+          <label><input type="radio" name="view" value="saved"><span>Saved</span></label>
+          <label><input type="radio" name="view" value="done"><span>Closed</span></label>
           <label><input type="radio" name="view" value="all"><span>Everything</span></label>
         </div>
         <label class="queue-selector view-selector"><select id="view-select" aria-label="Show">
-          <option value="open">Open</option><option value="waiting">Waiting</option><option value="later">Later</option><option value="done">Done</option><option value="all">Everything</option>
+          <option value="open">Open</option><option value="waiting">With agents</option><option value="saved">Saved</option><option value="done">Closed</option><option value="all">Everything</option>
         </select></label>
         <div id="review-filters" class="filter-bar" role="region" aria-label="Filter items"></div>
       </div>
       <nav class="section-index" aria-label="Sections">
-        <a href="#asks" aria-current="location">Needs you <span class="count"></span></a><a href="#staff-work" aria-label="Staff work ready for decision">Decisions <span class="count"></span></a><a href="#explore" aria-label="Prototypes and exploratory">Explore <span class="count"></span></a><a href="#standing">Standing <span class="count"></span></a>
+        <a href="#asks" aria-current="location">Needs you <span class="count"></span></a><a href="#decisions">Decisions <span class="count"></span></a><a href="#reports" aria-label="Reports to read">Reports <span class="count"></span></a><a href="#ongoing">Ongoing <span class="count"></span></a>
       </nav>
       <div class="all-main">
       <section id="asks" class="review-section review-main-section" aria-labelledby="asks-heading" hidden>
         <h2 id="asks-heading">Needs you <span class="count"></span></h2>
         <ol class="rows"></ol>
       </section>
-      <section id="explore" class="review-section review-main-section section-explore" aria-labelledby="explore-heading" hidden>
-        <h2 id="explore-heading">Prototypes &amp; exploratory <span class="count"></span></h2>
+      <section id="reports" class="review-section review-main-section section-reports" aria-labelledby="reports-heading" hidden>
+        <h2 id="reports-heading">Reports to read <span class="count"></span></h2>
         <ol class="rows"></ol>
         <details class="older" hidden><summary>Older <span class="count"></span></summary><ol class="rows"></ol></details>
       </section>
-      <section id="snoozed" class="review-section review-main-section section-snoozed" aria-label="Snoozed items" hidden>
-        <details class="snoozed-disclosure"><summary>Snoozed <span class="count"></span></summary><ol class="rows"></ol></details>
+      <section id="not-now" class="review-section review-main-section section-not-now" aria-label="Not now" hidden>
+        <details class="not-now-disclosure"><summary>Not now <span class="count"></span></summary><ol class="rows"></ol></details>
       </section>
       </div>
       <div class="all-secondary">
-      <section id="staff-work" class="review-section review-main-section section-decisions" aria-labelledby="staff-work-heading" hidden>
-        <h2 id="staff-work-heading">Staff work ready for decision <span class="count"></span></h2>
+      <section id="decisions" class="review-section review-main-section section-decisions" aria-labelledby="decisions-heading" hidden>
+        <h2 id="decisions-heading">Decisions <span class="count"></span></h2>
         <ol class="rows"></ol>
         <details class="older" hidden><summary>Older <span class="count"></span></summary><ol class="rows"></ol></details>
       </section>
-      <section id="standing" class="review-section" aria-labelledby="standing-heading" hidden>
-        <h2 id="standing-heading">Standing <span class="count"></span></h2>
+      <section id="ongoing" class="review-section" aria-labelledby="ongoing-heading" hidden>
+        <h2 id="ongoing-heading">Ongoing <span class="count"></span></h2>
         <div class="operation-groups"></div>
       </section>
       </div>
@@ -110,6 +110,7 @@
     <noscript><p class="failure">Enable JavaScript to use the review page. Individual reports remain readable without it.</p></noscript>
     <div class="review-footer">
       <p class="key-hints" aria-label="Keyboard"><span><kbd>j</kbd><kbd>k</kbd> step</span><span><kbd>i</kbd> full report</span><span><kbd>Esc</kbd> close</span></p>
+      <a class="preferences-footer-link" href="{{base}}/preferences">Preferences</a>
       <a id="review-feedback" class="feedback-link" target="_blank" rel="noopener" title="Report a bug or request a feature">Feedback</a>
     </div>
     <div id="review-notice" class="transient-notice" role="status" hidden><span></span><button id="review-undo" type="button" class="quiet">Undo</button></div>

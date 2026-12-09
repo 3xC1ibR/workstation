@@ -196,14 +196,14 @@ def reconcile_inbox(root: Path, *, db_path: Path | None = None, now: datetime | 
                 if settled:
                     actions.append({"kind": "delivery", "id": dlv["id"], "title": dlv["title"], "reason": "discussed_and_finished", "note": note})
                     if apply:
-                        deliveries.respond(dlv["id"], "absorb", note=note)
+                        deliveries.respond(dlv["id"], "absorb", note=note, reason="handled")
                     continue
         elif response and response.get("type") == "waiting":
             settled, note = _thread_settled_after(dlv.get("thread_lifecycle"), response.get("at"))
             if settled:
                 actions.append({"kind": "delivery", "id": dlv["id"], "title": dlv["title"], "reason": "waiting_and_finished", "note": note})
                 if apply:
-                    deliveries.respond(dlv["id"], "absorb", note=note)
+                    deliveries.respond(dlv["id"], "absorb", note=note, reason="handled")
                 continue
 
         # Case 2: Open delivery explicitly marked superseded/graduated/window-passed, or a past calendar event deadline (>24h overdue in life domain).
@@ -212,7 +212,7 @@ def reconcile_inbox(root: Path, *, db_path: Path | None = None, now: datetime | 
                 note = "Automatically marked done: superseded or event window passed."
                 actions.append({"kind": "delivery", "id": dlv["id"], "title": dlv["title"], "reason": "superseded_or_window_passed", "note": note})
                 if apply:
-                    deliveries.respond(dlv["id"], "absorb", note=note)
+                    deliveries.respond(dlv["id"], "absorb", note=note, reason="obsolete")
                 continue
             if dlv.get("deadline") and dlv.get("domain") == "life":
                 try:
@@ -221,7 +221,7 @@ def reconcile_inbox(root: Path, *, db_path: Path | None = None, now: datetime | 
                         note = f"Automatically marked done: calendar window passed ({dlv['deadline'][:10]})."
                         actions.append({"kind": "delivery", "id": dlv["id"], "title": dlv["title"], "reason": "calendar_window_passed", "note": note})
                         if apply:
-                            deliveries.respond(dlv["id"], "absorb", note=note)
+                            deliveries.respond(dlv["id"], "absorb", note=note, reason="obsolete")
                         continue
                 except ValueError:
                     pass
@@ -233,13 +233,13 @@ def reconcile_inbox(root: Path, *, db_path: Path | None = None, now: datetime | 
             if settled:
                 actions.append({"kind": "operation", "id": op["latest"], "title": op["title"], "reason": "waiting_and_finished", "note": note})
                 if apply:
-                    reports.triage(op["latest"], "absorb", note=note)
+                    reports.triage(op["latest"], "absorb", note=note, reason="handled")
                 continue
         if triage is None and SUPERSEDED_OR_PASSED_PREFIX.search(op.get("title") or ""):
             note = "Automatically marked done: superseded or event window passed."
             actions.append({"kind": "operation", "id": op["latest"], "title": op["title"], "reason": "superseded_or_window_passed", "note": note})
             if apply:
-                reports.triage(op["latest"], "absorb", note=note)
+                reports.triage(op["latest"], "absorb", note=note, reason="obsolete")
 
     return {"applied": apply, "count": len(actions), "actions": actions}
 

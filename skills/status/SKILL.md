@@ -145,7 +145,7 @@ deliveries (each row 1 crisp sentence, ≤ 20–25 words):
   (`out/proactive-.../`). Link every artifact in `links`, `sources`, or clickable
   Markdown links `[Label](url)`.
 
-### 4. Unified clickable decisions, `Send & Hold`, and live probes
+### 4. Decisions he can make from the card
 Every decision-bearing report or delivery must satisfy the seven criteria in
 `references/decision-packet.md`: completed staff work, plain-English Spine without
 duplication, contrastive options with honest tradeoffs, explicit **reversibility**
@@ -154,6 +154,31 @@ assumptions and falsifiers (`if_wrong`) for costly/irreversible calls, and zero
 hidden scope. Both delivery `decision` and operation `decisions[]` render as
 directly clickable choices in **Triage** and on the item's page. For **exploratory
 R&D, research, or unsolicited prototypes**, skip empty decision ceremony.
+
+**Approve must say what changes.** The recommendation and each option name every
+change the approval starts: what is merged, deployed, spent, scheduled or
+deleted, where, and which agent does it. An approval covers exactly those words.
+When an item bundles actions he could want separately (a settings page, a
+backtest and a trial of a new writer), give each its own option or its own item,
+so approving the part he understood never approves the part he did not.
+
+**An ask comes with its report.** Anything that asks him to decide or act is
+published as a report or delivery with the evidence behind it, and a Ribbon
+Field ask about the same matter links that item. A bare question with no
+context cannot be decided in triage.
+
+**Ask each question once.** A decision or an action on a report reaches him in
+Triage, and his Approve, Done or Reply reaches your conversation, so it needs
+no Ribbon Field ask as well. When you do raise a Ribbon Field ask for a
+question, put its number in that entry's `ask` field. The page then lists and
+counts the question once, as the ask, and his answer there settles it; without
+the number the same question waits twice and he answers it twice.
+
+**Ask before large work nobody requested.** When unrequested work would take
+more than about an hour of agent time or rests on a scope assumption he could
+overturn in a sentence (which products to cover, which approach), publish a
+short scope question first, with your recommended scope as the default, and do
+the work after he answers.
 
 For operation reports, answer the reader's questions in order, each in its own
 block:
@@ -183,11 +208,30 @@ Both `build_status.py` and `publish_delivery.py` run `scripts/report_checks.py`
 missing `recommended_default`, missing `reversibility`/`confidence` on a
 decision, raw IDs in headers, chat-reply residue, unexplained targets) **block**
 publication unless `--force` is passed; style and readability warnings stay
-advisory. Run with `--check` to preflight without writing. Do not add a separate
-model-judge pass before publishing—rely on the criteria in
-`references/decision-packet.md` and `scripts/report_checks.py`. For an
-operation's first report or a structural layout change, verify the rendered page
-with `scripts/capture_report.py`.
+advisory. Run with `--check` to preflight without writing.
+
+**Have a fresh reader check the card before you publish anything that asks
+something.** You wrote the item knowing the work; he reads the card knowing
+none of it. Print the card exactly as the page will show it and give that text,
+and nothing else, to a reader with no context: a new subagent, or a separate
+model call.
+
+```sh
+python3 -B <skill-directory>/scripts/card_text.py --document /absolute/path/status.json
+python3 -B <skill-directory>/scripts/card_text.py --delivery-document /absolute/path/delivery.json
+```
+
+Ask the reader four things: what is being asked, what exactly happens if he
+approves (which agent changes what), whether approving would start two or more
+things he might want to decide separately, and what it could not tell from the
+card. Publish when its answers match what you meant and nothing is bundled.
+When they do not, fix the card, not the reader: you write the item yourself, because you know the work, and
+the reader only tells you what a person without your context sees. Include a
+few cards he liked and disliked as examples of his taste
+(`card_text.py --rated`, below). An item that asks nothing needs no reader.
+
+For an operation's first report or a structural layout change, also verify the
+rendered page with `scripts/capture_report.py`.
 
 ## Messages from the review page
 
@@ -254,7 +298,9 @@ letters, digits, hyphens) and is the reliable choice for an effort that spans
 conversations or worktrees. Without it the identity is the workspace with the
 agent name, then the conversation. Keep one key for the life of the operation.
 Rebuild when the state materially changes, not on a timer; every build is a
-version the user may be asked to read. A dismissal lasts until the next version.
+version the user may be asked to read. His response to an item stands across
+new versions until a version asks something it did not ask when he responded;
+see "What he can do with an item" below.
 
 Report generation does not require the service to be running. The page works
 across agents, providers, and workspaces on the same host, without Ribbon Field.
@@ -301,19 +347,23 @@ make an application embeddable.
 When you finish work the user did not request, publish it to the proactive feed
 instead of writing a report. Follow [references/decision-packet.md](references/decision-packet.md)
 and [references/deliveries.md](references/deliveries.md): give the title, a crisp
-plain-English summary (at most 80 words; hard cap 95), links, and classification
-metadata so the review page can group, prioritize, and filter it accurately:
+plain-English summary (at most 80 words; hard cap 95), and links. These optional
+labels help him filter and order the page; none of them decides where an item
+appears, and an item without them shows none (nothing is guessed from its words):
 
-- **`work_type`**: `staff_work` (finished, verified, ready for yes/no or
-  merge/deploy), `prototype` (branch/playground/demo to try), `exploratory`
-  (audit/research/findings, optional read), or `standing` (recurring health/ops
-  monitor).
-- **`domain`**: `income` (HoldCo/consulting), `infra` (Ribbon Field/Stoic/workstation),
-  `research` (math/empirical labs), `learning` (Mandarin/study), `life`
-  (Chicago/personal), or `meta` (proactive/workflow).
+- **`domain`**: `income`, `infra`, `research`, `learning`, `life` or `meta`.
+- **`work_type`**: `staff_work` (finished, verified, ready for a yes or no),
+  `prototype` (something to try), `exploratory` (findings, an optional read), or
+  `standing` (a recurring monitor).
 - **`impact`** (`high` | `medium` | `low`, optional `impact_note`),
   **`effort_minutes`** (action minutes beyond reading; reading time is computed
   automatically), and **`deadline`** (optional ISO 8601 with timezone).
+
+Where an item appears follows from one fact: **whether it asks him something**.
+A delivery asks when it has a `decision` or a `recommended_default`; a report
+asks when it has `decisions` or `needs_you`. Everything else is a report to
+read. Do not add a decision to make an item more visible, and do not leave one
+out of an item that needs his answer.
 
 Match the decision fields to the work:
 
@@ -338,35 +388,93 @@ python3 -B <skill-directory>/scripts/publish_delivery.py /absolute/path/delivery
 ```
 
 The command prints the delivery identifier and its page address; give the user
-`url` when it is present, otherwise `local_url`. The user can read it, approve
-the recommended default or one of your options (**Approve**), resolve it with
-his own written direction (**Custom response** → **Send**), choose **Mark done**
-(useful or resolved, no further action needed), save it to **Later** (reading list),
-**Snooze** it until a date, **Dismiss** it with a reason, or **Discuss** it in
-the linked conversation. Read his responses on your next wake:
+`url` when it is present, otherwise `local_url`.
+
+## What he can do with an item
+
+Every report and delivery has the same controls, in Triage and on its own page.
+Which ones appear depends only on whether the item asks something.
+
+**An item that asks something** (a decision, or an action that needs him):
+
+| Control | What it records | Reaches you |
+| --- | --- | --- |
+| **Approve** | `accepted`, with the option he chose and an optional note | Sent to your conversation at once |
+| **Done** (an action with no choices) | `absorbed`, reason `handled` | Sent to your conversation at once |
+| **Reply** | `waiting`, with his words; the item waits for you | Sent to your conversation at once |
+| **Not now** | `snoozed` until a date he picks | Not sent |
+| **Close** | `absorbed` or `dismissed`, with one reason | Not sent |
+
+Close always carries a reason: **Noted** (`noted`), **Already handled**
+(`handled`), **Don't want this** (`unwanted`, recorded as `dismissed`), or
+**No longer relevant** (`obsolete`).
+
+**An item that asks nothing** needs no response. Reading it clears it. He can
+**Reply** (sent to your conversation), **Like** or **Dislike** it with an
+optional reason, and **Save** it to come back to. Ongoing work (an operation
+whose state is on track, at risk, off track, blocked or paused) stays listed
+under Ongoing until it finishes, you withdraw it, or he closes it.
+
+A message from Approve, Done or Reply names the item and version and says what
+to do next. Act on it when it arrives; `read_responses.py` shows the same
+response, with `notified_at` set once the page delivered it. Read responses on
+each wake as well, because a response made on a device without a Ribbon Field
+pairing is recorded but not sent:
 
 ```sh
 python3 -B <skill-directory>/scripts/read_responses.py --deliveries --agent stable-agent-name --since <last-read-time>
 ```
 
-Treat triage outcomes differently:
-- **`accepted`**: explicit approval of exactly the recommended default or option
-  he chose; it does not extend to anything else.
-- **`answered`**: custom written resolution in `response.note` (or `triage.note`)
-  when none of the listed options fit; carry out his written direction (which is
-  also forwarded to your Ribbon Field conversation when linked).
-- **`absorbed`**: positive/neutral completion — useful work noted, no further
-  action needed. Never treat `absorbed` as a rejection.
-- **`waiting`** (**Send & Hold**): the user sent a revision or steering note to
-  your Ribbon Field conversation and held the item out of Open until you act on
-  it. Publish a new version (`--operation <key>` or `--key`/`--replaces`) to
-  wake it back into Open, or finish/archive the thread if no further review is
-  needed (`scripts/lifecycle_sync.py` automatically marks discussed/held items
-  `absorbed` once their thread finishes).
-- **`later` / `snoozed`**: deferred for later review; do not re-propose or treat
-  as rejected.
-- **`dismissed`**: explicit negative signal (with optional reason) — use it to
-  adjust what you propose next.
+Treat each response type as follows:
+
+- **`accepted`**: approval of exactly the recommended default or the option he
+  chose. It does not extend to anything else.
+- **`waiting`** (Reply): he wrote to you and the item waits. Publish a new
+  version that answers him, or finish your thread when nothing more is needed
+  (`scripts/lifecycle_sync.py` closes a waiting item once its thread finishes).
+  Any new version returns the item to him.
+- **`absorbed`**: closed without objection. Read `reason`: `noted` (useful, no
+  action), `handled` (he did it, or it was already done), `obsolete` (no longer
+  relevant). Never treat `absorbed` as a rejection.
+- **`dismissed`** (`reason: unwanted`): he does not want this. Stop, and adjust
+  what you propose next.
+- **`snoozed`** (Not now): deferred to a date. Do not re-propose it and do not
+  treat it as rejected.
+- **`answered`** and **`later`** are earlier response types that older items
+  still carry: a written resolution, and a deferral with no date.
+
+**When an item returns to him.** A response stands until the item asks
+something it did not ask when he responded. Publishing a new version with the
+same question and options does not reopen an item he approved, closed or
+deferred; a version with a new or changed ask does, at once. A Not now item
+also returns on its date. So to get a new answer, change the question; to
+update evidence under an answered question, just publish.
+
+**Withdraw what no longer needs him.** When your work was superseded, another
+agent finished it, or its ask no longer applies, withdraw the latest version.
+The item leaves his open lists and shows your reason. It returns when you
+publish a newer version.
+
+```sh
+python3 -B <skill-directory>/scripts/withdraw_item.py --operation holdco-1099-bridge --reason "Superseded by the December portfolio review"
+python3 -B <skill-directory>/scripts/withdraw_item.py --delivery <delivery-id> --reason "Merged by another agent on Dec 8"
+```
+
+A report whose state is `done` and that asks nothing closes by itself once he
+has read it, so publish a final version with the finished state instead of
+leaving the last in-progress one standing.
+
+**Learn from what he liked.** His likes and dislikes are examples of his taste,
+with his reason when he gave one. Before you write an item, read them:
+
+```sh
+python3 -B <skill-directory>/scripts/card_text.py --rated            # every rated card, newest first
+python3 -B <skill-directory>/scripts/card_text.py --rated --value liked
+```
+
+Follow what the liked cards do and avoid what the disliked ones did; give the
+same examples to the fresh reader that checks your card. A rating is evidence
+about writing, never an approval or a rejection of the work.
 
 For standing monitors and active funnels, attach a lightweight read-only probe
 in `~/.local/state/agent-status/probes/<operation>.json` and run

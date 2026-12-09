@@ -21,14 +21,20 @@ import tempfile
 import interactive_documents
 from status_fields import validate_fields, validate_values
 from triage_metadata import (
+    CLOSE_REASONS,
     METADATA_FIELDS,
     OPERATION_TRIAGE_ACTIONS,
     STRUCTURED_BRIEF_FIELDS,
+    TRIAGE_TYPES,
+    ask_fingerprint,
     enrich_operation,
     extract_primary_decision,
     extract_surprisal_diff,
-    is_snooze_active,
     parse_timestamp,
+    place_item,
+    report_ask,
+    saved_from_later,
+    standing_response,
 )
 
 class StatusError(ValueError):
@@ -104,8 +110,12 @@ def operation_identity(manifest):
 
 class StatusReports:
     def __init__(self, root=None):
+        from item_marks import ItemMarks, Withdrawals      # that module builds on this one
+
         self.root = Path(root) if root is not None else Path(os.environ.get(
             "AGENT_STATUS_INBOX", Path.home() / ".local/state/agent-status/inbox")).expanduser()
+        self.marks, self.withdrawals = ItemMarks(self.root), Withdrawals(self.root)
+        self._asks = {}                                    # a version never changes, so what it asks is read once
 
     def _directory(self, identifier):
         if not isinstance(identifier, str) or not IDENTIFIER.fullmatch(identifier):
@@ -153,8 +163,7 @@ class StatusReports:
             return None
         try:
             record = json.loads(self._read(path, 16384))
-            if (not isinstance(record, dict)
-                    or record.get("type") not in {"accepted", "answered", "absorbed", "later", "snoozed", "dismissed", "waiting"}
+            if (not isinstance(record, dict) or record.get("type") not in TRIAGE_TYPES
                     or not isinstance(record.get("version"), str) or not IDENTIFIER.fullmatch(record["version"])):
                 raise ValueError("Invalid operation triage")
             moment(record["at"])
@@ -162,28 +171,36 @@ class StatusReports:
                 moment(record["snooze_until"])
             elif record.get("snooze_until") is not None:
                 raise ValueError("Unexpected snooze_until")
-            note = record.get("note")
-            if note is not None and not isinstance(note, str):
-                raise ValueError("Invalid triage note")
-            choice = record.get("choice")
-            if choice is not None and not isinstance(choice, str):
-                raise ValueError("Invalid triage choice")
-            return {"type": record["type"], "at": record["at"], "version": record["version"],
-                    "choice": choice, "snooze_until": record.get("snooze_until"), "note": note}
+            for field in ("note", "choice", "reason", "ask", "notified_at"):
+                if record.get(field) is not None and not isinstance(record[field], str):
+                    raise ValueError("Invalid triage " + field)
+            if record.get("reason") is not None and record["reason"] not in CLOSE_REASONS:
+                raise ValueError("Invalid triage reason")
+            result = {"type": record["type"], "at": record["at"], "version": record["version"],
+                      "choice": record.get("choice"), "snooze_until": record.get("snooze_until"), "note": record.get("note"),
+                      "reason": record.get("reason"), "notified_at": record.get("notified_at")}
+            # What the report asked when he responded. A record from before this was kept reads it from that version.
+            result["asked"] = record["ask"] if "ask" in record else self._ask(record["version"])[1]
+            return result
         except (ValueError, KeyError, TypeError, AttributeError):
             return None
 
+    def _ask(self, identifier):
+        """(what one version asks, its fingerprint); both None when it asks nothing or is no longer retained."""
+        if identifier not in self._asks:
+            ask = report_ask(self._raw_document(identifier))
+            self._asks[identifier] = (ask, ask_fingerprint(ask))
+        return self._asks[identifier]
+
     def _effective_triage(self, operation_id, latest, *, now=None):
-        triage = self._raw_triage(operation_id)
-        if triage is not None:
-            if triage["type"] != "later" and triage["version"] != latest["id"]:
-                triage = None
-            elif triage["type"] == "snoozed" and not is_snooze_active(triage, now=now):
-                triage = None
+        """(standing response or None, the stored record) for an operation; see triage_metadata.standing_response."""
+        raw = self._raw_triage(operation_id)
+        triage = standing_response(raw, latest=latest["id"], ask=self._ask(latest["id"])[1],
+                                   asked=raw["asked"] if raw else None, now=now)
         if triage is None and latest["dismissed_at"]:
-            triage = {"type": "dismissed", "at": latest["dismissed_at"], "version": latest["id"],
-                      "snooze_until": None, "note": None}
-        return triage
+            triage = {"type": "dismissed", "at": latest["dismissed_at"], "version": latest["id"], "choice": None,
+                      "snooze_until": None, "note": None, "reason": None, "notified_at": None, "asked": None}
+        return triage, raw
 
     def _raw_document(self, identifier):
         """Read report.json quickly without full schema validation for legacy timing enrichment."""
@@ -206,17 +223,34 @@ class StatusReports:
         operations = []
         for identifier, versions in groups.items():
             latest, opened = versions[0], self._opened(identifier)
-            triage = self._effective_triage(identifier, latest, now=now)
+            ask, fingerprint = self._ask(latest["id"])
+            triage, raw = self._effective_triage(identifier, latest, now=now)
             dismissed_at = latest["dismissed_at"] or (triage["at"] if triage and triage["type"] == "dismissed" else None)
+            unread = opened.get("opened_report") != latest["id"]
+            state = latest.get("state") if isinstance(latest.get("state"), str) else None
+            withdrawn = self.withdrawals.read("operation", identifier, latest["id"])
+            marks = self.marks.read("operation", identifier)
+            place = place_item(kind="operation", asks=ask is not None, response=triage, latest=latest["id"],
+                               unread=unread, state=state, withdrawn=bool(withdrawn))
+            asked_since = None
+            if place == "needs_response":          # how long this same ask has stood, across the versions that repeat it
+                asked_since = latest["received_at"]
+                for version in versions[1:]:
+                    if self._ask(version["id"])[1] != fingerprint:
+                        break
+                    asked_since = version["received_at"]
             base_op = {
                 "id": identifier, "title": latest["title"], "subject": latest["subject"], "summary": latest["summary"],
                 "origin": latest["origin"], "latest": latest["id"], "generated_at": latest["generated_at"],
                 "received_at": latest["received_at"], "dismissed_at": dismissed_at, "triage": triage,
                 "response_field_count": latest.get("response_field_count") or 0, "interactive": latest["interactive"],
-                "state": latest.get("state") if isinstance(latest.get("state"), str) else None,
+                "state": state,
                 "decision_count": latest.get("decision_count") if type(latest.get("decision_count")) is int else 0,
                 "needs_you_count": latest.get("needs_you_count") if type(latest.get("needs_you_count")) is int else 0,
-                "unread": opened.get("opened_report") != latest["id"], "opened_at": opened.get("opened_at"),
+                "unread": unread, "opened_at": opened.get("opened_at"),
+                "asks": ask is not None, "ask": ask, "ask_fingerprint": fingerprint, "asked_since": asked_since,
+                "place": place, "withdrawn": withdrawn, "rating": marks["rating"],
+                "saved_at": marks["saved_at"] or saved_from_later(raw, fingerprint),
                 "threads": sorted({version["origin"].get("thread_id") for version in versions} - {None}),
                 "versions": [{"id": version["id"], "title": version["title"], "generated_at": version["generated_at"],
                               "received_at": version["received_at"], "dismissed_at": version["dismissed_at"]}
@@ -371,7 +405,8 @@ class StatusReports:
         if dismissed:
             now = datetime.now(timezone.utc).isoformat()
             write_json(destination, {"dismissed_at": now})
-            write_json(triage_path, {"type": "dismissed", "at": now, "version": identifier, "snooze_until": None, "note": None})
+            write_json(triage_path, {"type": "dismissed", "at": now, "version": identifier, "snooze_until": None, "note": None,
+                                     "ask": self._ask(identifier)[1]})
         else:
             destination.unlink(missing_ok=True)
             existing = self._raw_triage(manifest["operation_id"])
@@ -379,36 +414,48 @@ class StatusReports:
                 triage_path.unlink(missing_ok=True)
         return self._manifest(identifier)
 
-    def triage(self, identifier, action, *, choice=None, snooze_until=None, note=None):
-        """Record unified triage state (accept, answer, absorb, later, snooze, dismiss, hold, reopen) on an operation's latest version."""
-        if action not in OPERATION_TRIAGE_ACTIONS:
-            raise StatusError("Choose accept, answer, absorb, later, snooze, dismiss, hold, or reopen.")
-        if note is not None and (not isinstance(note, str) or len(note) > 4000):
-            raise StatusError("A note is text of at most 4000 characters.")
-        note = note.strip() or None if note else None
-        if action == "answer" and not note:
-            raise StatusError("Write a response before sending.")
-        if action != "accept" and choice is not None:
-            raise StatusError("A choice applies only when accepting.")
-        if action == "snooze":
-            try:
-                parsed = parse_timestamp(snooze_until, "snooze_until")
-            except ValueError as error:
-                raise StatusError("Snooze requires a timezone-aware ISO 8601 wake time.") from error
-            snooze_until = parsed.isoformat()
-        elif snooze_until is not None:
-            raise StatusError("snooze_until applies only when snoozing.")
-        # Accept either the latest report ID or the operation ID.
+    def _latest_operation(self, identifier):
+        """The operation an identifier names: the operation itself, or the report that is its latest version."""
         try:
             manifest = self._manifest(identifier)
             operation = self.operation(manifest["operation_id"])
             if operation["latest"] != identifier:
-                raise ResponseConflict("A newer version of this report has arrived. Open the latest version before triaging.")
+                raise ResponseConflict("A newer version of this report has arrived. Open the latest version before responding.")
         except StatusError as report_error:
             try:
                 operation = self.operation(identifier)
             except StatusError:
                 raise report_error
+        return operation
+
+    def triage(self, identifier, action, *, choice=None, snooze_until=None, note=None, reason=None):
+        """Record the owner's response on an operation's latest version.
+
+        accept approves a listed option; hold is a written reply that waits for
+        the agent; snooze is "Not now" until a time; absorb and dismiss close the
+        item, with the reason he gave; reopen removes the response. answer and
+        later remain for earlier callers.
+        """
+        if action not in OPERATION_TRIAGE_ACTIONS:
+            raise StatusError("Choose accept, answer, absorb, later, snooze, dismiss, hold, or reopen.")
+        if note is not None and (not isinstance(note, str) or len(note) > 4000):
+            raise StatusError("A note is text of at most 4000 characters.")
+        note = note.strip() or None if note else None
+        if action in {"answer", "hold"} and not note:
+            raise StatusError("Write a reply before sending.")
+        if action != "accept" and choice is not None:
+            raise StatusError("A choice applies only when accepting.")
+        if reason is not None and (action not in {"absorb", "dismiss"} or reason not in CLOSE_REASONS):
+            raise StatusError("A reason applies when closing: " + ", ".join(sorted(CLOSE_REASONS)) + ".")
+        if action == "snooze":
+            try:
+                parsed = parse_timestamp(snooze_until, "snooze_until")
+            except ValueError as error:
+                raise StatusError("Not now requires a timezone-aware ISO 8601 return time.") from error
+            snooze_until = parsed.isoformat()
+        elif snooze_until is not None:
+            raise StatusError("snooze_until applies only to Not now.")
+        operation = self._latest_operation(identifier)     # either the latest report ID or the operation ID
         latest_id = operation["latest"]
         if action == "accept":
             doc = self._raw_document(latest_id) or {}
@@ -428,16 +475,62 @@ class StatusReports:
         triage_path = triage_dir / (operation["id"] + ".json")
         dismiss_path = self.root / "dismissed" / (latest_id + ".json")
         now = datetime.now(timezone.utc).isoformat()
+        record = {"at": now, "version": latest_id, "choice": None, "snooze_until": None, "note": note,
+                  "reason": reason, "ask": self._ask(latest_id)[1]}
         if action == "reopen":
             dismiss_path.unlink(missing_ok=True)
             triage_path.unlink(missing_ok=True)
         elif action == "dismiss":
             write_json(dismiss_path, {"dismissed_at": now})
-            write_json(triage_path, {"type": "dismissed", "at": now, "version": latest_id, "choice": None, "snooze_until": None, "note": note})
+            write_json(triage_path, {**record, "type": "dismissed"})
         else:
             dismiss_path.unlink(missing_ok=True)
             triage_type = {"accept": "accepted", "answer": "answered", "absorb": "absorbed", "later": "later", "snooze": "snoozed", "hold": "waiting"}[action]
-            write_json(triage_path, {"type": triage_type, "at": now, "version": latest_id,
-                                     "choice": choice if action == "accept" else None,
-                                     "snooze_until": snooze_until if action == "snooze" else None, "note": note})
+            write_json(triage_path, {**record, "type": triage_type, "choice": choice if action == "accept" else None,
+                                     "snooze_until": snooze_until if action == "snooze" else None})
+        return self.operation(operation["id"])
+
+    def notified(self, identifier):
+        """Record that the owner's standing response was delivered to the agent's conversation."""
+        operation = self._latest_operation(identifier)
+        path = self.root / "operation-triage" / (operation["id"] + ".json")
+        try:
+            record = json.loads(self._read(path, 16384))
+        except (StatusError, ValueError) as error:
+            raise StatusError("This report has no response to deliver.") from error
+        if not isinstance(record, dict) or record.get("version") != operation["latest"] or record.get("type") not in {"accepted", "answered", "waiting", "absorbed"}:
+            raise StatusError("This report has no response to deliver.")
+        write_json(path, {**record, "notified_at": datetime.now(timezone.utc).isoformat()})
+        return self.operation(operation["id"])
+
+    def mark(self, identifier, *, rating=None, clear_rating=False, saved=None, note=None):
+        """Like, dislike or save an operation. A mark never changes where the operation stands."""
+        try:
+            operation = self.operation(self._manifest(identifier)["operation_id"])
+        except StatusError:
+            operation = self.operation(identifier)
+        if rating is not None or clear_rating:
+            self.marks.rate("operation", operation["id"], None if clear_rating else rating, version=operation["latest"], note=note)
+        if saved is not None:
+            self.marks.save("operation", operation["id"], saved)
+        return self.operation(operation["id"])
+
+    def _named_operation(self, identifier):
+        """The operation a report identifier or an operation identifier names."""
+        try:
+            return self.operation(self._manifest(identifier)["operation_id"])
+        except StatusError:
+            return self.operation(identifier)
+
+    def withdraw(self, identifier, reason, *, agent=None, thread_id=None):
+        """An agent takes back the latest version of its own operation report."""
+        operation = self._named_operation(identifier)
+        self.withdrawals.withdraw("operation", operation["id"], version=operation["latest"], reason=reason,
+                                  agent=agent, thread_id=thread_id)
+        return self.operation(operation["id"])
+
+    def withdraw_restore(self, identifier):
+        """Take back a withdrawal; the report stands where it stood before."""
+        operation = self._named_operation(identifier)
+        self.withdrawals.restore("operation", operation["id"])
         return self.operation(operation["id"])

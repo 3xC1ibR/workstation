@@ -379,3 +379,14 @@ button.primary:disabled { background: color-mix(in srgb, var(--action) var(--dis
 .pairing-actions { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2); }
 .ribbon-pairing .pairing-actions :is(button, a) { min-height: var(--touch-height); }
 .ribbon-pairing .failure-text { overflow-wrap: anywhere; }
+
+/* Response vocabulary (2026-12-08): the line that says what reaches the agent, the actions that need him, the
+   note inside a menu, and the marks. Shared by the review page and the pages of a report and a delivery. */
+.response-caption { color: var(--ink-tertiary); font-size: var(--meta); line-height: var(--leading-18); }
+.needs-list { display: grid; gap: var(--space-1); margin: 0; padding-inline-start: var(--gap-20); font-size: var(--reading); line-height: var(--leading-24); }
+.menu-note { max-width: var(--phrase-cell-width); margin: 0; padding: var(--space-1) var(--space-3) var(--space-2); color: var(--ink-tertiary); font-size: var(--meta); line-height: var(--leading-18); white-space: normal; }
+.item-marks { display: flex; align-items: center; gap: var(--space-1); }
+.mark-toggle[aria-pressed="true"] { background: var(--surface-quiet); color: var(--ink); font-weight: var(--weight-strong); }
+.response-status { display: flex; flex-wrap: wrap; align-items: baseline; gap: var(--space-1) var(--space-2); }
+.response-status .status-detail { color: var(--ink-tertiary); font-size: var(--meta); }
+.response-choice { overflow-wrap: anywhere; }

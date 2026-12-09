@@ -42,7 +42,7 @@ ASSETS = Path(__file__).resolve().parents[1] / "assets"
 SERVICE = "workstation-status"
 LABEL = "com.workstation.status"
 DEFAULT_PORT = 8766
-VERSION = 8
+VERSION = 9
 FEEDBACK_ORIGIN = "https://rs-macbook-pro.tailffa31c.ts.net:8447"
 FEEDBACK_SCRIPT = (f'<script src="{FEEDBACK_ORIGIN}/sdk/feedback.js" data-application="status" defer></script>').encode("utf-8")
 PAGE_CSP = (f"default-src 'none'; script-src 'self' {FEEDBACK_ORIGIN}; style-src 'self' {FEEDBACK_ORIGIN}; connect-src 'self'; img-src data:; "
@@ -57,9 +57,11 @@ FILES = {"/preferences.js": "text/javascript", "/preferences.css": "text/css",
 DOCUMENT_HELPER = "/document_bridge.js"            # loaded by sandboxed documents, whose origin is opaque
 POSTS = {"/api/preferences": ({"action", "revision"}, {"id", "fields"}, 24 * 1024),
          "/api/dismiss": ({"id", "dismissed"}, set(), 4096),
-         "/api/operation-triage": ({"id", "action"}, {"choice", "snooze_until", "note"}, 8192),
+         "/api/operation-triage": ({"id", "action"}, {"choice", "snooze_until", "note", "reason"}, 8192),
          "/api/responses": ({"id", "revision", "values"}, set(), 4 * 1024 * 1024),
-         "/api/delivery-response": ({"id", "action"}, {"choice", "note", "snooze_until"}, 16 * 1024),
+         "/api/delivery-response": ({"id", "action"}, {"choice", "note", "snooze_until", "reason"}, 16 * 1024),
+         "/api/response-receipt": ({"kind", "id"}, set(), 4096),
+         "/api/item-mark": ({"kind", "id"}, {"rating", "saved", "note"}, 8192),
          "/api/document-state": ({"kind", "id", "state"}, set(), 80 * 1024),
          "/api/events": ({"type"}, {"view", "item_kind", "item", "action", "narrow"}, 4096),
          "/api/ask-resolution": ({"id", "body"}, {"snooze"}, 512 * 1024),
@@ -259,7 +261,12 @@ def make_server(root, port=DEFAULT_PORT, *, public_url=None, ask_reader=None, as
             return public[0] + interactive["address"] if self.remote() else None
 
         def send_interactive_document(self, content):
-            """Agent-built HTML: always under the sandbox policy, so it never has this origin, in a frame or in a tab."""
+            """Agent-built HTML: always under the sandbox policy, so it never has this origin, in a frame or in a tab.
+
+            A document that does not load the bridge itself is given it, so its frame is as tall as its content
+            whether or not its author remembered the script.
+            """
+            content = interactive_documents.with_bridge(content)
             self.send(200, content.encode("utf-8"), "text/html", policy=interactive_documents.DOCUMENT_POLICY, framing="SAMEORIGIN")
 
         def with_replies(self, listing):
@@ -339,9 +346,10 @@ def make_server(root, port=DEFAULT_PORT, *, public_url=None, ask_reader=None, as
             base, operation = self.base(), reports.operation(manifest["operation_id"])
             fields, interactive = document.get("response_fields"), manifest["interactive"]
             latest = operation["latest"] == identifier
+            # `item` is the operation as the review list gives it, so this page responds with the same controls.
             configuration = {"report": identifier, "operation": operation["id"], "latest": latest,
-                             "dismissed": bool(manifest["dismissed_at"]), "triage": operation["triage"],
-                             "primary_decision": operation.get("primary_decision"),
+                             "item": {**{key: value for key, value in operation.items() if key != "versions"},
+                                      "kind": "operation", "version_count": len(operation["versions"])} if latest else None,
                              "public_url": self.public_url()}
             try:
                 session = self.conversation("report", identifier)
@@ -599,9 +607,38 @@ def make_server(root, port=DEFAULT_PORT, *, public_url=None, ask_reader=None, as
                     self.send(200, reports.dismiss(body["id"], body["dismissed"]))
                 elif path == "/api/operation-triage":
                     operation = reports.triage(body["id"], body["action"], choice=body.get("choice"),
-                                               snooze_until=body.get("snooze_until"), note=body.get("note"))
+                                               snooze_until=body.get("snooze_until"), note=body.get("note"),
+                                               reason=body.get("reason"))
                     usage.record("response", item_kind="operation", item=operation["latest"], action=body["action"], remote=self.remote())
                     self.send(200, operation)
+                elif path == "/api/response-receipt":
+                    # The page reports that it delivered the standing response to the agent's conversation.
+                    if body["kind"] == "delivery":
+                        record = deliveries.notified(body["id"])
+                        record.pop("document_state")
+                    elif body["kind"] == "report":
+                        record = reports.notified(body["id"])
+                    else:
+                        raise ValueError("A receipt names a report or a delivery.")
+                    self.send(200, record)
+                elif path == "/api/item-mark":
+                    rating, saved = body.get("rating"), body.get("saved")
+                    if rating not in (None, "liked", "disliked", "none") or (rating is None and saved is None):
+                        raise ValueError("Mark an item liked, disliked or none, or saved true or false.")
+                    marks = {"rating": None if rating in (None, "none") else rating, "clear_rating": rating == "none",
+                             "saved": saved, "note": body.get("note")}
+                    if body["kind"] == "delivery":
+                        record = deliveries.mark(body["id"], **marks)
+                        record.pop("document_state")
+                        item_kind, item = "delivery", record["id"]
+                    elif body["kind"] == "report":
+                        record = reports.mark(body["id"], **marks)
+                        item_kind, item = "operation", record["latest"]
+                    else:
+                        raise ValueError("A mark belongs to a report or a delivery.")
+                    action = {"liked": "liked", "disliked": "disliked", "none": "rating_cleared"}.get(rating) or ("saved" if saved else "unsaved")
+                    usage.record("mark", item_kind=item_kind, item=item, action=action, remote=self.remote())
+                    self.send(200, record)
                 elif path == "/api/ask-reply":
                     if not self.local_forwarding():
                         raise PermissionError("On another device, replies require this browser's Ribbon Field pairing.")
@@ -621,7 +658,7 @@ def make_server(root, port=DEFAULT_PORT, *, public_url=None, ask_reader=None, as
                     self.send(200, result)
                 elif path == "/api/delivery-response":
                     record = deliveries.respond(body["id"], body["action"], choice=body.get("choice"), note=body.get("note"),
-                                                snooze_until=body.get("snooze_until"))
+                                                snooze_until=body.get("snooze_until"), reason=body.get("reason"))
                     if body["action"] != "read":
                         usage.record("response", item_kind="delivery", item=body["id"], action=body["action"], remote=self.remote())
                     record.pop("document_state")

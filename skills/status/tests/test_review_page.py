@@ -36,6 +36,7 @@ PUBLIC = "https://machine.example.ts.net/status"
 RELAY = {"Host": "machine.example.ts.net", "Origin": "https://machine.example.ts.net"}
 SANDBOX = "allow-scripts allow-forms allow-modals allow-popups allow-downloads"
 INTERACTIVE = "<!doctype html><title>Plan</title><h1 id=agent-heading>Plan</h1><script>window.agentCode = 1</script>"
+BRIDGE = '<script src="../../document_bridge.js"></script>'       # added when served, to a document that does not load it
 
 
 def report(summary="First version", **fields):
@@ -140,14 +141,18 @@ class OperationTests(Workspace):
         (self.root / "operation-state" / (operation["id"] + ".json")).write_text("not json")
         self.assertTrue(self.reports.operations()["operations"][0]["unread"])
 
-    def test_dismissal_hides_an_operation_only_until_its_next_version(self):
+    def test_a_dismissal_stands_until_a_version_asks_something_new(self):
         first = self.register(report("First"), agent="operator")
         self.reports.dismiss(first, True)
         self.assertTrue(self.reports.operations()["operations"][0]["dismissed_at"])
         self.register(report("Second"), agent="operator")
         operation = self.reports.operations()["operations"][0]
-        self.assertIsNone(operation["dismissed_at"])
+        self.assertTrue(operation["dismissed_at"])                                   # the same report again: his closure stands
+        self.assertEqual((operation["triage"]["type"], operation["triage"]["version"], operation["place"]), ("dismissed", first, "closed"))
         self.assertEqual([bool(version["dismissed_at"]) for version in operation["versions"]], [False, True])
+        self.register(report("Third", needs_you=[{"action": "Approve the budget"}]), agent="operator")
+        operation = self.reports.operations()["operations"][0]
+        self.assertEqual((operation["dismissed_at"], operation["triage"], operation["place"]), (None, None, "needs_response"))
 
     def test_served_report_shows_history_and_older_version_notice(self):
         first = self.register(report("First"), agent="operator")
@@ -372,13 +377,14 @@ class DeliveryVersionTests(Workspace):
             "history": [{"action": "read", "at": at}, {"action": "accept", "choice": "recommended_default", "note": None, "at": at}]}))
         before = self.deliveries.record(first)
         self.assertEqual((before["unread"], before["status"], before["response"]["version"], before["read_version"]), (False, "accepted", first, first))
-        second = self.publish(delivery(summary="Corrected.", decision={"question": "Merge it?", "options": ["Wait a week"]}), replaces=first, thread_id="thread-1")
-        self.assertEqual(self.publish(delivery(summary="Corrected.", decision={"question": "Merge it?", "options": ["Wait a week"]}), replaces=first, thread_id="thread-1"), second)
+        second = self.publish(delivery(summary="Corrected."), replaces=first, thread_id="thread-1")      # the same question and choices
+        self.assertEqual(self.publish(delivery(summary="Corrected."), replaces=first, thread_id="thread-1"), second)
         record = self.deliveries.list()["deliveries"][0]
         self.assertEqual(len(self.deliveries.list()["deliveries"]), 1)
         self.assertEqual((record["id"], record["series"], record["version_count"]), (second, first, 2))
         self.assertTrue(record["unread"])                                            # a newer version than the one he read
         self.assertEqual((record["status"], record["response"]["version"], record["response_version_number"], record["number"]), ("accepted", first, 1, 2))
+        self.assertEqual(record["place"], "closed")                                  # it asks nothing new, so his approval stands
         third = self.publish(delivery(summary="Corrected again."), replaces=second)   # naming any version continues the same series
         self.assertEqual(self.deliveries.record(third)["series"], first)
         self.assertEqual(self.deliveries.record(first)["id"], third)                  # the delivery's identifier names it as it now stands
@@ -408,8 +414,8 @@ class DeliveryVersionTests(Workspace):
         self.assertIn("You are reading version 1 of 2", earlier)
         self.assertIn(f'href="/deliveries/{second}">Open the latest version', earlier)
         self.assertIn(f'src="/deliveries/{first}/interactive"', earlier)             # an earlier version keeps its own retained files
-        self.assertEqual(self.request(f"/deliveries/{first}/interactive")[2].decode(), INTERACTIVE)
-        self.assertEqual(self.request(f"/deliveries/{second}/interactive")[2].decode(), INTERACTIVE + "<p>second</p>")
+        self.assertEqual(self.request(f"/deliveries/{first}/interactive")[2].decode(), INTERACTIVE + BRIDGE)
+        self.assertEqual(self.request(f"/deliveries/{second}/interactive")[2].decode(), INTERACTIVE + "<p>second</p>" + BRIDGE)
         attachment = self.request(f"/deliveries/{first}/attachments/0")[2].decode()
         self.assertIn("First notes.", attachment)
         self.assertIn(f'<a class="back-link" href="/deliveries/{first}?version={first}">', attachment)      # back to the version it belongs to
@@ -436,10 +442,10 @@ class DeliveryVersionTests(Workspace):
             self.deliveries.respond(series, "dismiss")                               # a response names the version it answers
         with self.assertRaises(StatusError):
             self.deliveries.respond(second, "accept", choice="Hold for changes")      # choices are those of the version answered
-        stale = self.deliveries.record(second)
-        self.assertEqual((stale["status"], stale["unread"], stale["response"]["version"], stale["response_version_number"]), ("accepted", True, first, 1))
+        stale = self.deliveries.record(second)                  # the second version asks something else, so his answer to the first no longer stands
+        self.assertEqual((stale["status"], stale["unread"], stale["response"], stale["place"]), ("new", True, None, "needs_response"))
         self.assertFalse(self.deliveries.respond(second, "read")["unread"])
-        self.assertEqual(self.deliveries.record(second)["response"]["choice"], "Hold for changes")       # reading keeps his response
+        self.assertEqual((self.deliveries.record(second)["status"], self.deliveries.record(second)["place"]), ("read", "needs_response"))
         self.assertIsNone(self.deliveries.respond(second, "reopen")["response"])
         accepted = self.deliveries.respond(second, "accept", choice="Wait a week")
         self.assertEqual((accepted["response"]["version"], accepted["response_version_number"]), (second, 2))
@@ -532,7 +538,7 @@ class InteractiveDocumentTests(Workspace):
                               (f"/status/deliveries/{identifier}/interactive", RELAY), (f"/reports/{report_id}/interactive", RELAY)):
             with self.subTest(path=path, relayed=bool(headers)):
                 status, response, content = self.request(path, headers=headers)
-                self.assertEqual((status, content.decode()), (200, INTERACTIVE))
+                self.assertEqual((status, content.decode()), (200, INTERACTIVE + BRIDGE))      # stored as written, served with the bridge
                 policy = response["Content-Security-Policy"]
                 self.assertEqual(policy, f"sandbox {SANDBOX}; frame-ancestors 'self'")
                 for forbidden in ("allow-same-origin", "allow-top-navigation", "allow-popups-to-escape-sandbox"):

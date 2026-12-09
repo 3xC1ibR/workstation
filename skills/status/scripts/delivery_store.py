@@ -8,6 +8,10 @@ delivery published without either is the only version of its own series. The
 user's responses (read, accepted, dismissed, discussed) belong to the series
 and record the version they were given on. They are stored separately with
 their times, so agents can read them without a running viewer.
+
+A response stands until the delivery asks something it did not ask when he
+responded (triage_metadata.standing_response), so a new version reopens a
+delivery only when its question, its options or its recommendation changed.
 """
 from __future__ import annotations
 
@@ -27,13 +31,18 @@ import interactive_documents
 from report_blocks import CONFIDENCE_LEVELS, REVERSIBILITY_LEVELS
 from status_store import IDENTIFIER, ResponseConflict, StatusError, moment, read_text, write_json
 from triage_metadata import (
+    CLOSE_REASONS,
     DELIVERY_ACTIONS,
     METADATA_FIELDS,
     STRUCTURED_BRIEF_FIELDS,
+    ask_fingerprint,
     compute_delivery_timing,
+    delivery_ask,
     enrich_delivery,
-    is_snooze_active,
     parse_timestamp,
+    place_item,
+    saved_from_later,
+    standing_response,
     validate_metadata,
 )
 
@@ -227,8 +236,11 @@ def publish(document, *, workspace, agent=None, provider=None, thread_id=None, b
 
 class Deliveries:
     def __init__(self, root):
+        from item_marks import ItemMarks, Withdrawals
+
         self.root = Path(root)
         self.states = DocumentStates(root)
+        self.marks, self.withdrawals = ItemMarks(self.root), Withdrawals(self.root)
 
     def _directory(self, identifier):
         if not isinstance(identifier, str) or not IDENTIFIER.fullmatch(identifier):
@@ -335,14 +347,25 @@ class Deliveries:
         series = series_identity(manifest)
         state, latest = self.state(series), versions[0]
         numbers = {version["id"]: len(versions) - index for index, version in enumerate(versions)}
-        response, unread = state["response"], state["read_version"] != latest["id"]
-        # Snoozed items wake when their wake time passes or a newer version arrives; items held for agent changes wake on a newer version.
-        if response and response.get("type") == "snoozed":
-            if response.get("version") != latest["id"] or not is_snooze_active(response):
-                response = None
-        elif response and response.get("type") == "waiting":
-            if response.get("version") != latest["id"]:
-                response = None
+        raw, unread = state["response"], state["read_version"] != latest["id"]
+        ask = delivery_ask(latest)
+        fingerprint = ask_fingerprint(ask)
+        asked = None                                # what the delivery asked on the version he responded to
+        if raw:
+            asked = raw["ask"] if "ask" in raw else next(
+                (ask_fingerprint(delivery_ask(version)) for version in versions if version["id"] == raw.get("version")), None)
+        response = standing_response(raw, latest=latest["id"], ask=fingerprint, asked=asked)
+        withdrawn = self.withdrawals.read("delivery", series, latest["id"])
+        marks = self.marks.read("delivery", series)
+        place = place_item(kind="delivery", asks=ask is not None, response=response, latest=latest["id"],
+                           unread=unread, withdrawn=bool(withdrawn))
+        asked_since = None
+        if place == "needs_response":               # how long this same ask has stood, across the versions that repeat it
+            asked_since = latest["received_at"]
+            for version in versions[1:]:
+                if ask_fingerprint(delivery_ask(version)) != fingerprint:
+                    break
+                asked_since = version["received_at"]
         surprisal_diff = None
         if len(versions) > 1:
             raw_changes = manifest.get("changes") or []
@@ -372,6 +395,9 @@ class Deliveries:
                                                     (version.get("thread") or "").removeprefix("agentcoord://thread/"))
                                      if isinstance(thread, str) and thread}),
                   "surprisal_diff": surprisal_diff,
+                  "asks": ask is not None, "ask": ask, "ask_fingerprint": fingerprint, "asked_since": asked_since,
+                  "place": place, "withdrawn": withdrawn, "rating": marks["rating"],
+                  "saved_at": marks["saved_at"] or saved_from_later(raw, fingerprint),
                   "versions": [{"id": version["id"], "received_at": version["received_at"]} for version in versions],
                   "document_state": self.states.summary(series) if any(version["interactive"] for version in versions) else None}
         return enrich_delivery(record, body=self._body_for_timing(manifest))
@@ -413,13 +439,17 @@ class Deliveries:
             raise StatusError("This attachment is unavailable.")
         return manifest["attachments"][index], read_text(self._directory(identifier) / "attachments" / str(index), ATTACHMENT_LIMIT)
 
-    def respond(self, identifier, action, *, choice=None, note=None, snooze_until=None):
+    def respond(self, identifier, action, *, choice=None, note=None, snooze_until=None, reason=None):
         """Record one user response on the latest version, with its time, and return the updated record.
 
         `identifier` names the version the user was looking at. A response to
         anything but the latest version is refused, so a choice is never
         recorded against content he has not seen; opening an earlier version
         records nothing.
+
+        accept approves the recommended default or a listed option; hold is a
+        written reply that waits for the agent; snooze is "Not now" until a
+        time; absorb and dismiss close the delivery, with the reason he gave.
         """
         manifest = self.manifest(identifier)
         if action not in ACTIONS:
@@ -427,8 +457,8 @@ class Deliveries:
         if note is not None and (not isinstance(note, str) or len(note) > 4000):
             raise StatusError("A note is text of at most 4000 characters.")
         note = note.strip() or None if note else None
-        if action == "answer" and not note:
-            raise StatusError("Write a response before sending.")
+        if action in {"answer", "hold"} and not note:
+            raise StatusError("Write a reply before sending.")
         if action == "accept":
             options = (manifest.get("decision") or {}).get("options", [])
             if choice == RECOMMENDED and not manifest.get("recommended_default"):
@@ -437,13 +467,15 @@ class Deliveries:
                 raise StatusError("Choose the recommended default or one of the delivery's options.")
         elif choice is not None:
             raise StatusError("A choice applies only when accepting.")
+        if reason is not None and (action not in {"absorb", "dismiss"} or reason not in CLOSE_REASONS):
+            raise StatusError("A reason applies when closing: " + ", ".join(sorted(CLOSE_REASONS)) + ".")
         if action == "snooze":
             try:
                 snooze_until = parse_timestamp(snooze_until, "snooze_until").isoformat()
             except ValueError as error:
-                raise StatusError("Snooze requires a timezone-aware ISO 8601 wake time.") from error
+                raise StatusError("Not now requires a timezone-aware ISO 8601 return time.") from error
         elif snooze_until is not None:
-            raise StatusError("snooze_until applies only when snoozing.")
+            raise StatusError("snooze_until applies only to Not now.")
         if action == "discuss" and not manifest.get("thread"):
             raise StatusError("This delivery has no linked Ribbon Field thread.")
         series = series_identity(manifest)
@@ -459,32 +491,26 @@ class Deliveries:
                 raise ResponseConflict("A newer version of this delivery has arrived. Open the latest version before responding.")
             state, now = self.state(series), datetime.now(timezone.utc).isoformat()
             event = {"action": action, "at": now, "version": identifier}
+            stored = {"accept": "accepted", "answer": "answered", "absorb": "absorbed", "later": "later",
+                      "snooze": "snoozed", "dismiss": "dismissed", "hold": "waiting"}
             if action == "read":
                 if state["read_version"] == identifier:
                     return self._record(manifest, versions)       # only the first opening of a version is a response
-            elif action == "accept":
-                state["response"] = {"type": "accepted", "choice": choice, "note": note, "at": now, "version": identifier}
-                event.update(choice=choice, note=note)
-            elif action == "answer":
-                state["response"] = {"type": "answered", "choice": None, "note": note, "at": now, "version": identifier}
+            elif action in stored:
+                response = {"type": stored[action], "choice": choice if action == "accept" else None, "note": note,
+                            "at": now, "version": identifier, "ask": ask_fingerprint(delivery_ask(manifest))}
                 event.update(note=note)
-            elif action == "absorb":
-                state["response"] = {"type": "absorbed", "choice": None, "note": note, "at": now, "version": identifier}
-                event.update(note=note)
-            elif action == "later":
-                state["response"] = {"type": "later", "choice": None, "note": note, "at": now, "version": identifier}
-                event.update(note=note)
-            elif action == "snooze":
-                state["response"] = {"type": "snoozed", "choice": None, "note": note, "snooze_until": snooze_until,
-                                     "at": now, "version": identifier}
-                event.update(snooze_until=snooze_until, note=note)
-            elif action == "dismiss":
-                state["response"] = {"type": "dismissed", "choice": None, "note": note, "at": now, "version": identifier}
-                event.update(note=note)
-            elif action == "hold":
-                state["response"] = {"type": "waiting", "choice": None, "note": note, "at": now, "version": identifier}
-                state["discussed_at"] = now
-                event.update(note=note)
+                if action == "accept":
+                    event.update(choice=choice)
+                if action == "snooze":
+                    response["snooze_until"] = snooze_until
+                    event.update(snooze_until=snooze_until)
+                if reason:
+                    response["reason"] = reason
+                    event.update(reason=reason)
+                if action == "hold":
+                    state["discussed_at"] = now
+                state["response"] = response
             elif action == "discuss":
                 state["discussed_at"] = now
             elif state["response"] is None:
@@ -492,8 +518,49 @@ class Deliveries:
             else:
                 state["response"] = None
             state["read_at"] = state["read_at"] or now
-            if action not in {"reopen", "snooze", "later"}:   # snoozing/deferring says nothing about having read the item
+            if action not in {"reopen", "snooze", "later"}:   # deferring says nothing about having read the item
                 state["read_version"] = identifier
             state["history"] = (state["history"] + [event])[-200:]
             write_json(directory / (series + ".json"), state)
         return self._record(manifest, self.versions(series))
+
+    def _locked_state(self, series):
+        directory = self.root / "delivery-state"
+        directory.mkdir(parents=True, exist_ok=True)
+        descriptor = os.open(directory / (series + ".lock"), os.O_CREAT | os.O_RDWR | os.O_NOFOLLOW, 0o600)
+        return os.fdopen(descriptor, "a"), directory / (series + ".json")
+
+    def notified(self, identifier):
+        """Record that the owner's standing response was delivered to the agent's conversation."""
+        manifest = self.manifest(identifier)
+        series = series_identity(manifest)
+        lock, path = self._locked_state(series)
+        with lock:
+            fcntl.flock(lock, fcntl.LOCK_EX)
+            versions, state = self.versions(series), self.state(series)
+            response = state["response"]
+            if (versions[0]["id"] != identifier or not response or response.get("version") != identifier
+                    or response.get("type") not in {"accepted", "answered", "waiting", "absorbed"}):
+                raise StatusError("This delivery has no response to deliver.")
+            now = datetime.now(timezone.utc).isoformat()
+            response["notified_at"] = now
+            state["history"] = (state["history"] + [{"action": "notified", "at": now, "version": identifier}])[-200:]
+            write_json(path, state)
+        return self._record(manifest, self.versions(series))
+
+    def mark(self, identifier, *, rating=None, clear_rating=False, saved=None, note=None):
+        """Like, dislike or save a delivery. A mark never changes where the delivery stands."""
+        manifest, versions = self._resolve(identifier)
+        series = series_identity(manifest)
+        if rating is not None or clear_rating:
+            self.marks.rate("delivery", series, None if clear_rating else rating, version=versions[0]["id"], note=note)
+        if saved is not None:
+            self.marks.save("delivery", series, saved)
+        return self._record(manifest, versions)
+
+    def withdraw(self, identifier, reason, *, agent=None, thread_id=None):
+        """An agent takes back the latest version of its own delivery."""
+        manifest, versions = self._resolve(identifier)
+        self.withdrawals.withdraw("delivery", series_identity(manifest), version=versions[0]["id"], reason=reason,
+                                  agent=agent, thread_id=thread_id)
+        return self._record(versions[0], versions)

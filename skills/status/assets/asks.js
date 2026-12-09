@@ -6,7 +6,7 @@
   const LABELS = {answered: "Send", done: "Done", not_done: "Not done", approved: "Approve", declined: "Decline",
                   accepted: "Accept", changes_requested: "Request changes", granted: "Grant", dismissed: "Dismiss"};
   const OUTCOMES = {answered: "Answered", done: "Marked done", not_done: "Marked not done", approved: "Approved", declined: "Declined",
-                    accepted: "Accepted", changes_requested: "Changes requested", granted: "Granted", dismissed: "Dismissed", snoozed: "Snoozed"};
+                    accepted: "Accepted", changes_requested: "Changes requested", granted: "Granted", dismissed: "Dismissed", snoozed: "Not now"};
   // The form contract is identical in Ribbon Field and Status; each host owns submission and drafts.
   function structuredAskForm(document, fields, values = {}, {disabled = false, prefix = "ask"} = {}) {
     const node = (tag, text, className) => {
@@ -464,7 +464,7 @@
       updateAvailability();
       replyButton.title = "Send your words to the agent's conversation and keep the ask open";
       const later = make("details", null, "ask-snooze"), menu = make("div", null, "ask-snooze-choices");
-      const snooze = make("summary", "Snooze"); snooze.append(createChevron());
+      const snooze = make("summary", "Not now"); snooze.append(createChevron());
       later.append(snooze, menu);
       for (const [label, until] of snoozeChoices()) add(menu, label, () => resolve({until: Math.floor(until / 1000)}, "snoozed"), "quiet");
       const utilities = make("div", null, "ask-utilities");

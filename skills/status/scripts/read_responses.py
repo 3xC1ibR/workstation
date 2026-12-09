@@ -5,6 +5,12 @@ By default the output covers answers to report response fields. With --deliverie
 it covers the user's responses to proactive deliveries instead. Both include
 what an item's interactive document saved (document_state), which is the
 document's own data and never an approval.
+
+Each item also carries where it stands on the review page (`place`), the
+owner's rating and its reason (`rating`), whether he saved it (`saved_at`),
+and a withdrawal of the latest version (`withdrawn`). A response records the
+reason he closed an item (`reason`) and when the page delivered an approval,
+a reply or a reported action to your conversation (`notified_at`).
 """
 import argparse
 import json
@@ -29,13 +35,16 @@ def read_deliveries(parser, args):
                     ("workspace", args.workspace), ("agent", args.agent), ("provider", args.provider), ("thread_id", args.thread_id))):
                 continue
             saved = (delivery["document_state"] or {}).get("saved_at")
-            changed = max([timestamp(event["at"]) for event in delivery["history"]] + ([timestamp(saved)] if saved else []), default=None)
+            marked = [value for value in ((delivery["rating"] or {}).get("at"), delivery["saved_at"]) if value]
+            changed = max([timestamp(event["at"]) for event in delivery["history"]] + [timestamp(value) for value in marked]
+                          + ([timestamp(saved)] if saved else []), default=None)
             if since and (changed is None or changed <= since):
                 continue
             results.append({key: delivery.get(key) for key in (
                 "id", "title", "origin", "received_at", "status", "read_at", "response", "discussed_at", "history",
                 "recommended_default", "decision", "key", "series", "version", "version_count", "interactive",
-                "document_state", "work_type", "domain", "impact", "deadline", "total_minutes")})
+                "document_state", "work_type", "domain", "impact", "deadline", "total_minutes",
+                "place", "asks", "rating", "saved_at", "withdrawn")})
     except (ValueError, OSError) as error:
         parser.error(str(error))
     print(json.dumps({"deliveries": results, "unreadable": listing["unreadable"]}, ensure_ascii=False, indent=2))
@@ -74,15 +83,21 @@ def main():
             # What the operation's interactive document saved belongs to every version of the operation.
             state = states.summary(report["operation_id"]) if report["interactive"] else None
             op = operations_by_id.get(report["operation_id"])
-            triage = op["triage"] if op and op["latest"] == report["id"] else None
-            if not args.report and not report.get("response_field_count") and not (state and state["version"] == report["id"]) and not triage:
-                continue                            # a listing names saved state or triage once, on the version that holds it
+            latest = bool(op and op["latest"] == report["id"])
+            triage = op["triage"] if latest else None
+            # His marks and the item's place belong to the operation; a listing names them once, on its latest version.
+            standing = {key: op[key] if latest else None for key in ("place", "rating", "saved_at", "withdrawn")}
+            marked = bool(standing["rating"] or standing["saved_at"])
+            if (not args.report and not report.get("response_field_count") and not (state and state["version"] == report["id"])
+                    and not triage and not marked):
+                continue                            # a listing names saved state, triage or marks once, on the version that holds them
             response = reports.responses(report["id"])
-            changed = [value for value in (response["updated_at"], state and state["saved_at"], triage and triage["at"]) if value]
+            changed = [value for value in (response["updated_at"], state and state["saved_at"], triage and triage["at"],
+                                           (standing["rating"] or {}).get("at"), standing["saved_at"]) if value]
             if since and not any(timestamp(value) > since for value in changed):
                 continue
             results.append({**response, "operation": report["operation_id"], "interactive": report["interactive"],
-                            "document_state": state, "triage": triage})
+                            "document_state": state, "triage": triage, **standing})
     except (ValueError, OSError) as error:
         parser.error(str(error))
     print(json.dumps({"responses": results, "unreadable": listing["unreadable"]}, ensure_ascii=False, indent=2))

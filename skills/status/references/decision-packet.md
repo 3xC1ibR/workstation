@@ -153,10 +153,21 @@ Rely on the seven criteria above and the deterministic checks in
   length 60/80w, premature options tables before explanations, stacked
   Title-Case jargon or opaque `Seed N` labels, long prose blocks) print as
   advisory warnings—fix them or have a concrete reason before shipping.
-- **No separate model-judge pass:** Per owner decision (2026-11-23), do not
-  spawn a fresh-context judge subagent before publishing. Keep authoring
-  single-pass and let clear criteria plus deterministic checks catch mechanical
-  and readability faults.
+- **A fresh reader checks the card:** Before publishing anything that asks
+  something, print the card with `scripts/card_text.py --document` (or
+  `--delivery-document`) and give only that text to a reader with no context
+  (a new subagent or a separate model call). Ask it what is being asked, what
+  exactly happens on Approve, and what it could not tell. Fix the card until
+  its answers match your intent. You remain the writer; the reader stands in
+  for a person without your context. (Owner decision 2026-12-08, replacing the
+  2026-11-23 decision against a judge pass: 61% of his responses needed the
+  full report open, and he approved a bundled card whose second half he had
+  not understood.) The check is a way to see your card as he will, not a gate
+  with a pass mark: in a first test on 59 answered cards, two readers' verdicts
+  did not predict which cards he opened in full, while both found that about
+  half the cards bundled separable actions under one Approve. Use what the
+  reader says it could not tell and what it found bundled; his likes, dislikes
+  and Close reasons are the measure of whether cards improve.
 - **Layout check when structure changes:** For an operation's first report or
   a structural visual change, verify the rendered page with
   `scripts/capture_report.py` (see `references/briefing.md`).

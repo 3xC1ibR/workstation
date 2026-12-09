@@ -17,7 +17,7 @@ from zoneinfo import ZoneInfo
 
 from status_fields import validate_fields
 from report_blocks import Blocks, METRIC_NUMBERS, TOP_LEVEL, validate_blocks, validate_metric_numbers
-from triage_metadata import DOMAINS, IMPACT_LEVELS, METADATA_FIELDS, STRUCTURED_BRIEF_FIELDS, WORK_TYPES, compute_report_timing, validate_metadata
+from triage_metadata import DOMAINS, IMPACT_LEVELS, METADATA_FIELDS, STRUCTURED_BRIEF_FIELDS, WORK_TYPES, compute_report_timing, report_ask, validate_metadata
 
 
 FIELDS = {
@@ -273,7 +273,9 @@ def render(document, connection=None, *, page=None, previous=None):
             f'<div class="spine-row"><dt>What</dt><dd>{prose(spine_doc["what"])}</dd></div>',
             f'<div class="spine-row"><dt>Why</dt><dd>{prose(spine_doc["why"])}</dd></div>',
         ]
-        if spine_doc.get("call"):
+        # A report that asks something states its call once, in the decision or the action below; a separately
+        # written call can drift from it.
+        if spine_doc.get("call") and not (document.get("decisions") or document.get("needs_you")):
             spine_rows.append(f'<div class="spine-row spine-row-call"><dt>Call</dt><dd>{prose(spine_doc["call"])}</dd></div>')
         assessment_markup = f'<section class="spine-section assessment" aria-label="At a glance"><dl class="spine-card">{"".join(spine_rows)}</dl>{stats_html}</section>'
     else:
@@ -290,6 +292,11 @@ def render(document, connection=None, *, page=None, previous=None):
     output.append(assessment_markup)
     output.append(blocks.needs_you())
     output.append(blocks.decisions())
+    # The served page draws the response here when the report asks something; a report with a decision draws it
+    # beside that decision instead. A report that asks nothing is read first, so its response follows the report.
+    response_mount = '<section id="item-response" class="response-panel{}" aria-label="Your response" hidden></section>'
+    asks_here = report_ask(document) is not None
+    output.append(response_mount.format("") if page and asks_here else "")
     output.append(blocks.changes())
     for notice in document.get("notices", []):
         output.append(f'<aside class="notice"><h2>{escape(notice["title"])}</h2><p class="text">{prose(notice["text"])}</p></aside>')
@@ -310,47 +317,59 @@ def render(document, connection=None, *, page=None, previous=None):
                 metric_details.append(f'<div><dt>{escape(metric["label"])}</dt>{detail}{source}</div>')
         output.append('</dl></aside>')
     output.append('</div>')
+    # After the opening come the evidence, the response fields, and the written sections. An interactive document
+    # presents the same work, so beside one the written parts are kept and folded behind a single control.
+    evidence, fields, written = [], [], []
     if metric_details:
-        output.append('<section class="metric-evidence"><h2 class="section-heading">Measure details</h2>'
-                      f'<dl>{"".join(metric_details)}</dl></section>')
+        evidence.append('<section class="metric-evidence"><h2 class="section-heading">Measure details</h2>'
+                        f'<dl>{"".join(metric_details)}</dl></section>')
     # The shape of the work: its phases, its calendar, its parallel lanes, and its numbers over time.
-    output.extend([blocks.phases(), blocks.timeline(), blocks.workstreams(), blocks.charts()])
+    evidence.extend([blocks.phases(), blocks.timeline(), blocks.workstreams(), blocks.charts()])
     if document.get("response_fields"):
-        output.append('<section id="status-response-fields"><h2 class="section-heading">Your responses</h2>'
+        fields.append('<section id="status-response-fields"><h2 class="section-heading">Your responses</h2>'
                       '<noscript><p>Enable JavaScript to edit and save responses in this page.</p><dl class="response-questions">')
         for field in document["response_fields"]:
-            output.append(f'<dt>{escape(field["label"])}{" · Required" if field.get("required") else ""}</dt>'
+            fields.append(f'<dt>{escape(field["label"])}{" · Required" if field.get("required") else ""}</dt>'
                           f'<dd class="text">{escape(field.get("help", ""))}</dd>')
             if field["type"] == "choice":
-                output.append(f'<dd class="text">Choices: {escape(" / ".join(field["options"]))}</dd>')
-        output.append('</dl></noscript></section>')
-    if page and page.get("after_responses"):
-        output.append(page["after_responses"])
+                fields.append(f'<dd class="text">Choices: {escape(" / ".join(field["options"]))}</dd>')
+        fields.append('</dl></noscript></section>')
     if document.get("actions"):
-        output.append('<section><h2 class="section-heading">Next actions</h2><ol class="actions">')
+        written.append('<section><h2 class="section-heading">Next actions</h2><ol class="actions">')
         for action in document["actions"]:
             reason = f'<p class="text">{prose(action["reason"])}</p>' if action.get("reason") else ""
             status = action.get("status", "status not stated")
             state = ("settled" if status.lower().startswith(("done", "complete", "finished", "closed", "cancel"))
                      else "blocked" if "block" in status.lower() else "open")
-            output.append(f'<li data-status="{state}"><p class="action-title">{escape(action["action"])}</p>'
-                          f'<p class="action-owner">{escape(action["owner"])} · <span class="action-status">{escape(status)}</span></p>'
-                          f'{reason}{provenance(action)}</li>')
-        output.append('</ol></section>')
+            written.append(f'<li data-status="{state}"><p class="action-title">{escape(action["action"])}</p>'
+                           f'<p class="action-owner">{escape(action["owner"])} · <span class="action-status">{escape(status)}</span></p>'
+                           f'{reason}{provenance(action)}</li>')
+        written.append('</ol></section>')
     for section in document.get("sections", []):
         heading = escape(section["title"])
         if section.get("collapsed"):
-            output.append(f'<details><summary>{heading}</summary>')
+            written.append(f'<details><summary>{heading}</summary>')
         else:
-            output.append(f'<section><h2 class="section-heading">{heading}</h2>')
+            written.append(f'<section><h2 class="section-heading">{heading}</h2>')
         text = f'<p class="text">{prose(section["text"])}</p>' if section.get("text") else ""
-        output.append(f'{text}{table(section)}{provenance(section)}')
-        output.append('</details>' if section.get("collapsed") else '</section>')
+        written.append(f'{text}{table(section)}{provenance(section)}')
+        written.append('</details>' if section.get("collapsed") else '</section>')
     if document.get("sources"):
-        output.append('<details><summary>Sources</summary>')
+        written.append('<details><summary>Sources</summary>')
         for source in document["sources"]:
-            output.append(f'<div class="source"><p>{escape(source["label"])}</p>{source_link(source["location"])}{provenance(source)}</div>')
-        output.append('</details>')
+            written.append(f'<div class="source"><p>{escape(source["label"])}</p>{source_link(source["location"])}{provenance(source)}</div>')
+        written.append('</details>')
+    embedded = page.get("after_responses") if page else ""
+    if embedded:
+        folded = "\n".join(part for part in evidence + written if part)
+        output.extend(fields)
+        output.append(embedded)
+        if folded:
+            from review_pages import written_report
+            output.append(written_report(folded))
+    else:
+        output.extend(evidence + fields + written)
+    output.append(response_mount.format(" response-after") if page and not asks_here else "")
     output.append('</article>')
     if page:
         configuration = json.dumps(page["configuration"], ensure_ascii=True).replace("<", "\\u003c")

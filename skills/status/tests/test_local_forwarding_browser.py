@@ -197,22 +197,30 @@ class LocalForwardingBrowserTests(unittest.TestCase):
         self.assertEqual(self.browser_reads, [])
         self.assertEqual(self.failures, [])
 
-    def test_report_and_delivery_answers_and_hold_discover_forwarding_before_asks(self):
-        for kind, identifier in (("reports", self.report), ("deliveries", self.delivery)):
-            for action, outcome in (("Send", "Answered"), ("Send & Hold", "Waiting on agent")):
-                with self.subTest(kind=kind, action=action):
-                    self.page.goto(f"{ORIGIN}/status/{kind}/{identifier}")
-                    if action == "Send & Hold":
-                        self.page.get_by_role("button", name="Reopen", exact=True).first.click()
-                    self.assertFalse(self.page.evaluate("StatusAsks.ribbonField.local"))
-                    if kind == "reports" and action == "Send":
-                        self.page.get_by_role("radio", name="Custom response", exact=True).check()
+    def test_report_and_delivery_approval_and_reply_discover_forwarding_before_asks(self):
+        # The report asks something, so it takes an approval and a reply; the delivery asks nothing and takes a reply.
+        scenarios = (("reports", self.report, "Approve", "Approved"), ("reports", self.report, "Reply", "With the agent"),
+                     ("deliveries", self.delivery, "Reply", "With the agent"))
+        for kind, identifier, action, outcome in scenarios:
+            with self.subTest(kind=kind, action=action):
+                self.page.goto(f"{ORIGIN}/status/{kind}/{identifier}")
+                if kind == "reports" and action == "Reply":
+                    self.page.get_by_role("button", name="Reopen", exact=True).first.click()
+                self.assertFalse(self.page.evaluate("StatusAsks.ribbonField.local"))
+                fixtures.expect(self.page.locator(".response-caption")).to_have_text(
+                    "Approve and Reply go to the agent now. Not now and Close notify no one." if kind == "reports"
+                    else "Reply goes to the agent now. Like, Dislike and Save notify no one.")
+                if action == "Reply":
                     self.page.locator(".response-note").fill("Check the verification.")
-                    self.page.get_by_role("button", name=action, exact=True).click()
-                    fixtures.expect(self.page.locator(".response-outcome")).to_contain_text(outcome)
-                    self.assertTrue(self.page.evaluate("StatusAsks.ribbonField.local"))
-        self.assertEqual([action for action, arguments in self.forwarded], ["message"] * 4)
+                self.page.get_by_role("button", name=action, exact=True).click()
+                status = self.page.locator(".response-outcome .response-status")
+                fixtures.expect(status).to_contain_text(outcome)
+                fixtures.expect(status).to_contain_text("Sent to the agent")      # said only once the message was delivered
+                self.assertTrue(self.page.evaluate("StatusAsks.ribbonField.local"))
+        self.assertEqual([action for action, arguments in self.forwarded], ["message"] * 3)
         self.assertTrue(all(arguments[0] == "publisher" for action, arguments in self.forwarded))
+        self.assertIn("Approved: Release", self.forwarded[0][1][1])
+        self.assertIn("Check the verification.", self.forwarded[1][1][1])
         self.assertEqual(self.browser_reads, [])
         self.assertEqual(self.failures, [])
 
@@ -262,8 +270,10 @@ class LocalForwardingBrowserTests(unittest.TestCase):
         self.assertEqual(self.resolutions, [{"resolution": "approved"}])
         self.page.goto(f"{ORIGIN}/status/deliveries/{self.delivery}")
         self.page.locator(".response-note").fill("Recheck the result.")
-        self.page.get_by_role("button", name="Send & Hold", exact=True).click()
-        fixtures.expect(self.page.locator(".response-outcome")).to_contain_text("Waiting on agent")
+        self.page.get_by_role("button", name="Reply", exact=True).click()
+        status = self.page.locator(".response-outcome .response-status")
+        fixtures.expect(status).to_contain_text("With the agent")
+        fixtures.expect(status).to_contain_text("Sent to the agent")
         self.assertEqual(self.queue.operations, ["reopen", "inspect", "enqueue"])
         self.assertIn("Recheck the result.", self.queue.messages[0]["message"])
         self.assertFalse(self.page.evaluate("StatusAsks.ribbonField.local"))

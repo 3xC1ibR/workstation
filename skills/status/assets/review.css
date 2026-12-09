@@ -149,11 +149,6 @@ a.row-title:focus-visible, .row[data-open="false"] .ask-toggle:focus-visible { o
 
 /* Served report and delivery pages */
 .page-navigation { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-1); min-height: var(--touch-height); margin-bottom: var(--space-4); }
-.page-triage { display: inline-flex; flex-wrap: wrap; align-items: center; gap: var(--space-1); }
-.page-triage[hidden] { display: none; }
-.page-triage .outcome-accepted { color: var(--positive); font-size: var(--meta); font-weight: var(--weight-medium); padding-inline-end: var(--space-2); }
-.page-triage .triage-status { color: var(--ink-secondary); font-size: var(--meta); font-weight: var(--weight-medium); padding-inline-end: var(--space-2); }
-.page-triage .failure-text { color: var(--critical); font-size: var(--meta); }
 .sheet-meta .meta-attention { color: var(--attention); font-weight: var(--weight-medium); }
 .sheet-meta .meta-blocking { color: var(--critical); font-weight: var(--weight-strong); }
 .back-link { display: inline-flex; align-items: center; gap: var(--space-2); min-height: var(--control-height); color: var(--ink-secondary); font-size: var(--control-text); font-weight: var(--weight-medium); margin-inline-end: auto; }
@@ -266,7 +261,7 @@ a.row-title:focus-visible, .row[data-open="false"] .ask-toggle:focus-visible { o
   .delivery:not(:has(> .embedded, .document .table-region)) > .document { grid-column: 1; grid-row: 3; margin-top: 0; padding-top: 0; border-top: 0; }
 }
 @media print {
-  .review-controls, .filter-bar, .row-actions, .transient-notice, .response-panel .response-buttons, .page-triage { display: none; }
+  .review-controls, .filter-bar, .row-actions, .transient-notice, .response-panel .triage-commit, .response-panel .ask-composer, .response-panel .response-caption { display: none; }
 }
 
 /* Selected text, sent to the agent's conversation: a menu under the selection, outlined and flat like every menu. */
@@ -374,7 +369,7 @@ a.row-title:focus-visible, .row[data-open="false"] .ask-toggle:focus-visible { o
   .row.ask[data-open="true"] .marker { display: none; }
   #standing { background: var(--surface-register); padding: var(--register-inset); border-radius: var(--radius); margin-inline: calc(-1 * var(--space-2)); }
   .page-navigation { margin-bottom: var(--space-4); padding-bottom: var(--space-2); gap: var(--space-1); }
-  .version-history summary, .page-navigation button, .back-link, .page-triage .triage-snooze summary { font-size: var(--meta); }
+  .version-history summary, .page-navigation button, .back-link { font-size: var(--meta); }
   .sheet-header { padding-bottom: var(--space-4); }
   .sheet.delivery { display: flex; flex-direction: column; }
   .sheet.delivery > * { width: 100%; }
@@ -382,13 +377,6 @@ a.row-title:focus-visible, .row[data-open="false"] .ask-toggle:focus-visible { o
   .sheet.delivery > .response-panel { order: 2; margin-top: var(--space-4); border: 0; border-radius: 0; padding: 0; background: none; scroll-margin-top: var(--space-4); }
   .sheet.delivery > .assessment { order: 1; font-size: var(--table); line-height: var(--line); padding-bottom: 0; }
   .sheet.delivery > :not(.sheet-header, .response-panel, .assessment) { order: 3; }
-  .delivery:has(#delivery-response .response-buttons) { padding-bottom: calc(var(--action-strip-height) + var(--touch-height) + var(--space-4)); }
-  #delivery-response .response-buttons { position: fixed; bottom: 0; left: 0; right: 0; z-index: var(--layer-menu); min-height: var(--action-strip-height); padding: var(--space-3) var(--page-inset); padding-bottom: max(var(--space-3), env(safe-area-inset-bottom)); background: var(--surface); border-top: var(--stroke) solid var(--rule-strong); box-shadow: var(--action-shadow); flex-wrap: wrap; gap: var(--space-1) var(--space-3); }
-  #delivery-response .response-buttons .primary { flex: 1 0 100%; min-width: 0; }
-  #delivery-response .response-quiet { flex: 1 0 100%; flex-wrap: wrap; justify-content: space-between; margin: 0; gap: 0 var(--space-2); }
-  #delivery-response .response-quiet > * { padding-inline: 0; margin: 0; min-height: var(--touch-height); font-size: var(--meta); }
-  #delivery-response .response-quiet .triage-snooze summary { min-height: var(--touch-height); padding-inline: 0; font-size: var(--meta); }
-  #delivery-response .response-buttons .triage-snooze .ask-snooze-choices { top: auto; bottom: calc(100% + var(--space-1)); left: 0; right: auto; }
   .response-quiet { gap: 0; }
   .response-quiet > * { padding-inline: var(--space-2); }
   .choice { padding: var(--space-2); }
@@ -423,9 +411,6 @@ a.row-title:focus-visible, .row[data-open="false"] .ask-toggle:focus-visible { o
   .ask-buttons > button.quiet, .ask-buttons .ask-snooze > summary { padding-inline: 0; min-width: var(--touch-height); }
 }
 @media (max-width: 360px) {
-  #delivery-response .response-buttons { gap: var(--focus); }
-  #delivery-response .response-quiet { gap: var(--focus); }
-  #delivery-response .response-quiet > * { font-size: var(--meta); min-width: var(--touch-height); justify-content: center; }
 }
 
 /* Ask titles are the complete question, at every width and in both states. */
@@ -534,6 +519,16 @@ button.secondary:disabled { opacity: var(--disabled-fill); cursor: default; }
 .triage-card-title a { color: var(--ink); }
 .triage-card-title a:hover { color: var(--accent); text-decoration: none; }
 .triage-action-panel { display: grid; gap: var(--space-3); padding-top: var(--space-3); border-top: var(--stroke) solid var(--rule); min-width: 0; }
+/* The shared response controls on an item's own page. The panel around them is their frame, so they add no rule. */
+.sheet .triage-action-panel { margin-top: 0; padding-top: 0; border-top: 0; }
+.sheet .triage-commit { display: grid; gap: var(--space-2); }
+.sheet .triage-utility-buttons > :first-child { margin-inline-start: calc(-1 * var(--space-2)); }
+#item-response { margin-top: var(--space-4); }
+#item-response.response-after { margin-top: var(--space-6); padding-top: var(--space-5); border-top: var(--stroke) solid var(--rule); }
+#item-response[hidden] { display: none; }
+html[data-sheet="true"] #item-response { display: none; }
+/* The written report beside an interactive document: one control, closed until asked for. */
+.written-report > section:first-of-type { margin-top: var(--space-3); }
 .triage-primary-buttons { display: flex; flex-wrap: wrap; gap: var(--space-2); align-items: center; }
 .triage-primary-buttons .inspect-toggle { margin-left: auto; }
 .triage-utility-buttons { display: flex; flex-wrap: wrap; gap: var(--space-1) var(--space-2); align-items: center; padding-top: var(--space-1); }
@@ -1173,7 +1168,7 @@ html[data-sheet="true"] .sheet section:first-of-type { margin-top: 0; padding-to
   .review .search:not(:focus-within):not([data-expanded]) input:placeholder-shown { padding-inline:0; text-indent:0; }
   .review .search:not(:focus-within):not([data-expanded]) input:placeholder-shown::placeholder { color:transparent; }
   .sheet, .sheet-header, .review .triage-card, .review .triage-card-host { min-width:0; overflow-wrap:anywhere; }
-  .response-actions, .operation-decision-controls .response-buttons, #delivery-response .response-buttons { position:sticky; bottom:env(safe-area-inset-bottom); background:var(--surface); z-index:var(--layer-row-action); }
+  .response-actions { position:sticky; bottom:env(safe-area-inset-bottom); background:var(--surface); z-index:var(--layer-row-action); }
 }
 
 /* Structured responses use the existing ask row, without an additional card. */

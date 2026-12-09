@@ -5,24 +5,56 @@ agent, provider, and project directory on this host, and reads open asks from
 Ribbon Field. It has no Ribbon Field dependency: without Ribbon Field it shows
 reports and deliveries and states that asks are unavailable.
 
-- **Needs you:** open asks from Ribbon Field, blocking first. Open one to read
-  it in full and answer it; the answer goes to Ribbon Field, which stores it.
-- **Staff work ready for decision:** finished, verified deliveries and reports
-  (`work_type: "staff_work"`) ordered by priority (deadline, impact,
-  reversibility, unread status).
-- **Prototypes & exploratory:** demos, playgrounds, audits, and research
-  (`work_type: "prototype"` or `"exploratory"`), visually separated from
-  decision-ready work.
-- **Standing:** recurring health/ops monitors (`work_type: "standing"`) in the
-  desktop inset rail (fourth section on phone), grouped by state with quiet
-  `On track and done` collapsed.
-- **Unified triage across reports and deliveries:** Act/Respond (`Approve` /
-  `Send` custom response / `Send & Hold` / `Discuss`), **Mark done** (useful or resolved, no further action),
-  **Later** (moves to the `Later` reading list), **Snooze** (collapses under
-  `Snoozed` inside `Open` until the wake date or a new version), and **Dismiss**
-  (explicit negative signal).
-- **Open / Later / Done / All**, search, and compact filter pills (`domain`,
-  `work_type`, and time available `≤ 5m` / `≤ 15m`) apply to the whole page.
+The page has three places.
+
+- **Triage** shows one item at a time. Its count is the number of items that
+  need a response and nothing else: open asks from Ribbon Field, and reports
+  and deliveries that ask something he has not answered. A second queue,
+  **Reports to read**, holds unread items that ask nothing; it is a feed, never
+  a debt, and reading an item clears it.
+- **Brief** is the short daily reading of what changed.
+- **All** lists everything in sections: **Needs you** (asks), **Decisions**
+  (items that ask something), **Reports to read**, **Ongoing** (operations
+  still running, grouped by state) and a collapsed **Not now**. Its views are
+  Open, With agents, Saved, Closed and Everything; search and the Area and time
+  filters apply to the whole page.
+
+Where an item appears follows from one fact: whether it asks something. A
+delivery asks when it has a `decision` or a `recommended_default`; a report
+asks when it has `decisions` or `needs_you`. An entry that names a Ribbon
+Field ask in its `ask` field is not asked a second time: the ask is listed,
+counted and answered once, and a report whose every entry names an ask is a
+report to read. The service computes one `place` for each item:
+
+| `place` | Meaning |
+| --- | --- |
+| `needs_response` | Asks something he has not answered |
+| `unread_report` | Asks nothing, is not ongoing work, and he has not read the latest version |
+| `ongoing` | An operation still running (on track, at risk, off track, blocked or paused) that asks nothing |
+| `with_agent` | He replied and the agent has not published since |
+| `not_now` | He deferred it to a date that has not arrived |
+| `closed` | Answered, closed, read with nothing asked, withdrawn, or finished |
+
+**One set of controls.** The Triage sheet, a report's page and a delivery's
+page show the same response panel. On an item that asks something: **Approve**
+(or **Done** when it names an action and no choices), **Reply**, **Not now**
+with a date, and **Close** with a reason. On an item that asks nothing:
+**Reply**, **Like**, **Dislike** and **Save**. Under the buttons one line says
+which of them reach the agent now: Approve, Done and Reply are sent to the
+agent's conversation; Not now, Close, Like, Dislike and Save notify no one.
+A report that asks nothing shows the panel after the report, so it is read
+before it is rated.
+SKILL.md lists what each control records.
+
+**When an item returns.** A response stands until the item asks something it
+did not ask when he responded. A new version with the same ask leaves an
+approved, closed or deferred item where it is; a version with a new or changed
+ask returns it to Triage. A Not now item also returns on its date, and an item
+he replied to returns on any new version.
+
+**Withdrawn items.** An agent can withdraw the latest version of its own item
+with `scripts/withdraw_item.py`. The item shows "Withdrawn by the agent" with
+the reason and leaves the open lists until a newer version is published.
 
 Opening an operation shows its latest report with a version menu for earlier
 versions and, above the report, the open asks from that operation's
@@ -31,7 +63,10 @@ report; see [responses.md](responses.md).
 
 The page is a host for what agents build. A report version or a delivery may
 carry one interactive document, shown inside the item's page under the summary
-and response controls, in a sandbox that never has the page's origin. See
+and response controls, in a sandbox that never has the page's origin. With an
+interactive document the page shows the summary, the response panel and the
+document; the rest of the written report is folded under **Written report**.
+See
 [interactive-documents.md](interactive-documents.md).
 
 ## Links stay in the page
@@ -189,7 +224,7 @@ are not shown and why; it does not show an empty list.
 **Answering.** The page offers the resolutions Ribbon Field lists for the
 ask's kind (choices and free text for a decision; Done or Not done; Approve or
 Decline; Accept or Request changes; Grant or Decline), an optional note,
-Snooze, and Dismiss. Ribbon Field records the resolution as the user's and
+Not now, and Dismiss. Ribbon Field records the resolution as the user's and
 wakes the asking agent through its inbox. After Ribbon Field accepts, the page
 reads the list again. A refused request keeps the typed text and shows Ribbon
 Field's reason. The answer reaches Ribbon Field by one of two paths. The page
@@ -361,8 +396,13 @@ forwarding path and verification as an ask's reply, including the Mac's own
 tailnet address). On another tailnet device a paired browser queues it in
 Ribbon Field directly. An unpaired browser offers the same inline pairing
 form after a send attempt; pairing preserves the selected passage and written
-question, and the user then presses Send or Explain. Custom report and delivery
-responses and **Send & Hold** use this same connection discovery. The service
+question, and the user then presses Send or Explain. **Approve**, **Done** and
+**Reply** on a report or delivery use this same connection discovery: the page
+records the response, sends the message, and then records that it was
+delivered (`POST /api/response-receipt`, which sets `response.notified_at`).
+When the message cannot be sent the response is still recorded, the page says
+"Recorded here. It did not reach the agent", and the item offers **Send to
+agent**. The service
 resolves the conversation from the item; the page cannot choose another.
 Usage events record `item_message` with the action `explain` or `question`.
 

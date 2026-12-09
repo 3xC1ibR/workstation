@@ -11,8 +11,6 @@
   function reviewButton(label, className) {
     const button = make("button", label, className);
     button.type = "button";
-    if (label === "Mark done") button.title = "Useful or resolved. No further action needed.";
-    if (label === "Dismiss") button.title = "Reject this item or mark it as unhelpful.";
     return button;
   }
   const time = value => new Date(value).toLocaleString(undefined, {year: "numeric", month: "short", day: "numeric", hour: "numeric", minute: "2-digit", timeZoneName: "short"});
@@ -122,7 +120,7 @@
     const kind = ask ? (askKind ? askKind[0].toUpperCase() + askKind.slice(1) : "Request") : DOMAINS[item.domain];
     const minutes = ask ? item.effort_minutes : item.total_minutes;
     const parts = [state, kind, minutes ? `~${minutes} min` : null].filter(Boolean);
-    if (!ask && item.interactive && item.work_type === "prototype") parts.push("Interactive");
+    if (!ask && item.interactive) parts.push("Interactive");
     // The space before a separator does not break, so a wrapped line never begins with the dot.
     parts.forEach((part, index) => { if (index) line.append("\u00a0· "); line.append(part); });
     return line;
@@ -171,10 +169,10 @@
   }
   // A list title is set without its closing full stop; question marks and ellipses stay.
   const listTitle = text => String(text);
-  // The way to the conversation, as one quiet word; its full name stays for assistive technology and the tooltip.
-  function discussLink(href) {
-    const link = make("a", "Discuss", "quiet-link"); link.href = href;
-    link.setAttribute("aria-label", "Discuss in Ribbon Field"); link.title = "Discuss in Ribbon Field";
+  // The way to the agent's conversation. It opens Ribbon Field and records nothing as a response.
+  function conversationLink(href) {
+    const link = make("a", "Conversation ↗", "quiet-link"); link.href = href;
+    link.setAttribute("aria-label", "Open the agent's conversation in Ribbon Field");
     return link;
   }
   // A web address as link text: it may break after a slash, never inside a word.
@@ -298,37 +296,136 @@
     if (target.search || target.hash || !APPLICATION_ADDRESS.test(path)) return null;
     return {kind: "application", href: `${base}/embedded?address=${path}` + (item ? `&from=${item}` : "")};
   }
-  const WORK_TYPES = {staff_work: "Staff work", prototype: "Prototype", exploratory: "Exploratory", standing: "Standing"};
   const DOMAINS = {income: "Income", infra: "Infra", research: "Research", learning: "Learning", life: "Life", meta: "Meta"};
-  const TRIAGE_WORDS = {accepted: "Accepted", answered: "Answered", absorbed: "Done", later: "Later", snoozed: "Snoozed", dismissed: "Dismissed", waiting: "Waiting on agent"};
 
-  async function sendItemMessage({kind, id, session, label, text, mode = "hold"}) {
-    const trimmed = String(text || "").trim();
-    if (!trimmed) throw Error("Write a note or response for the agent first.");
-    const formatted = mode === "answer"
-      ? [
-          `Response from the Status review page resolving ${label}:`,
-          "",
-          trimmed,
-          "",
-          "This item has been marked Answered on Status. Carry out this direction (or publish an updated version if follow-up review is required).",
-        ].join("\n")
-      : [
-          `Revision / steering request from the Status review page on ${label}:`,
-          "",
-          trimmed,
-          "",
-          "Act on this and publish an updated version on Status (or mark your thread finished if no further review is needed).",
-        ].join("\n");
+  // --- Responses: one vocabulary and one set of rules for every report and delivery, wherever it is shown. ---
+  // Approve, Done and Reply are sent to the agent's conversation. Not now, Close, Save and the ratings are not.
+  const RECOMMENDED = "recommended_default";
+  const CLOSE_REASONS = [["noted", "Noted"], ["handled", "Already handled"], ["unwanted", "Don't want this"], ["obsolete", "No longer relevant"]];
+  const CLOSE_WORDS = Object.fromEntries(CLOSE_REASONS);
+  const closeAction = reason => reason === "unwanted" ? "dismiss" : "absorb";
+  const responsePath = kind => kind === "delivery" ? "/api/delivery-response" : "/api/operation-triage";
+
+  // What an item offers to approve, from either kind of record: [{value, label, rawLabel, title, detail, tag}].
+  function choicesFor(item) {
+    if (item.kind === "delivery") {
+      const options = item.decision?.options || [];
+      return [
+        ...(item.recommended_default ? [{value: RECOMMENDED, label: item.recommended_default, rawLabel: item.recommended_default, tag: "Recommended"}] : []),
+        ...options.map(option => ({value: option, label: option, rawLabel: option})),
+      ];
+    }
+    const decision = item.primary_decision;
+    if (!decision) return [];
+    const options = decision.options || [];
+    if (!options.length) return decision.recommendation ? [{value: RECOMMENDED, label: decision.recommendation, rawLabel: decision.recommendation, tag: "Recommended"}] : [];
+    const list = options.map(option => ({
+      value: option.recommended ? RECOMMENDED : option.label,
+      label: option.label + (option.summary ? ` — ${option.summary}` : ""),
+      title: option.label, detail: option.summary || undefined, rawLabel: option.label,
+      tag: option.recommended ? "Recommended" : undefined,
+    }));
+    if (!options.some(option => option.recommended) && decision.recommendation) {
+      list.unshift({value: RECOMMENDED, label: decision.recommendation, rawLabel: decision.recommendation, tag: "Recommended"});
+    }
+    return list;
+  }
+
+  // What the page needs to respond to one item and to tell its agent: the same record for a row, a sheet or a page.
+  // `item` is a review-list record with `kind` "delivery" or "operation".
+  function responseTarget(item) {
+    const delivery = item.kind === "delivery";
+    const thread = typeof item.thread === "string" && item.thread.match(/^agentcoord:\/\/thread\/([A-Za-z0-9_-]{1,128})$/);
+    const session = delivery ? (thread ? thread[1] : item.origin?.thread_id || null)
+      : item.origin?.thread_id || (item.threads?.length ? item.threads[item.threads.length - 1] : null);
+    const number = delivery ? item.number : item.version_count;
+    return {
+      kind: delivery ? "delivery" : "report", id: delivery ? item.id : item.latest, session,
+      agent: item.origin?.agent || null,
+      label: `${delivery ? "your delivery" : "your report"} "${item.title}"` + (number > 1 ? ` (version ${number})` : ""),
+      question: delivery ? item.decision?.question || null : item.primary_decision?.question || null,
+      needs: item.ask?.needs || [], choices: choicesFor(item),
+    };
+  }
+
+  // The words the agent receives. They say what he did, on what, and what the agent should do next.
+  function agentMessage(target, response) {
+    const lines = [];
+    if (response.type === "accepted") {
+      const chosen = target.choices.find(choice => choice.value === response.choice || choice.rawLabel === response.choice);
+      lines.push(`Approved on the Status review page: ${target.label}.`, "");
+      if (target.question) lines.push(`Question: ${target.question}`);
+      lines.push(`Approved: ${chosen?.rawLabel || response.choice}`);
+      if (response.note) lines.push(`Note: ${response.note}`);
+      lines.push("", "Go ahead now. Publish a new version when it is done, or sooner if something has to change first.");
+    } else if (response.type === "absorbed") {
+      lines.push(`Marked done on the Status review page: ${target.label}.`, "");
+      for (const action of target.needs) lines.push(`Done: ${action}`);
+      if (response.note) lines.push(`Note: ${response.note}`);
+      lines.push("", "Continue from here. Publish a new version if you need anything else from the user.");
+    } else {
+      lines.push(`Reply from the Status review page on ${target.label}:`, "", response.note || "", "",
+        "The item now waits for you. Publish a new version that answers this, or finish your thread if nothing more is needed.");
+    }
+    return lines.join("\n");
+  }
+
+  // Deliver the standing response to the agent's conversation and record that it arrived.
+  // On this Mac the Status service forwards the message; another device sends through its own Ribbon Field pairing.
+  async function tellAgent(target, response) {
+    if (!target.session) throw Error("No conversation is linked to this item.");
+    const message = agentMessage(target, response);
     const rf = window.StatusAsks?.ribbonField;
     if (rf) await rf.connect();
-    if (!rf || rf.local) {
-      return request("/api/item-message", {kind, id, message: formatted});
-    }
-    return rf.queueMessage(session, {
-      message: formatted,
-      requestId: `review-page-${mode === "answer" ? "answer" : "hold"}-` + crypto.randomUUID(),
+    if (!rf || rf.local) await request("/api/item-message", {kind: target.kind, id: target.id, message});
+    else await rf.queueMessage(target.session, {message, requestId: "review-page-response-" + crypto.randomUUID()});
+    return request("/api/response-receipt", {kind: target.kind, id: target.id});
+  }
+
+  // Record a response; then, for an approval, a reply or a reported action, tell the agent.
+  // Resolves {record, told, reason}. `told` is true once the agent's conversation has the message, false when it
+  // could not be sent (the response is still recorded), and null when this response is not one that is sent.
+  async function respondToItem(target, action, {choice, note, until, reason, tell = false} = {}) {
+    let record = await request(responsePath(target.kind), {
+      id: target.id, action,
+      ...(choice ? {choice} : {}), ...(note ? {note} : {}), ...(until ? {snooze_until: until} : {}), ...(reason ? {reason} : {}),
     });
+    const response = record.triage || record.response;
+    if (!response || !(action === "accept" || action === "hold" || tell)) return {record, told: null};
+    if (!target.session) return {record, told: null, reason: "No conversation is linked to this item."};
+    try {
+      record = await tellAgent(target, response);
+      return {record, told: true};
+    } catch (error) {
+      return {record, told: false, reason: error.message};
+    }
+  }
+
+  const markItem = (target, marks) => request("/api/item-mark", {kind: target.kind, id: target.id, ...marks});
+
+  // One sentence that says which controls reach the agent, so no one has to guess what a button wakes.
+  // `primary` is the word on the solid button, "Approve" or "Done", when the item has one.
+  function responseCaption(target, {asks, primary = null}) {
+    const who = target.agent || "the agent";
+    if (!target.session) return `No conversation is linked to this item, so ${who} sees your response the next time it checks.`;
+    if (!asks) return `Reply goes to ${who} now. Like, Dislike and Save notify no one.`;
+    return `${primary ? primary + " and Reply go" : "Reply goes"} to ${who} now. Not now and Close notify no one.`;
+  }
+
+  // What he already did with an item, in the page's words: {label, tone, detail}.
+  function responseStatus(item) {
+    const response = item.kind === "delivery" ? item.response : item.triage;
+    if (item.withdrawn) return {label: "Withdrawn by the agent", tone: "quiet", detail: item.withdrawn.reason || ""};
+    if (!response) return null;
+    // Only a delivery this page made is claimed. An agent may also have read an unsent response on its own check.
+    const told = response.notified_at ? "Sent to the agent" : null;
+    if (response.type === "accepted") return {label: "Approved", tone: "positive", detail: told || "", told: Boolean(told)};
+    if (response.type === "answered") return {label: "Answered", tone: "positive", detail: told || ""};
+    if (response.type === "waiting") return {label: told ? "With the agent" : "Reply recorded", tone: "quiet", detail: told || "", told: Boolean(told)};
+    if (response.type === "snoozed") return {label: `Not now until ${shortDate(response.snooze_until)}`, tone: "quiet", detail: ""};
+    if (response.type === "later") return {label: "Saved", tone: "quiet", detail: ""};
+    const reason = CLOSE_WORDS[response.reason] || (response.type === "dismissed" ? CLOSE_WORDS.unwanted : "");
+    return {label: "Closed", tone: response.type === "dismissed" ? "dismissed" : "quiet", detail: [reason, response.reason === "handled" && told ? told : ""].filter(Boolean).join(" · ")};
   }
   const shortDate = value => {
     const date = new Date(value);
@@ -359,11 +456,24 @@
     const path = document.createElementNS("http://www.w3.org/2000/svg", "path");
     path.setAttribute("d", "M3 4.5 6 7.5 9 4.5"); icon.append(path); return icon;
   }
-  function createSnooze(onChoose, disabled = false) {
+  // A quiet menu that opens above its word: the shape shared by Not now and Close.
+  function createMenu(label, description, note) {
     const menu = make("details", null, "ask-snooze triage-snooze");
-    const summary = make("summary", "Snooze");
-    summary.setAttribute("aria-label", "Snooze until a later date"); summary.append(createChevron());
+    const summary = make("summary", label);
+    summary.setAttribute("aria-label", description); summary.append(createChevron());
     const choices = make("div", null, "ask-snooze-choices");
+    if (note) choices.append(make("p", note, "menu-note"));
+    menu.append(summary, choices);
+    menu.addEventListener("toggle", () => {
+      if (!menu.open) return;
+      for (const other of document.querySelectorAll(".triage-snooze[open]")) if (other !== menu) other.open = false;
+    });
+    return {menu, choices};
+  }
+  // Not now: hidden until a date he picks. It returns then, or sooner when the agent asks something new.
+  function createNotNow(onChoose, disabled = false) {
+    const {menu, choices} = createMenu("Not now", "Not now: hide until a date", "Comes back on the date, or sooner if the ask changes.");
+    menu.dataset.menu = "not-now";
     for (const preset of snoozePresets()) {
       const button = make("button", preset.label, "quiet");
       button.type = "button";
@@ -378,7 +488,7 @@
     const minDate = new Date(); minDate.setDate(minDate.getDate() + 1);
     picker.min = `${minDate.getFullYear()}-${String(minDate.getMonth() + 1).padStart(2, "0")}-${String(minDate.getDate()).padStart(2, "0")}`;
     picker.value = picker.min;
-    picker.setAttribute("aria-label", "Snooze until date");
+    picker.setAttribute("aria-label", "Not now until date");
     const apply = make("button", "Set", "quiet");
     apply.type = "button";
     apply.disabled = disabled;
@@ -392,13 +502,220 @@
     };
     custom.append(picker, apply);
     choices.append(custom);
-    menu.append(summary, choices);
-    menu.addEventListener("toggle", () => {
-      if (!menu.open) return;
-      for (const other of document.querySelectorAll(".triage-snooze[open]")) if (other !== menu) other.open = false;
-    });
     return menu;
   }
+  // Close: finished with this item, and why. The reason is what a report writer learns from.
+  function createClose(onChoose, disabled = false) {
+    const {menu, choices} = createMenu("Close", "Close, with a reason", "Nothing is sent to the agent.");
+    menu.dataset.menu = "close";
+    for (const [reason, label] of CLOSE_REASONS) {
+      const button = make("button", label, "quiet");
+      button.type = "button"; button.disabled = disabled; button.dataset.reason = reason;
+      button.onclick = event => { event.stopPropagation(); menu.open = false; onChoose(reason); };
+      choices.append(button);
+    }
+    return menu;
+  }
+  // Like, Dislike and Save: marks for report writers and for his own shelf. They never move an item.
+  function createMarks(item, change, disabled = false) {
+    const group = make("div", null, "item-marks");
+    const toggle = (label, pressed, description, handler) => {
+      const button = make("button", label, "quiet mark-toggle");
+      button.type = "button"; button.disabled = disabled;
+      button.setAttribute("aria-pressed", String(pressed)); button.title = description;
+      button.onclick = event => { event.stopPropagation(); handler(); };
+      group.append(button);
+    };
+    const rating = item.rating?.value;
+    toggle("Like", rating === "liked", "More reports like this one", () => change({rating: rating === "liked" ? "none" : "liked"}));
+    toggle("Dislike", rating === "disliked", "Fewer reports like this one", () => change({rating: rating === "disliked" ? "none" : "disliked"}));
+    toggle(item.saved_at ? "Saved" : "Save", Boolean(item.saved_at), "Keep this in Saved to come back to", () => change({saved: !item.saved_at}));
+    return group;
+  }
+  const REVERSIBILITY_WORDS = {reversible: "Reversible", costly: "Costly to reverse", irreversible: "Irreversible"};
+  const CONFIDENCE_WORDS = {high: "High confidence", moderate: "Moderate confidence", low: "Low confidence"};
+
+  // The response to one open item, built the same way wherever the item is shown: what is asked, the choices, one
+  // note field, the sentence that says what reaches the agent, and the controls.
+  //   item    a review-list record with `kind` "delivery" or "operation"
+  //   state   {note, chosen}, kept by the caller so that a redraw loses nothing he typed
+  //   send    (action, {choice, note, until, reason, tell}) => Promise<boolean>: record one response
+  //   mark    ({rating, saved, note}) => Promise: record a like, a dislike or a save
+  //   next    optional () => void: the solid button of an item that asks nothing, where another item follows
+  //   stated  true where the page around the panel already states the question, its risk and what needs him
+  // Returns {panel, commit, utility, note}: the panel, its strip of controls, the quiet row within it, the note field.
+  function createResponsePanel(item, {state, disabled = false, send, mark, next, heading = "h3", stated = false}) {
+    const panel = make("section", null, "triage-action-panel");
+    const target = responseTarget(item), asks = Boolean(item.asks);
+    const decision = item.kind === "operation" ? item.primary_decision : null;
+    const choices = asks ? target.choices : [], needs = asks ? target.needs : [];
+    if (asks && !stated) {
+      if (target.question) panel.append(make(heading, target.question, "decision-question"));
+      const risk = [REVERSIBILITY_WORDS[item.kind === "delivery" ? item.reversibility : decision?.reversibility],
+                    CONFIDENCE_WORDS[item.kind === "delivery" ? item.confidence : decision?.confidence]].filter(Boolean);
+      if (risk.length) panel.append(make("p", risk.join(" · "), "decision-meta"));
+    }
+    // The recommendation starts chosen. Without one nothing is chosen, so Approve never approves an arbitrary option.
+    if (choices.length && state.chosen === undefined) state.chosen = choices.find(choice => choice.value === RECOMMENDED)?.value ?? null;
+    let approve = null, reply = null;
+    const draft = () => (state.note || "").trim();
+    const sync = () => {
+      if (approve && choices.length) approve.disabled = disabled || !state.chosen;
+      if (reply) reply.disabled = disabled;            // with nothing written, Reply moves to the field
+    };
+    if (choices.length) {
+      panel.append(createChoices(`response-choice-${target.id.slice(0, 12)}`, "Decision options", choices, state.chosen, disabled, value => { state.chosen = value; sync(); }));
+    }
+    if (asks && !stated && needs.length) {
+      // The actions are labelled and follow the choices, so that Done, or the second thing asked beside a question,
+      // is never a bare list between the question and its options.
+      const list = make("ul", null, "needs-list"); list.setAttribute("aria-label", "Needs you");
+      for (const action of needs) list.append(inlineText("li", action, null, false));
+      panel.append(make("p", choices.length ? "Also needs you" : "Needs you", "margin-label"), list);
+    }
+    const placeholder = !asks ? "Reply to the agent, or say why you like or dislike this"
+      : choices.length || needs.length ? "Add a note for the agent, or write a reply" : "Write your answer";
+    const note = createLine("response-note", state.note || "", placeholder, "Note or reply for the agent", 4000, text => { state.note = text; sync(); });
+    note.disabled = disabled;
+    const commit = make("div", null, "triage-commit"), buttons = make("div", null, "triage-primary-buttons"), utility = make("div", null, "triage-utility-buttons");
+    note.addEventListener("keydown", event => {
+      const solid = buttons.querySelector("button.primary");
+      if (event.key === "Enter" && (event.metaKey || event.ctrlKey) && solid && !solid.disabled) { event.preventDefault(); solid.click(); }
+    });
+    const composer = make("div", null, "ask-composer");
+    composer.append(note);
+    panel.append(composer, make("p", responseCaption(target, {asks, primary: choices.length ? "Approve" : needs.length ? "Done" : null}), "response-caption"));
+
+    // The words in the note field go with whichever control he presses next.
+    const respond = async (action, extra = {}) => {
+      if (await send(action, {...extra, note: draft() || undefined})) { state.note = ""; state.chosen = undefined; }
+    };
+    const button = (label, className, handler) => {
+      const node = make("button", label, className);
+      node.type = "button"; node.disabled = disabled; node.onclick = handler;
+      buttons.append(node);
+      return node;
+    };
+    if (choices.length) {
+      approve = button("Approve", "primary", () => {
+        const matched = choices.find(choice => choice.value === state.chosen);
+        respond("accept", {choice: state.chosen === RECOMMENDED ? RECOMMENDED : matched?.rawLabel || state.chosen});
+      });
+    } else if (needs.length) {
+      approve = button("Done", "primary", () => respond("absorb", {reason: "handled", tell: true}));
+    } else if (!asks && next) {
+      button("Next", "primary", next);
+    }
+    // A reply is the solid button only where it is the answer: an ask with no choices and nothing to mark done.
+    reply = button("Reply", asks && !buttons.childNodes.length ? "primary" : "secondary", () => {
+      if (!draft()) { note.focus(); return; }
+      respond("hold");
+    });
+    sync();
+    const close = () => createClose(reason => respond(closeAction(reason), {reason}), disabled);
+    if (asks) utility.append(createNotNow(until => respond("snooze", {until}), disabled), close());
+    else {
+      utility.append(createMarks(item, marks => {
+        const reason = marks.rating && marks.rating !== "none" ? draft() : "";
+        return Promise.resolve(mark({...marks, ...(reason ? {note: reason} : {})})).then(() => { if (reason) state.note = ""; });
+      }, disabled));
+      if (item.place === "ongoing") utility.append(close());            // ongoing work stays listed until he closes it
+    }
+    commit.append(buttons, utility);
+    panel.append(commit);
+    return {panel, commit, utility, note};
+  }
+
+  // What stands on an item he has already responded to, or that its agent withdrew, with the way back.
+  //   send    as for createResponsePanel; "reopen" clears the response
+  //   resend  optional () => Promise: deliver a recorded approval or reply that did not reach the agent
+  function createResponseOutcome(item, {disabled = false, send, resend}) {
+    const status = responseStatus(item), response = item.kind === "delivery" ? item.response : item.triage;
+    const outcome = make("div", null, "response-outcome"), line = make("p", null, "response-status"), quiet = make("div", null, "response-quiet");
+    line.append(make("span", status.label, status.tone === "positive" ? "outcome-accepted" : status.tone === "dismissed" ? "outcome-dismissed" : "outcome-quiet"));
+    if (status.detail) line.append(make("span", status.detail, "status-detail"));
+    outcome.append(line);
+    if (response?.type === "accepted" && response.choice) {            // what he approved, in the item's own words
+      const chosen = choicesFor(item).find(choice => choice.value === response.choice || choice.rawLabel === response.choice);
+      const words = chosen?.rawLabel || (response.choice !== RECOMMENDED ? response.choice : "");
+      if (words) outcome.append(make("p", words, "response-choice"));
+    }
+    if (response?.note) outcome.append(make("p", (response.type === "waiting" || response.type === "answered" ? "Your reply: " : "Your note: ") + response.note, "note text"));
+    const button = (label, handler) => { const node = make("button", label, "quiet"); node.type = "button"; node.disabled = disabled; node.onclick = handler; quiet.append(node); };
+    // An approval or reply recorded before the agent could be reached, or before this page sent them at all.
+    // Offered on the version he answered: the message names that version, and the agent has published since otherwise.
+    const answeredLatest = response?.version === (item.kind === "delivery" ? item.version : item.latest);
+    if (response && answeredLatest && status.told === false && resend && responseTarget(item).session) button("Send to agent", resend);
+    if (response) button("Reopen", () => send("reopen"));
+    if (quiet.childNodes.length) outcome.append(quiet);
+    return outcome;
+  }
+
+  // The response on an item's own page: the panel while the item is open, what stands once he has responded.
+  //   mount    the element the response is drawn into
+  //   item     the item record the page was served with (`kind` "delivery" or "operation")
+  //   stated   as for createResponsePanel
+  //   changed  optional (item) => void, called with each record the service returns
+  //   drawn    optional () => void, called after each redraw, for a page that arranges its own text around the panel
+  // Returns {item: () => record, update: record => void, respond: (action, extra) => Promise<boolean>, writing: () => boolean}.
+  function mountItemResponse(mount, {item, stated = false, changed, drawn}) {
+    let current = item, busy = false, failed = "";
+    const state = {};
+    const accept = record => {
+      current = {...record, kind: item.kind, version_count: record.version_count ?? record.versions?.length ?? current.version_count};
+      changed?.(current);
+    };
+    async function respond(action, extra = {}) {
+      if (busy) return false;
+      busy = true; failed = ""; draw();
+      let succeeded = false;
+      try {
+        const result = await respondToItem(responseTarget(current), action, extra);
+        accept(result.record); succeeded = true;
+        if (result.told === false) failed = `Recorded here. It did not reach the agent: ${result.reason}`;
+      } catch (error) { failed = error.message + (state.note ? " Your note is still here." : ""); }
+      finally { busy = false; draw(); }
+      return succeeded;
+    }
+    async function run(work) {
+      if (busy) return;
+      busy = true; failed = ""; draw();
+      try { accept(await work()); } catch (error) { failed = error.message; }
+      finally { busy = false; draw(); }
+    }
+    function draw() {
+      const parts = [], response = current.kind === "delivery" ? current.response : current.triage;
+      const typing = mount.contains(document.activeElement) && document.activeElement.classList.contains("response-note");
+      const open = current.place === "needs_response" || (!current.asks && !current.withdrawn && current.place !== "with_agent" && current.place !== "not_now");
+      const conversation = responseTarget(current).session ? conversationLink("agentcoord://thread/" + responseTarget(current).session) : null;
+      // Opening a delivery's conversation is recorded as discussing it; it is not a response and moves nothing.
+      if (conversation && current.kind === "delivery" && current.thread) {
+        conversation.onclick = () => { request("/api/delivery-response", {id: current.id, action: "discuss"}).catch(() => {}); };
+      }
+      if (current.latest === false) parts.push(make("p", "Responses are given on the latest version.", "note"));
+      else {
+        if (response || current.withdrawn) {
+          parts.push(createResponseOutcome(current, {disabled: busy, send: respond,
+            resend: () => run(() => tellAgent(responseTarget(current), response))}));
+        }
+        if (open) {
+          const {panel, utility} = createResponsePanel(current, {state, disabled: busy, stated, send: respond,
+            mark: marks => run(() => markItem(responseTarget(current), marks))});
+          if (conversation) utility.append(conversation);
+          parts.push(panel);
+        } else if (conversation) parts.push(conversation);
+      }
+      if (failed) { const alert = make("p", failed, "failure"); alert.setAttribute("role", "alert"); parts.push(alert); }
+      mount.replaceChildren(...parts);
+      mount.dataset.dirty = String(Boolean((state.note || "").trim()));
+      if (typing) mount.querySelector(".response-note")?.focus();
+      drawn?.();
+    }
+    draw();
+    addEventListener("beforeunload", event => { if ((state.note || "").trim()) { event.preventDefault(); event.returnValue = ""; } });
+    return {item: () => current, update: record => { accept(record); if (!busy) draw(); }, respond, writing: () => Boolean((state.note || "").trim())};
+  }
+
   document.addEventListener("click", event => {
     for (const menu of document.querySelectorAll(".triage-snooze[open]")) {
       if (!menu.contains(event.target)) menu.open = false;
@@ -411,7 +728,8 @@
       menu.querySelector("summary")?.focus();
     }
   });
-  window.StatusControls = {make, reviewButton, time, moment, elapsed, shortDate, listTitle, fitTitles, discussLink, addressText,
-    createReviewMetadata, reviewAge, inlineText, appendReviewContext, pathTitle, createChoices, createLine, createPicker, createChevron, createSnooze, pickers, base, request, measure, localizeTimes, destination,
-    sendItemMessage, WORK_TYPES, DOMAINS, TRIAGE_WORDS};
+  window.StatusControls = {make, reviewButton, time, moment, elapsed, shortDate, listTitle, fitTitles, conversationLink, addressText,
+    createReviewMetadata, reviewAge, inlineText, appendReviewContext, pathTitle, createChoices, createLine, createPicker, createChevron, pickers, base, request, measure, localizeTimes, destination,
+    DOMAINS, RECOMMENDED, CLOSE_REASONS, closeAction, choicesFor, responseTarget, respondToItem, tellAgent, markItem,
+    responseCaption, responseStatus, createNotNow, createClose, createMarks, createResponsePanel, createResponseOutcome, mountItemResponse};
 })();

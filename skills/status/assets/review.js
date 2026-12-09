@@ -1,28 +1,30 @@
 "use strict";
 (() => {
-  const {make, reviewButton, time, elapsed, shortDate, listTitle, fitTitles, discussLink, createChoices, createLine, createSnooze, createChevron, createReviewMetadata, reviewAge, inlineText, appendReviewContext, pathTitle,
-         base, request, measure, sendItemMessage, WORK_TYPES, DOMAINS} = window.StatusControls;
+  const {make, reviewButton, time, elapsed, shortDate, listTitle, fitTitles, conversationLink, createChevron, createReviewMetadata, reviewAge, inlineText, appendReviewContext, pathTitle,
+         base, request, measure, DOMAINS, RECOMMENDED, closeAction, choicesFor, responseTarget, respondToItem, markItem,
+         responseStatus, createNotNow, createClose, createResponsePanel} = window.StatusControls;
   const element = id => document.getElementById(id);
   const root = element("review-root");
   let review = null, signature = "", undo = null, noticeTimer = null, revision = 0, searched = "";
   const WEEK = 7 * 86400e3;
-  const isActionable = item => item.work_type !== "standing" && (item.work_type === "staff_work" || hasDecision(item));
-  const olderOpen = {"staff-work": false, explore: false};
-  let quietStandingOpen = false, snoozedOpen = false;
+  // Where an item stands is decided by the service (item.place); the page groups by it and decides nothing itself.
+  const OPEN_PLACES = new Set(["needs_response", "unread_report", "ongoing"]);
+  const ONGOING_STATES = new Set(["on_track", "at_risk", "off_track", "blocked", "paused"]);
+  const OFF_COURSE = ["blocked", "off_track", "at_risk"];
+  const olderOpen = {decisions: false, reports: false};
+  let quietOngoingOpen = false, notNowOpen = false;
   const pending = new Set();
-  const filters = {domain: null, workType: null, maxMinutes: null};
+  const filters = {domain: null, maxMinutes: null};
 
   // Triage state: active item key and index, queue scope, split-sheet state, and per-item drafts.
   let triageActiveKey = null;
   let triageActiveIndex = 0, triageQueueContext = "";
-  let triageScope = "decisions";
+  let triageScope = "needs";                        // "needs": what waits for a response; "reports": finished work to read
   let triageSplitOpen = false;
   let queueObserver = null, commitObserver = null;
   let lastSheetSrc = "", renderedActiveKey = null, filterDisclosureOpen = false, departingCard = null;
   let clearedCount = 0, stepDirection = "forward";   // items cleared during this visit; the way the next sheet arrives
-  const draftNotes = new Map();
-  const chosenChoices = new Map();
-  const CUSTOM_CHOICE = "__custom__";
+  const responseStates = new Map();                 // per item: {note, chosen}, so a redraw loses nothing he typed
 
   const mode = () => document.querySelector('input[name="mode"]:checked')?.value || "triage";
   const setMode = (next, {sync = true} = {}) => {
@@ -39,8 +41,6 @@
   const plural = (count, noun, many = noun + "s") => `${count} ${count === 1 ? noun : many}`;
   const matches = (query, ...parts) => !query || parts.filter(Boolean).join(" ").toLowerCase().includes(query);
   const STATE_WORDS = {on_track: "On track", at_risk: "At risk", off_track: "Off track", blocked: "Blocked", paused: "Paused", done: "Done"};
-  const REVERSIBILITY_WORDS = {reversible: "Reversible", costly: "Costly to reverse", irreversible: "Irreversible"};
-  const CONFIDENCE_WORDS = {high: "High confidence", moderate: "Moderate confidence", low: "Low confidence"};
 
   function syncUrl() {
     const params = new URLSearchParams();
@@ -48,7 +48,6 @@
     if (m !== "triage") params.set("mode", m);
     if (m === "all" && view() !== "open") params.set("view", view());
     if (filters.domain) params.set("domain", filters.domain);
-    if (filters.workType) params.set("work_type", filters.workType);
     if (filters.maxMinutes) params.set("max_minutes", String(filters.maxMinutes));
     const qs = params.toString();
     history.replaceState(null, "", qs ? `${location.pathname}?${qs}` : location.pathname);
@@ -76,41 +75,18 @@
     return item.kind === "delivery" ? `${base}/deliveries/${item.id}` : `${base}/reports/${item.latest}`;
   }
 
-  function itemSession(item) {
-    if (item.kind === "ask") return item.session_id || null;
-    if (item.kind === "delivery") {
-      const m = typeof item.thread === "string" && item.thread.match(/^agentcoord:\/\/thread\/([A-Za-z0-9_-]{1,128})$/);
-      return m ? m[1] : (item.origin?.thread_id || null);
-    }
-    return item.origin?.thread_id || (item.threads?.length ? item.threads[item.threads.length - 1] : null);
-  }
+  const itemSession = item => item.kind === "ask" ? item.session_id || null : responseTarget(item).session;
+  const itemResponse = item => item.kind === "delivery" ? item.response : item.triage;
 
   function itemThreadLink(item) {
     const s = itemSession(item);
     return s ? `agentcoord://thread/${s}` : null;
   }
 
-  function itemBucket(item) {
-    if (item.kind === "delivery") {
-      const r = item.response;
-      if (!r) return "open";
-      if (r.type === "snoozed") return "snoozed";
-      if (r.type === "later") return "later";
-      if (r.type === "waiting") return "waiting";
-      return item.unread ? "open" : "done";
-    }
-    const t = item.triage;
-    if (!t) return "open";
-    if (t.type === "snoozed") return "snoozed";
-    if (t.type === "later") return "later";
-    if (t.type === "waiting") return "waiting";
-    return "done";
-  }
-
-  function hasDecision(item) {
-    if (item.kind === "ask") return true;
-    if (item.kind === "delivery") return Boolean(item.decision || item.recommended_default);
-    return Boolean(item.primary_decision || item.decision_count > 0 || item.needs_you_count > 0 || item.ask_count > 0);
+  // The section an item belongs to wherever it is listed: what it asks first, then what it is.
+  function sectionOf(item) {
+    if (item.asks) return "decisions";
+    return item.kind === "operation" && ONGOING_STATES.has(item.state) ? "ongoing" : "reports";
   }
 
   function priorityScore(item, now = Date.now()) {
@@ -132,11 +108,11 @@
       if (item.state === "blocked" || item.state === "off_track") score += 25;
       else if (item.state === "at_risk") score += 15;
       if ((item.ask_count || 0) > 0) score += 20;
-      if ((item.decision_count || 0) > 0 || (item.needs_you_count || 0) > 0) score += 12;
+      if (item.asks) score += 12;
     } else {
       if (item.reversibility === "irreversible") score += 15;
       else if (item.reversibility === "costly") score += 8;
-      if (item.decision || item.recommended_default) score += 12;
+      if (item.asks) score += 12;
     }
     if (item.unread) score += 5;
     return score;
@@ -166,50 +142,13 @@
     return null;
   }
 
-  function triageOutcomeFlag(item) {
-    const t = item.kind === "delivery" ? item.response : item.triage;
-    if (!t) return null;
-    const given = item.kind === "delivery" && t.version !== item.id
-      ? ` version ${item.response_version_number || "earlier"}` : "";
-    if (t.type === "accepted") return flag("Accepted" + given, "outcome-accepted");
-    if (t.type === "answered") return flag("Answered" + given, "outcome-accepted");
-    if (t.type === "absorbed") return flag("Done" + given, "outcome-accepted");
-    if (t.type === "waiting") return flag("Waiting on agent", "tone-quiet");
-    if (t.type === "later") return flag("Later", "flag-state");
-    if (t.type === "snoozed") return flag("Snoozed until " + shortDate(t.snooze_until), "flag-state");
-    if (t.type === "dismissed") return flag("Dismissed" + given, "outcome-dismissed");
-    return null;
-  }
-
-  function buildChoicesForItem(item) {
-    if (item.kind === "delivery") {
-      const options = item.decision?.options || [];
-      return [
-        ...(item.recommended_default ? [{value: "recommended_default", label: item.recommended_default, rawLabel: item.recommended_default, tag: "Recommended"}] : []),
-        ...options.map(opt => ({value: opt, label: opt, rawLabel: opt})),
-      ];
-    }
-    if (item.kind === "operation" && item.primary_decision) {
-      const pd = item.primary_decision;
-      const opts = pd.options || [];
-      if (!opts.length && pd.recommendation) {
-        return [{value: "recommended_default", label: pd.recommendation, rawLabel: pd.recommendation, tag: "Recommended"}];
-      }
-      const hasRec = opts.some(o => o.recommended);
-      const list = opts.map(o => ({
-        value: o.recommended ? "recommended_default" : o.label,
-        label: o.label + (o.summary ? ` — ${o.summary}` : ""),
-        title: o.label,
-        detail: o.summary || undefined,
-        rawLabel: o.label,
-        tag: o.recommended ? "Recommended" : undefined,
-      }));
-      if (!hasRec && pd.recommendation) {
-        list.unshift({value: "recommended_default", label: pd.recommendation, rawLabel: pd.recommendation, tag: "Recommended"});
-      }
-      return list;
-    }
-    return [];
+  function outcomeFlag(item) {
+    const status = responseStatus(item);
+    if (!status) return item.place === "closed" && !item.unread ? flag("Read", "tone-quiet") : null;
+    const response = itemResponse(item);
+    const given = item.kind === "delivery" && response && response.version !== item.id
+      ? ` on version ${item.response_version_number || "an earlier one"}` : "";
+    return flag(status.label + given, status.tone === "positive" ? "outcome-accepted" : status.tone === "dismissed" ? "outcome-dismissed" : "flag-state");
   }
 
   function packetText(tag, text, className) {
@@ -217,10 +156,8 @@
   }
 
   function previewText(item) {
-    // Rows in the decision sections preview the agent's call; exploratory reads preview their finding.
-    return isActionable(item)
-      ? item.spine?.call || item.recommended_default || item.primary_decision?.recommendation || ""
-      : item.spine?.what || item.summary || "";
+    // A row that asks something previews what is asked; a report previews what it found.
+    return item.asks ? item.spine?.call || "" : item.spine?.what || item.summary || "";
   }
 
   function makeSpineElement(item) {
@@ -329,45 +266,39 @@
     return button;
   }
 
-  function buildActions(item, bucket) {
-    const key = itemKey(item);
-    const disabled = pending.has(key);
+  function buildActions(item) {
+    const disabled = pending.has(itemKey(item));
     const nodes = [];
-    const act = (action, extra) => item.kind === "delivery" ? respond(item, action, extra) : triageOperation(item, action, extra);
-    if (bucket === "open") {
-      const canQuickAccept = item.kind === "delivery"
-        ? (!item.response && item.recommended_default && item.reversibility !== "irreversible" && item.work_type === "staff_work")
-        : (!item.triage && item.primary_decision && item.primary_decision.reversibility !== "irreversible");
-      if (canQuickAccept) {
-        nodes.push(makeActionButton("Approve", () => act("accept", {choice: "recommended_default"}), "", disabled));
+    const save = () => makeActionButton(item.saved_at ? "Saved" : "Save", () => mark(item, {saved: !item.saved_at}), "quiet", disabled);
+    if (item.place === "needs_response") {
+      const reversibility = item.kind === "delivery" ? item.reversibility : item.primary_decision?.reversibility;
+      if (choicesFor(item).some(choice => choice.value === RECOMMENDED) && reversibility !== "irreversible") {
+        nodes.push(makeActionButton("Approve", () => act(item, "accept", {choice: RECOMMENDED}), "", disabled));
       }
-      nodes.push(makeActionButton("Mark done", () => act("absorb"), "quiet", disabled));
-      nodes.push(makeActionButton("Later", () => act("later"), "quiet", disabled));
-      nodes.push(createSnooze(until => act("snooze", {snooze_until: until}), disabled));
-      nodes.push(makeActionButton("Dismiss", () => act("dismiss"), "quiet", disabled));
-    } else if (bucket === "later" || bucket === "snoozed" || bucket === "waiting") {
-      nodes.push(makeActionButton("Mark done", () => act("absorb"), "quiet", disabled));
-      nodes.push(makeActionButton("Reopen", () => act("reopen"), "quiet", disabled));
-      nodes.push(makeActionButton("Dismiss", () => act("dismiss"), "quiet", disabled));
-    } else {
-      nodes.push(makeActionButton("Reopen", () => act("reopen"), "quiet", disabled));
-    }
+      nodes.push(createNotNow(until => act(item, "snooze", {until}), disabled));
+      nodes.push(createClose(reason => act(item, closeAction(reason), {reason}), disabled));
+    } else if (item.place === "unread_report") {
+      nodes.push(makeActionButton("Mark read", () => markRead(item), "quiet", disabled), save());
+    } else if (item.place === "ongoing") {
+      nodes.push(createClose(reason => act(item, closeAction(reason), {reason}), disabled));
+    } else if (itemResponse(item)) {
+      nodes.push(makeActionButton("Reopen", () => act(item, "reopen"), "quiet", disabled));
+    } else nodes.push(save());
     return nodes;
   }
 
   function unifiedRow(item) {
-    const bucket = itemBucket(item);
-    const closed = bucket === "done";
+    const closed = item.place === "closed";
     const key = itemKey(item);
-    const outcome = triageOutcomeFlag(item);
-    const isUnread = item.unread && bucket === "open";
+    const outcome = OPEN_PLACES.has(item.place) ? null : outcomeFlag(item);
+    const isUnread = item.unread && OPEN_PLACES.has(item.place);
     const flags = [createReviewMetadata(item, {outcome})];
     const href = itemHref(item);
     const callText = previewText(item);
     const excerptNode = callText ? inlineText("span", callText) : null;
     const node = row({
       key, kind: item.kind, state: isUnread ? "unread" : "read", closed, href, title: item.title,
-      flags, excerptNode, at: item.received_at, actionNodes: buildActions(item, bucket)
+      flags, excerptNode, at: item.received_at, actionNodes: buildActions(item)
     });
     if (item.kind === "operation") {
       node.dataset.operationState = item.state || "unknown";
@@ -410,31 +341,28 @@
   }
 
   function matchingReviewAsks(query) {
-    return review.asks.asks.filter(ask => !filters.domain && !filters.workType &&
+    return review.asks.asks.filter(ask => !filters.domain &&
       (!filters.maxMinutes || (ask.effort_minutes || 1) <= filters.maxMinutes) &&
       matches(query, ask.title, ask.detail, ask.context, ask.unblocks, ask.project_label, ask.thread_title))
       .sort(compareAsks);
   }
 
+  // Two queues. `needsQueue` is everything that waits for a response: Ribbon Field asks, then reports and deliveries
+  // that ask something. Only it is counted. `reportQueue` is finished work that asks nothing and has not been read.
   function computeTriageQueue(allItems, asks, query) {
-    const openItems = allItems
-      .filter(item => itemBucket(item) === "open" && item.work_type !== "standing" && itemMatchesFilters(item, query));
+    const matching = allItems.filter(item => itemMatchesFilters(item, query));
+    const newest = (a, b) => (Date.parse(b.received_at) || 0) - (Date.parse(a.received_at) || 0);
     const askItems = [...asks].sort(compareAsks).map(a => ({...a, ask_kind: a.kind, kind: "ask", received_at: a.created_at}));
-    const decisions = openItems.filter(isActionable).sort((a, b) => (priorityScore(b) - priorityScore(a))
-      || ((Date.parse(b.received_at) || 0) - (Date.parse(a.received_at) || 0)));
-    const decisionQueue = [...askItems, ...decisions];
-    const fullOpenQueue = [
-      ...decisionQueue,
-      ...openItems.filter(item => !decisionQueue.includes(item))
-        .sort((a, b) => (priorityScore(b) - priorityScore(a)) || ((Date.parse(b.received_at) || 0) - (Date.parse(a.received_at) || 0))),
-    ];
-    return {decisionQueue, fullOpenQueue};
+    const needsQueue = [...askItems, ...matching.filter(item => item.place === "needs_response")
+      .sort((a, b) => (priorityScore(b) - priorityScore(a)) || newest(a, b))];
+    const reportQueue = matching.filter(item => item.place === "unread_report").sort(newest);
+    return {needsQueue, reportQueue};
   }
 
   function currentTriageQueue() {
     const query = element("review-search").value.trim().toLowerCase();
-    const {decisionQueue, fullOpenQueue} = computeTriageQueue(reviewItems(), matchingReviewAsks(query), query);
-    return triageScope === "all_open" ? fullOpenQueue : decisionQueue;
+    const {needsQueue, reportQueue} = computeTriageQueue(reviewItems(), matchingReviewAsks(query), query);
+    return triageScope === "reports" ? reportQueue : needsQueue;
   }
 
   function advanceTriageAfterRemoval(key, queue = currentTriageQueue()) {
@@ -458,42 +386,9 @@
 
   function openItemInTriage(item, {openSheet = false} = {}) {
     triageActiveKey = itemKey(item);
-    if (!hasDecision(item) && item.work_type !== "staff_work") {
-      triageScope = "all_open";
-    }
+    triageScope = item.kind !== "ask" && item.place === "unread_report" ? "reports" : "needs";
     triageSplitOpen = openSheet;
     setMode("triage");
-  }
-
-  async function sendAndHoldFromTriage(item) {
-    const key = itemKey(item);
-    if (pending.has(key)) return;
-    const text = (draftNotes.get(key) || "").trim();
-    if (!text) {
-      element("triage-card-host").querySelector(".response-note")?.focus();
-      failure("Write what you want changed in the note box, then click Send & Hold.");
-      return;
-    }
-    const session = itemSession(item);
-    if (!session) {
-      failure("This item has no linked Ribbon Field conversation.");
-      return;
-    }
-    await change(key, async () => {
-      await sendItemMessage({
-        kind: item.kind === "delivery" ? "delivery" : "report",
-        id: item.kind === "delivery" ? item.id : item.latest,
-        session,
-        label: `${item.kind === "delivery" ? "your delivery" : "your report"} "${item.title}"`,
-        text,
-      });
-      if (item.kind === "delivery") {
-        await request("/api/delivery-response", {id: item.id, action: "hold", note: text});
-      } else {
-        await request("/api/operation-triage", {id: item.latest, action: "hold", note: text});
-      }
-      draftNotes.delete(key);
-    }, "Sent to agent & moved to Waiting.", () => (item.kind === "delivery" ? respond(item, "reopen") : triageOperation(item, "reopen")));
   }
 
   // Position in the queue as a small graduated meter beneath the count: ten ticks, inked up to the item in hand.
@@ -534,7 +429,7 @@
     return list;
   }
 
-  function clearState(decisionCount, openCount, filtered) {
+  function clearState(needsCount, reportCount, filtered) {
     const box = make("div", null, "triage-empty-card");
     const check = document.createElementNS("http://www.w3.org/2000/svg", "svg");
     check.setAttribute("viewBox", "0 0 48 48"); check.setAttribute("aria-hidden", "true"); check.classList.add("queue-clear-check");
@@ -545,14 +440,16 @@
     }
     // A search or filter that matches nothing is not an empty queue; the check mark is kept for the real thing.
     if (filtered) box.append(make("h2", "Nothing in this queue matches."));
-    else box.append(check, make("h2", "Nothing needs you."));
+    else box.append(check, make("h2", triageScope === "reports" ? "No reports left to read." : "Nothing needs a response."));
     if (clearedCount && !filtered) box.append(make("p", `${clearedCount} cleared this visit.`, "clear-tally"));
     const actions = make("div", null, "clear-actions");
-    if (triageScope === "decisions" && openCount > 0) {
-      const browse = make("button", `Browse ${plural(openCount, "prototype or read", "prototypes & reads")}`, "secondary");
-      browse.type = "button"; browse.onclick = () => { triageScope = "all_open"; render(); };
-      actions.append(browse);
-    }
+    const other = (label, scope) => {
+      const button = make("button", label, "secondary");
+      button.type = "button"; button.onclick = () => { triageScope = scope; triageActiveKey = null; render(); };
+      actions.append(button);
+    };
+    if (triageScope === "needs" && reportCount > 0) other(`Read ${plural(reportCount, "report")}`, "reports");
+    if (triageScope === "reports" && needsCount > 0) other(`${plural(needsCount, "item")} ${needsCount === 1 ? "needs" : "need"} a response`, "needs");
     const brief = make("button", "Open Brief", "quiet");
     brief.type = "button"; brief.onclick = () => setMode("brief");
     actions.append(brief);
@@ -565,8 +462,8 @@
     const queueContext = JSON.stringify([triageScope, query, filters]);
     // Changed criteria retain the selected item when it still matches, otherwise start at the first match.
     if (queueContext !== triageQueueContext) { triageActiveIndex = 0; triageQueueContext = queueContext; }
-    const {decisionQueue, fullOpenQueue} = computeTriageQueue(allItems, asks, query);
-    const queue = triageScope === "all_open" ? fullOpenQueue : decisionQueue;
+    const {needsQueue, reportQueue} = computeTriageQueue(allItems, asks, query);
+    const queue = triageScope === "reports" ? reportQueue : needsQueue;
 
     if (!queue.length) {
       drawToolbar(queue, 0);
@@ -574,8 +471,8 @@
       element("triage-split-pane").hidden = true;
       root.dataset.splitOpen = "false"; root.dataset.queue = "clear";
       renderedActiveKey = null;
-      replaceActiveCard(clearState(decisionQueue.length, fullOpenQueue.length, Boolean(query) || Object.values(filters).some(Boolean)));
-      return decisionQueue.length;
+      replaceActiveCard(clearState(needsQueue.length, reportQueue.length, Boolean(query) || Object.values(filters).some(Boolean)));
+      return needsQueue.length;
     }
     root.dataset.queue = "open";
 
@@ -637,11 +534,15 @@
       replaceActiveCard(card);
       element("triage-split-pane").hidden = true;
       root.dataset.splitOpen = "false";
-      return decisionQueue.length;
+      return needsQueue.length;
     }
 
     const disabled = pending.has(activeKey);
+    // Two kinds of sheet. One asks something: approve, reply, not now or close. The other reports finished work:
+    // reading it is all it needs, so it offers Next, a reply, and marks for the writers.
+    const asksSomething = active.place === "needs_response";
     const card = make("article", null, "triage-card");
+    card.dataset.asks = String(asksSomething);
     arrive(card);
 
     // Header: one line of metadata with the way to the full report, the title, the summary.
@@ -690,8 +591,9 @@
     // Margin: the figures, the reasoning and what changed. Beside the response on a wide sheet, around it on a phone.
     const packet = makeSpineElement(active);
     packet.querySelector('[data-part="what"]')?.remove();
+    // What is asked is stated once, by the question and its choices; the margin keeps only the reasoning.
+    if (asksSomething) packet.querySelector('[data-part="call"]')?.remove();
     const numbers = figures(active);
-    // The agent's call leads its reasoning.
     const callRow = packet.querySelector('[data-part="call"]');
     if (callRow) callRow.parentElement.prepend(callRow);
     const reasoning = packet.querySelector(".spine-row") ? packet : null;
@@ -700,155 +602,21 @@
     const related = make("div", null, "sheet-related");
     window.StatusAsks.appendRelatedLinks(related, active);
 
-    // Response: the question, the choices, a note, then one solid button.
-    const actionPanel = make("section", null, "triage-action-panel");
-    const pd = active.kind === "operation" ? active.primary_decision : null;
-    const questionText = active.kind === "delivery" ? active.decision?.question : pd?.question;
-    if (questionText) actionPanel.append(make("h3", questionText, "decision-question"));
-    const rev = active.kind === "delivery" ? active.reversibility : pd?.reversibility;
-    const conf = active.kind === "delivery" ? active.confidence : pd?.confidence;
-    const risk = [REVERSIBILITY_WORDS[rev], CONFIDENCE_WORDS[conf]].filter(Boolean);
-    if (risk.length) actionPanel.append(make("p", risk.join(" · "), "decision-meta"));
-
-    const choices = buildChoicesForItem(active);
-    if (!chosenChoices.has(activeKey) && choices.length) {
-      chosenChoices.set(activeKey, choices[0].value);
-    }
-    const displayChoices = choices.length ? [...choices, {value: CUSTOM_CHOICE, label: "Custom response"}] : [];
-    const currentChoice = chosenChoices.has(activeKey) ? chosenChoices.get(activeKey) : null;
-    const session = itemSession(active);
-    const isCustomChoice = val => !choices.length || !val || val === CUSTOM_CHOICE;
-    const placeholderFor = val => isCustomChoice(val)
-      ? "Write your response to resolve this"
-      : (session ? "Note or changes for the agent" : "Note for the agent");
-    let noteField = null, primaryBtn = null, holdBtn = null, doneBtn = null;
-    // Work that offers no choice is finished by reading it: Mark done is its solid button until words are
-    // written, and then Send, which sits with the note, takes the weight.
-    const openEnded = !choices.length;
-    const syncPrimaryControls = () => {
-      const current = chosenChoices.get(activeKey);
-      const custom = isCustomChoice(current);
-      const hasText = Boolean((draftNotes.get(activeKey) || "").trim());
-      if (noteField) noteField.placeholder = placeholderFor(current);
-      if (primaryBtn) {
-        primaryBtn.textContent = custom ? "Send" : "Approve";
-        primaryBtn.disabled = disabled || (custom && !hasText);
-        if (openEnded) primaryBtn.className = hasText ? "primary" : "secondary";
-      }
-      if (doneBtn) doneBtn.className = hasText ? "secondary" : "primary";
-      if (openEnded && primaryBtn) primaryBtn.dataset.armed = String(hasText);
-    };
-    if (displayChoices.length) {
-      actionPanel.append(createChoices(`triage-choice-${activeKey}`, "Decision options", displayChoices, currentChoice, disabled, val => {
-        chosenChoices.set(activeKey, val);
-        syncPrimaryControls();
-        if (isCustomChoice(val)) noteField?.focus();
-      }));
-    }
-
-    const noteVal = draftNotes.get(activeKey) || "";
-    noteField = createLine("response-note", noteVal, placeholderFor(currentChoice), "Note for the agent", 4000, text => {
-      draftNotes.set(activeKey, text);
-      syncPrimaryControls();
-    });
-    noteField.disabled = disabled;
-    noteField.addEventListener("keydown", event => {
-      if (event.key === "Enter" && (event.metaKey || event.ctrlKey) && primaryBtn && !primaryBtn.disabled) {
-        event.preventDefault();
-        primaryBtn.click();
-      }
-    });
-    const composer = make("div", null, "ask-composer"), composerFooter = make("div", null, "ask-composer-footer");
-    composer.append(noteField, composerFooter);
-    actionPanel.append(composer);
-
-    const finishTriageAction = fn => async () => {
-      const succeeded = await fn();
-      if (succeeded !== false) {
-        window.scrollTo(0, 0);
-      }
-    };
-    const act = (action, extra = {}) => {
-      const note = (draftNotes.get(activeKey) || "").trim() || undefined;
-      const payload = {...extra, ...(note ? {note} : {})};
-      const call = active.kind === "delivery" ? () => respond(active, action, payload) : () => triageOperation(active, action, payload);
-      return finishTriageAction(async () => {
-        const succeeded = await call();
-        if (succeeded) { draftNotes.delete(activeKey); chosenChoices.delete(activeKey); }
+    // Response: the question, what needs him, the choices, a note, then the controls every item shares.
+    if (!responseStates.has(activeKey)) responseStates.set(activeKey, {});
+    const {panel: actionPanel, commit, utility: utilRow} = createResponsePanel(active, {
+      state: responseStates.get(activeKey), disabled,
+      send: async (action, extra) => {
+        const succeeded = await act(active, action, extra);
+        if (succeeded) { responseStates.delete(activeKey); window.scrollTo(0, 0); }
         return succeeded;
-      })();
-    };
-    const sendFreeTextAnswer = () => finishTriageAction(async () => {
-      const text = (draftNotes.get(activeKey) || "").trim();
-      if (!text) { noteField?.focus(); return false; }
-      return change(activeKey, async () => {
-        if (active.kind === "delivery") {
-          await request("/api/delivery-response", {id: active.id, action: "answer", note: text});
-        } else {
-          await request("/api/operation-triage", {id: active.latest, action: "answer", note: text});
-        }
-        if (session) {
-          await sendItemMessage({
-            kind: active.kind === "delivery" ? "delivery" : "report",
-            id: active.kind === "delivery" ? active.id : active.latest,
-            session,
-            label: `${active.kind === "delivery" ? "your delivery" : "your report"} "${active.title}"`,
-            text,
-            mode: "answer",
-          }).catch(() => {});
-        }
-        draftNotes.delete(activeKey);
-        chosenChoices.delete(activeKey);
-      }, "Answered.", () => (active.kind === "delivery" ? respond(active, "reopen") : triageOperation(active, "reopen")));
-    })();
-
-    // Send & Hold is the second commitment: it sends the note and waits for the agent, and stands beside the first.
-    if (session) {
-      holdBtn = make("button", "Send & Hold", "secondary");
-      holdBtn.type = "button"; holdBtn.disabled = disabled;
-      holdBtn.setAttribute("aria-describedby", "send-hold-outcome");
-      holdBtn.title = "Send & Hold sends your note and moves this to Waiting until the agent revises it.";
-      holdBtn.onclick = () => sendAndHoldFromTriage(active);
-      const outcome = make("p", "Send & Hold sends your note and moves this to Waiting until the agent revises it.", "send-hold-outcome visually-hidden");
-      outcome.id = "send-hold-outcome"; actionPanel.append(outcome);
-    }
-
-    const commit = make("div", null, "triage-commit");
-    const btnRow = make("div", null, "triage-primary-buttons");
-    primaryBtn = make("button", isCustomChoice(currentChoice) ? "Send" : "Approve", "primary");
-    primaryBtn.type = "button";
-    primaryBtn.onclick = () => {
-      const chosenVal = chosenChoices.get(activeKey);
-      if (isCustomChoice(chosenVal)) {
-        sendFreeTextAnswer();
-        return;
-      }
-      const matched = choices.find(c => c.value === chosenVal);
-      const choiceArg = chosenVal === "recommended_default" ? "recommended_default" : (matched?.rawLabel || chosenVal);
-      act("accept", {choice: choiceArg});
-    };
-    if (openEnded) {
-      doneBtn = make("button", "Mark done", "primary");
-      doneBtn.type = "button"; doneBtn.disabled = disabled; doneBtn.onclick = () => act("absorb");
-      composerFooter.append(primaryBtn); btnRow.append(doneBtn);
-    } else btnRow.append(primaryBtn);
-    if (holdBtn) btnRow.append(holdBtn);
-    syncPrimaryControls();
-
-    const utilRow = make("div", null, "triage-utility-buttons"), footRow = make("div", null, "sheet-foot");
-    const addUtil = (parent, label, handler) => {
-      const b = reviewButton(label, "quiet");
-      b.disabled = disabled; b.onclick = handler;
-      parent.append(b);
-    };
-    addUtil(utilRow, "Later", () => act("later"));
-    utilRow.append(createSnooze(until => act("snooze", {snooze_until: until}), disabled));
-    if (!openEnded) addUtil(utilRow, "Mark done", () => act("absorb"));
-    addUtil(footRow, "Dismiss", () => act("dismiss"));
+      },
+      mark: marks => mark(active, marks),
+      next: async () => { if (await markRead(active)) window.scrollTo(0, 0); },
+    });
+    const footRow = make("div", null, "sheet-foot");
     const rfHref = itemThreadLink(active);
-    if (rfHref) { const link = discussLink(rfHref); link.textContent = "Discuss ↗"; footRow.append(link); }
-    commit.append(btnRow, utilRow);
-    actionPanel.append(commit);
+    if (rfHref) footRow.append(conversationLink(rfHref));
     // On a phone the commitments are a fixed strip; the sheet keeps exactly that much clearance beneath its text.
     requestAnimationFrame(() => {
       if (!commit.isConnected) return;
@@ -872,8 +640,10 @@
     if (reasoning) margin.append(reasoning);
     if (numbers && !oneColumn) margin.append(numbers);
     for (const part of [probeEl, diffEl, related.childNodes.length ? related : null]) if (part) margin.append(part);
-    if (phone || triageSplitOpen) margin.append(footRow);
-    else utilRow.append(...footRow.childNodes);
+    if (footRow.childNodes.length) {
+      if (phone || triageSplitOpen) margin.append(footRow);
+      else utilRow.append(...footRow.childNodes);
+    }
     columns.append(main);
     if (margin.textContent.trim()) columns.append(margin);
     card.append(columns);
@@ -908,19 +678,18 @@
       splitPane.replaceChildren();
     }
 
-    return decisionQueue.length;
+    return needsQueue.length;
   }
 
-  // Brief: today's counts as a register that leads to each section, the first asks and decisions, and the
-  // standing monitors that are off course. Brief and Triage share the same queue and ranked decisions.
+  // Brief: today's counts as a register that leads to each section, the first asks and decisions, the reports to
+  // read, and the ongoing work that is off course. Brief and Triage share the same queues.
   function renderBriefMode(allItems, asks, query) {
     const container = element("mode-brief");
-    const {decisionQueue, fullOpenQueue} = computeTriageQueue(allItems, asks, query);
-    const decisions = decisionQueue.filter(item => item.kind !== "ask");
-    const askItems = decisionQueue.filter(item => item.kind === "ask");
-    const explore = fullOpenQueue.filter(item => !decisionQueue.includes(item));
-    const standing = allItems.filter(item => item.work_type === "standing" && itemBucket(item) === "open" && itemMatchesFilters(item, query));
-    const alerts = standing.filter(item => ["blocked", "off_track", "at_risk"].includes(item.state));
+    const {needsQueue, reportQueue} = computeTriageQueue(allItems, asks, query);
+    const decisions = needsQueue.filter(item => item.kind !== "ask");
+    const askItems = needsQueue.filter(item => item.kind === "ask");
+    const ongoing = allItems.filter(item => item.place === "ongoing" && itemMatchesFilters(item, query));
+    const alerts = ongoing.filter(item => OFF_COURSE.includes(item.state));
     const hero = make("header", null, "overview-header");
     hero.append(make("p", new Date().toLocaleDateString(undefined, {weekday: "long", month: "short", day: "numeric"}), "brief-kicker"));
     let registerNote = null;
@@ -936,30 +705,31 @@
     };
     if (askItems.length) cell(askItems.length, "Needs you", "brief-asks");
     if (decisions.length) cell(decisions.length, "Decisions", "brief-decisions");
-    if (explore.length) cell(explore.length, "Explore", "brief-explore");
-    if (standing.length) {
+    if (reportQueue.length) cell(reportQueue.length, "Reports", "brief-reports");
+    if (ongoing.length) {
       const states = make("span", null, "register-states");
-      for (const state of ["blocked", "off_track", "at_risk"]) {
-        const entries = standing.filter(item => item.state === state);
+      for (const state of OFF_COURSE) {
+        const entries = ongoing.filter(item => item.state === state);
         if (!entries.length) continue;
-        const word = make("span", `${entries.length} ${STATE_WORDS[state].toLowerCase()}`, "standing-summary-link");
+        const word = make("span", `${entries.length} ${STATE_WORDS[state].toLowerCase()}`, "ongoing-summary-link");
         word.dataset.state = state;
         if (states.childNodes.length) states.append(" · ");
         states.append(word);
       }
-      cell(standing.length, "Standing", "brief-standing", states.childNodes.length ? states : null);
+      cell(ongoing.length, "Ongoing", "brief-ongoing", states.childNodes.length ? states : null);
       // A phone's cell is too narrow for the state words, so the same words sit on one line under the register.
       if (states.childNodes.length) {
-        registerNote = make("p", "Standing: ", "register-note");
+        registerNote = make("p", "Ongoing: ", "register-note");
         registerNote.append(...states.cloneNode(true).childNodes);
       }
     }
-    const start = make("button", decisionQueue.length ? `Triage ${decisionQueue.length} items →` : "All clear", "primary");
-    start.type = "button"; start.disabled = !decisionQueue.length;
-    start.onclick = () => { triageActiveKey = null; triageActiveIndex = 0; triageScope = "decisions"; setMode("triage"); window.scrollTo(0, 0); };
+    const start = make("button", needsQueue.length ? `Triage ${needsQueue.length} items →` : "All clear", "primary");
+    start.type = "button"; start.disabled = !needsQueue.length;
+    start.onclick = () => { triageActiveKey = null; triageActiveIndex = 0; triageScope = "needs"; setMode("triage"); window.scrollTo(0, 0); };
     hero.append(register, ...(registerNote ? [registerNote] : []), start);
     const left = make("div", null, "brief-column"), right = make("div", null, "brief-column");
     const heading = (label, count) => { const node = make("h2", label, "brief-heading"); node.append(make("span", String(count), "count")); return node; };
+    const NOUNS = {decisions: "decisions", asks: "asks", reports: "reports"};
     const addSection = (parent, label, items, kind, limit = items.length) => {
       if (!items.length) return;
       const section = make("section", null, "overview-section overview-" + kind);
@@ -974,7 +744,7 @@
         const meta = make("span", null, "overview-meta");
         meta.append(createReviewMetadata(item, {ask: item.kind === "ask"}));
         appendReviewContext(meta, item.received_at || item.created_at);
-        // The same row as a standing monitor: on a desk the age stands in its own right-hand column before the arrow
+        // The same row as ongoing work: on a desk the age stands in its own right-hand column before the arrow
         // that says the row opens; a phone keeps the age in the details line.
         const stamp = reviewAge(item.received_at || item.created_at), aside = make("span", null, "row-aside");
         if (stamp) aside.append(stamp);
@@ -992,27 +762,27 @@
       }
       section.append(list);
       if (items.length > limit) {
-        const link = make("a", `All ${items.length} ${kind === "decisions" ? "decisions" : kind === "asks" ? "asks" : "exploratory items"}`, "overview-all");
-        link.href = `${base}/?mode=all#${kind === "decisions" ? "staff-work" : kind === "asks" ? "asks" : "explore"}`;
+        const link = make("a", `All ${items.length} ${NOUNS[kind]}`, "overview-all");
+        link.href = `${base}/?mode=all#${kind}`;
         section.append(link);
       }
       parent.append(section);
     };
     // On a desk the left column holds what waits on him and what is off course, the right the work to read.
     addSection(left, "Needs you", askItems, "asks", Math.max(5, asks.filter(item => item.blocking).length));
-    addSection(right, "Staff work ready for decision", decisions, "decisions", 6);
-    addSection(right, "Prototypes & exploratory", explore, "explore", 3);
-    if (standing.length) {
-      const section = make("section", null, "overview-section overview-standing");
-      section.id = "brief-standing";
-      const title = heading("Standing", standing.length);
+    addSection(right, "Decisions", decisions, "decisions", 6);
+    addSection(right, "Reports to read", reportQueue, "reports", 3);
+    if (ongoing.length) {
+      const section = make("section", null, "overview-section overview-ongoing");
+      section.id = "brief-ongoing";
+      const title = heading("Ongoing", ongoing.length);
       section.append(title, make("div", null, "operation-groups"));
-      renderStanding(alerts, query, "open", section);
-      title.querySelector(".count").textContent = String(standing.length);
+      renderOngoing(alerts, query, "open", section);
+      title.querySelector(".count").textContent = String(ongoing.length);
       section.hidden = false;
-      if (!alerts.length) section.append(make("p", "Every monitor is on track.", "overview-quiet"));
-      const link = make("a", `All ${standing.length} monitors`, "overview-all");
-      link.href = `${base}/?mode=all#standing`;
+      if (!alerts.length) section.append(make("p", "Nothing ongoing is off course.", "overview-quiet"));
+      const link = make("a", `All ${ongoing.length} ongoing`, "overview-all");
+      link.href = `${base}/?mode=all#ongoing`;
       section.append(link);
       left.append(section);
     }
@@ -1020,7 +790,8 @@
   }
 
   // --- ALL STREAMS RENDERER ---
-  function renderStanding(items, query, show, node = element("standing")) {
+  // Ongoing work: operations that are still running and ask nothing, grouped by how they are going.
+  function renderOngoing(items, query, show, node = element("ongoing")) {
     const container = node.querySelector(".operation-groups");
     const focused = document.activeElement?.closest?.(".row"), focusKey = container.contains(focused) && focused.dataset.key;
     const focusIndex = focusKey ? [...focused.querySelectorAll("a, button, summary")].indexOf(document.activeElement) : -1;
@@ -1028,9 +799,9 @@
     const collapseQuiet = show === "open" || show === "all";
     const quiet = make("details", null, "operation-disclosure");
     const quietCount = items.filter(item => ["on_track", "paused", "done"].includes(item.state)).length;
-    const quietSummary = make("summary", `On track and done · ${quietCount}`); quietSummary.append(createChevron()); quiet.append(quietSummary);
-    quiet.open = Boolean(query) || quietStandingOpen;
-    quiet.ontoggle = () => { if (quiet.isConnected && !query) quietStandingOpen = quiet.open; };
+    const quietSummary = make("summary", `On track and paused · ${quietCount}`); quietSummary.append(createChevron()); quiet.append(quietSummary);
+    quiet.open = Boolean(query) || quietOngoingOpen;
+    quiet.ontoggle = () => { if (quiet.isConnected && !query) quietOngoingOpen = quiet.open; };
     const groups = [];
     for (const state of ["blocked", "off_track", "at_risk", "unknown", "on_track", "paused", "done"]) {
       const entries = items.filter(item => (STATE_WORDS[item.state] ? item.state : "unknown") === state)
@@ -1042,8 +813,8 @@
       const list = make("ol", null, "rows");
       fill(list, entries, item => {
         const record = unifiedRow(item);
-        if (node !== element("standing")) {
-          record.id = "brief-standing-" + itemKey(item);
+        if (node !== element("ongoing")) {
+          record.id = "brief-ongoing-" + itemKey(item);
           record.querySelector(".row-actions")?.remove();
         }
         return record;
@@ -1078,16 +849,12 @@
     return sorted.length;
   }
 
-  function renderSnoozed(items, query) {
-    const node = element("snoozed"), details = node.querySelector(".snoozed-disclosure");
-    const sorted = [...items].sort((a, b) => {
-      const ta = (a.kind === "delivery" ? a.response?.snooze_until : a.triage?.snooze_until) || "";
-      const tb = (b.kind === "delivery" ? b.response?.snooze_until : b.triage?.snooze_until) || "";
-      return (Date.parse(ta) || 0) - (Date.parse(tb) || 0);
-    });
+  function renderNotNow(items, query) {
+    const node = element("not-now"), details = node.querySelector(".not-now-disclosure");
+    const sorted = [...items].sort((a, b) => (Date.parse(itemResponse(a)?.snooze_until) || 0) - (Date.parse(itemResponse(b)?.snooze_until) || 0));
     fill(details.querySelector(".rows"), sorted, item => unifiedRow(item));
     details.querySelector(".count").textContent = String(sorted.length);
-    if (query !== searched) details.open = query ? true : snoozedOpen;
+    if (query !== searched) details.open = query ? true : notNowOpen;
     node.hidden = !sorted.length;
     return sorted.length;
   }
@@ -1112,9 +879,8 @@
       return group;
     };
     const domainGroup = makeGroup("Domain", "All domains", Object.entries(DOMAINS), filters.domain, value => { filters.domain = value; });
-    const typeGroup = makeGroup("Work type", "Any work", Object.entries(WORK_TYPES), filters.workType, value => { filters.workType = value; });
     const timeGroup = makeGroup("Time available", "Any time", [[5, "≤ 5m"], [15, "≤ 15m"]], filters.maxMinutes, value => { filters.maxMinutes = value; });
-    const active = [DOMAINS[filters.domain], WORK_TYPES[filters.workType], filters.maxMinutes ? `≤ ${filters.maxMinutes}m` : null].filter(Boolean);
+    const active = [DOMAINS[filters.domain], filters.maxMinutes ? `≤ ${filters.maxMinutes}m` : null].filter(Boolean);
     const narrow = matchMedia("(max-width: 640px)").matches;
     const trigger = make("button", null, "quiet filter-toggle");
     trigger.type = "button"; trigger.setAttribute("aria-controls", "filter-controls");
@@ -1124,7 +890,7 @@
     strokes.setAttribute("d", "M2.5 4.5h11M4.5 8h7M6.5 11.5h3"); glyph.append(strokes); trigger.append(glyph);
     if (active.length) trigger.append(make("span", String(active.length), "count"));
     const controls = make("div", null, "filter-controls"); controls.id = "filter-controls";
-    controls.append(domainGroup, typeGroup, timeGroup);
+    controls.append(domainGroup, timeGroup);
     const disclose = open => { filterDisclosureOpen = open; trigger.setAttribute("aria-expanded", String(open)); controls.dataset.open = String(open); };
     disclose(!narrow || filterDisclosureOpen || active.length > 0);
     trigger.onclick = () => disclose(controls.dataset.open !== "true");
@@ -1134,7 +900,7 @@
       const summary = make("div", null, "filter-summary");
       const clear = make("button", "Clear", "quiet filter-clear");
       clear.type = "button";
-      clear.onclick = () => { filters.domain = filters.workType = filters.maxMinutes = null; filterDisclosureOpen = false; syncUrl(); render(); };
+      clear.onclick = () => { filters.domain = filters.maxMinutes = null; filterDisclosureOpen = false; syncUrl(); render(); };
       summary.append(clear); controls.append(summary);
     }
     bar.replaceChildren(...children);
@@ -1142,12 +908,10 @@
 
   function itemMatchesFilters(item, query) {
     if (filters.domain && item.domain !== filters.domain) return false;
-    if (filters.workType && item.work_type !== filters.workType) return false;
     if (filters.maxMinutes && (item.total_minutes || 1) > filters.maxMinutes) return false;
     if (!query) return true;
     return matches(query, item.title, item.subject, item.summary, item.spine?.what, item.spine?.why, item.spine?.call,
-      item.recommended_default, item.category, DOMAINS[item.domain], WORK_TYPES[item.work_type],
-      item.origin?.agent, item.origin?.workspace);
+      item.recommended_default, item.category, DOMAINS[item.domain], item.origin?.agent, item.origin?.workspace);
   }
 
   // Independent desktop columns become the same reading and focus order on narrow screens.
@@ -1159,12 +923,12 @@
     };
     const all = element("mode-all");
     if (wide) {
-      place(all.querySelector(".all-main"), [element("asks"), element("explore"), element("snoozed")]);
-      place(all.querySelector(".all-secondary"), [element("staff-work"), element("standing")]);
-    } else place(all, [element("asks"), element("staff-work"), element("explore"), element("standing"), element("snoozed")], element("review-empty"));
+      place(all.querySelector(".all-main"), [element("asks"), element("reports"), element("not-now")]);
+      place(all.querySelector(".all-secondary"), [element("decisions"), element("ongoing")]);
+    } else place(all, [element("asks"), element("decisions"), element("reports"), element("ongoing"), element("not-now")], element("review-empty"));
     const brief = element("mode-brief"), columns = brief.querySelectorAll(".brief-column");
     if (columns.length) {
-      const sections = ["asks", "decisions", "explore", "standing"].map(kind => brief.querySelector(".overview-" + kind));
+      const sections = ["asks", "decisions", "reports", "ongoing"].map(kind => brief.querySelector(".overview-" + kind));
       if (wide) { place(columns[0], [sections[0], sections[3]]); place(columns[1], [sections[1], sections[2]]); }
       else place(brief, sections);
     }
@@ -1186,11 +950,16 @@
     const show = view(), query = element("review-search").value.trim().toLowerCase();
     const allItems = reviewItems();
     const matchingAsks = matchingReviewAsks(query);
-    const {decisionQueue} = computeTriageQueue(allItems, matchingAsks, query);
+    const {needsQueue, reportQueue} = computeTriageQueue(allItems, matchingAsks, query);
     const countBadge = element("mode-triage-count");
-    // The queue's size sits beside Triage on every screen, so the tab never changes width between places.
-    countBadge.textContent = String(decisionQueue.length);
-    countBadge.hidden = decisionQueue.length === 0;
+    // Only what waits for a response is counted. The number sits beside Triage on every screen.
+    countBadge.textContent = String(needsQueue.length);
+    countBadge.hidden = needsQueue.length === 0;
+    const scope = element("triage-scope");
+    scope.options[0].textContent = `Needs a response · ${needsQueue.length}`;
+    scope.options[1].textContent = `Reports to read · ${reportQueue.length}`;
+    // The words shown are a label the size of its text; the native menu lies over them.
+    element("triage-scope-current").textContent = scope.options[triageScope === "reports" ? 1 : 0].textContent;
 
     // Render active mode
     if (currentMode === "triage") renderTriageMode(allItems, matchingAsks, query);
@@ -1202,22 +971,19 @@
 
     // Also keep All Streams DOM updated when in All mode
     if (currentMode === "all") {
-      const inView = item => {
-        const bucket = itemBucket(item);
-        if (show === "all") return true;
-        if (show === "open") return bucket === "open";
-        if (show === "waiting") return bucket === "waiting";
-        if (show === "later") return bucket === "later";
-        return bucket === "done";
-      };
-      const hideAsks = show !== "open" && show !== "all" || Boolean(filters.workType) || Boolean(filters.domain);
+      const inView = item => show === "all" ? true
+        : show === "open" ? OPEN_PLACES.has(item.place)
+        : show === "waiting" ? item.place === "with_agent"
+        : show === "saved" ? Boolean(item.saved_at)
+        : item.place === "closed";
+      const hideAsks = show !== "open" && show !== "all" || Boolean(filters.domain);
       const asks = hideAsks ? [] : matchingAsks;
       const visible = allItems.filter(item => inView(item) && itemMatchesFilters(item, query));
-      const snoozedItems = show === "open" ? allItems.filter(item => itemBucket(item) === "snoozed" && itemMatchesFilters(item, query)) : [];
+      const notNowItems = show === "open" ? allItems.filter(item => item.place === "not_now" && itemMatchesFilters(item, query)) : [];
 
-      const staffWork = visible.filter(isActionable);
-      const explore = visible.filter(item => item.work_type !== "standing" && !isActionable(item));
-      const standing = visible.filter(item => item.work_type === "standing");
+      const decisions = visible.filter(item => sectionOf(item) === "decisions");
+      const reports = visible.filter(item => sectionOf(item) === "reports");
+      const ongoing = visible.filter(item => sectionOf(item) === "ongoing");
 
       const asksNode = element("asks");
       fill(asksNode.querySelector(".rows"), asks, askRow);
@@ -1225,12 +991,12 @@
       asksNode.hidden = !asks.length;
 
       const shown = asks.length
-        + renderPrioritySection("staff-work", staffWork, item => unifiedRow(item), query)
-        + renderPrioritySection("explore", explore, item => unifiedRow(item), query)
-        + renderSnoozed(snoozedItems, query)
-        + renderStanding(standing, query, show);
+        + renderPrioritySection("decisions", decisions, item => unifiedRow(item), query)
+        + renderPrioritySection("reports", reports, item => unifiedRow(item), query)
+        + renderNotNow(notNowItems, query)
+        + renderOngoing(ongoing, query, show);
 
-      for (const [name, count] of [["asks", asks.length], ["staff-work", staffWork.length], ["explore", explore.length], ["standing", standing.length]]) {
+      for (const [name, count] of [["asks", asks.length], ["decisions", decisions.length], ["reports", reports.length], ["ongoing", ongoing.length]]) {
         const badge = document.querySelector(`.section-index a[href="#${name}"] .count`);
         if (badge) badge.textContent = String(count);
       }
@@ -1238,17 +1004,17 @@
       const empty = element("review-empty");
       empty.hidden = shown > 0;
       if (!shown) {
-        const hasFilters = Boolean(query || filters.domain || filters.workType || filters.maxMinutes);
+        const hasFilters = Boolean(query || filters.domain || filters.maxMinutes);
         const nothing = !allItems.length;
         empty.firstElementChild.textContent = hasFilters ? "No matches"
-          : show === "waiting" ? "Nothing waiting on agents"
-          : show === "later" ? "Reading list is empty"
-          : show === "done" ? "No completed items yet"
-          : nothing ? "No reports or deliveries yet" : "All reviewed";
-        empty.lastElementChild.textContent = hasFilters ? "Clear active filters or search terms to see more items."
-          : show === "waiting" ? "Items where you clicked Send & Hold stay here until the agent publishes an updated version."
-          : show === "later" ? "Use Later on prototypes or deep reads to keep them out of your immediate queue."
-          : show === "done" ? "Items you approve, answer, mark done, or dismiss are kept here."
+          : show === "waiting" ? "Nothing is with an agent"
+          : show === "saved" ? "Nothing saved"
+          : show === "done" ? "Nothing closed yet"
+          : nothing ? "No reports or deliveries yet" : "All caught up";
+        empty.lastElementChild.textContent = hasFilters ? "Clear the filters or the search to see more."
+          : show === "waiting" ? "A reply you send stays here until the agent publishes a new version or finishes its conversation."
+          : show === "saved" ? "Save keeps a report here to come back to. Saving sends nothing and moves nothing."
+          : show === "done" ? "Items you approve or close, and reports you have read, are kept here."
           : "";
       }
       const sections = [...element("mode-all").querySelectorAll(".review-section")].filter(section => !section.hidden);
@@ -1258,25 +1024,21 @@
     }
 
     searched = query;
-    element("review-source").hidden = review.asks.available || (currentMode === "all" && (show === "done" || show === "later" || show === "waiting"));
+    element("review-source").hidden = review.asks.available || (currentMode === "all" && show !== "open" && show !== "all");
     element("review-source").replaceChildren(...(review.asks.available ? [] : [make("strong", "Asks unavailable. "), review.asks.reason]));
 
-    const openItems = allItems.filter(item => itemBucket(item) === "open" && itemMatchesFilters(item, query));
-    const openDecisions = openItems.filter(isActionable).length;
-    const openExplore = openItems.filter(item => item.work_type !== "standing" && !isActionable(item)).length;
-    const waitingTotal = allItems.filter(item => itemBucket(item) === "waiting").length;
-    const openStandingAlert = openItems.filter(item => item.work_type === "standing" && ["blocked", "off_track", "at_risk"].includes(item.state)).length;
+    const matching = allItems.filter(item => itemMatchesFilters(item, query));
+    const withAgents = matching.filter(item => item.place === "with_agent").length;
+    const offCourse = matching.filter(item => item.place === "ongoing" && OFF_COURSE.includes(item.state)).length;
     const blocking = matchingAsks.filter(ask => ask.blocking).length;
     element("review-counts").textContent = [
-      matchingAsks.length ? plural(matchingAsks.length, "ask") + (blocking ? ` (${blocking} blocking)` : "") : null,
-      openDecisions ? plural(openDecisions, "decision") + " ready" : null,
-      openExplore ? plural(openExplore, "prototype or read", "prototypes & reads") : null,
-      waitingTotal ? `${waitingTotal} waiting on agent` : null,
-      openStandingAlert ? plural(openStandingAlert, "standing alert") : null,
-    ].filter(Boolean).join(" · ") || (review.asks.available ? "Nothing is waiting for you" : "");
+      needsQueue.length ? `${plural(needsQueue.length, "item")} ${needsQueue.length === 1 ? "needs" : "need"} a response` + (blocking ? ` (${blocking} blocking)` : "") : null,
+      reportQueue.length ? `${plural(reportQueue.length, "report")} to read` : null,
+      withAgents ? `${withAgents} with ${withAgents === 1 ? "an agent" : "agents"}` : null,
+      offCourse ? `${offCourse} ongoing off course` : null,
+    ].filter(Boolean).join(" · ") || (review.asks.available ? "Nothing needs a response" : "");
 
-    const badgeCount = decisionQueue.length;
-    document.title = (badgeCount ? `(${badgeCount}) ` : "") + "Status";
+    document.title = (needsQueue.length ? `(${needsQueue.length}) ` : "") + "Status";
   }
 
   async function load(freshAsks = false) {
@@ -1316,58 +1078,73 @@
     departingCard = snapshot;
   }
 
-  async function change(key, action, message, reverse) {
+  // Run one change to an item and say what happened. `after` is {message, reverse}, or a function returning it once
+  // the change has been made, so the notice can say whether the agent was told. A message advances the queue.
+  async function change(key, action, after) {
     if (pending.has(key)) return;
     const queue = currentTriageQueue();
     pending.add(key); revision += 1; render();
-    let succeeded = false, actionError = "";
-    try { await action(); succeeded = true; if (message) {
-      animateResolution(key);
-      advanceTriageAfterRemoval(key, queue);
-      clearedCount += 1;
-    } failure(""); if (message) notice(message, reverse ? async () => {
-      clearedCount = Math.max(0, clearedCount - 1); stepDirection = "back";
-      await reverse(); triageActiveKey = key; render();
-    } : null); }
+    let succeeded = false, actionError = "", message = "";
+    try {
+      await action(); succeeded = true;
+      const result = (typeof after === "function" ? after() : after) || {};
+      message = result.message || "";
+      if (message) {
+        animateResolution(key);
+        advanceTriageAfterRemoval(key, queue);
+        clearedCount += 1;
+      }
+      failure("");
+      if (message) notice(message, result.reverse ? async () => {
+        clearedCount = Math.max(0, clearedCount - 1); stepDirection = "back";
+        await result.reverse(); triageActiveKey = key; render();
+      } : null);
+    }
     catch (error) { actionError = error.message; }
     finally { pending.delete(key); signature = ""; await load(); }
     if (succeeded && message && mode() === "triage") {
       const remaining = currentTriageQueue().length;
-      const outcome = message.replace(/\.$/, "");
-      element("review-notice").firstElementChild.textContent = `${outcome} · ${remaining} left`;
+      element("review-notice").firstElementChild.textContent = `${message.replace(/\.$/, "")} · ${remaining} left`;
     }
     if (actionError) failure(actionError);
     return succeeded;
   }
 
-  function respond(delivery, action, extra = {}) {
-    const message = {
-      accept: "Accepted.",
-      answer: "Answered.",
-      absorb: "Marked done.",
-      hold: "Sent to agent & moved to Waiting.",
-      later: "Moved to Later.",
-      snooze: extra.snooze_until ? `Snoozed until ${shortDate(extra.snooze_until)}.` : "Snoozed.",
-      dismiss: "Dismissed.",
-      reopen: "",
+  // Every response to a report or delivery goes through here: it is recorded, the agent is told when the response
+  // is one an agent acts on, and one line says what happened. A response the agent has been sent offers no Undo,
+  // because reopening the item here would not take the message back.
+  function act(item, action, {choice, note, until, reason, tell} = {}) {
+    const target = responseTarget(item);
+    let outcome = null;
+    const words = {
+      accept: "Approved", hold: "Reply recorded", absorb: tell ? "Marked done" : "Closed", dismiss: "Closed",
+      snooze: until ? `Not now until ${shortDate(until)}` : "Not now", reopen: "",
     }[action];
-    return change("delivery-" + delivery.series, () => request("/api/delivery-response", {id: delivery.id, action, ...extra}),
-      message, action === "reopen" ? null : () => respond(delivery, "reopen"));
+    return change(itemKey(item), async () => { outcome = await respondToItem(target, action, {choice, note, until, reason, tell}); }, () => {
+      if (!words) return {};
+      if (outcome?.told === true) return {message: `${action === "hold" ? "Reply" : words} sent to ${target.agent || "the agent"}.`};
+      if (outcome?.told === false) return {message: `${words}. Not sent to the agent: ${outcome.reason}`, reverse: () => act(item, "reopen")};
+      return {message: words + ".", reverse: () => act(item, "reopen")};
+    });
   }
 
-  function triageOperation(operation, action, extra = {}) {
-    const message = {
-      accept: "Decision accepted.",
-      answer: "Answered.",
-      absorb: "Marked done.",
-      hold: "Sent to agent & moved to Waiting.",
-      later: "Moved to Later.",
-      snooze: extra.snooze_until ? `Snoozed until ${shortDate(extra.snooze_until)}.` : "Snoozed.",
-      dismiss: "Dismissed until its next version.",
-      reopen: "",
-    }[action];
-    return change("operation-" + operation.id, () => request("/api/operation-triage", {id: operation.latest, action, ...extra}),
-      message, action === "reopen" ? null : () => triageOperation(operation, "reopen"));
+  // Reading is all a report needs. From the card or a row this records the latest version as read.
+  function markRead(item) {
+    return change(itemKey(item), () => item.kind === "delivery"
+      ? request("/api/delivery-response", {id: item.id, action: "read"})
+      : request("/api/events", {type: "item_open", view: "review", item_kind: "operation", item: item.latest,
+                                narrow: matchMedia("(max-width: 640px)").matches}),
+      {message: "Read."});
+  }
+
+  // Like, Dislike and Save never move an item, so nothing advances and nothing is announced beyond the control itself.
+  async function mark(item, marks) {
+    const key = itemKey(item);
+    if (pending.has(key)) return;
+    pending.add(key);
+    try { await markItem(responseTarget(item), marks); failure(""); }
+    catch (error) { failure(error.message); }
+    finally { pending.delete(key); signature = ""; await load(); }
   }
 
   document.querySelector("form").onsubmit = event => event.preventDefault();
@@ -1390,11 +1167,11 @@
   } else if (parameters.get("view")) {
     document.querySelector('input[name="mode"][value="all"]').checked = true;
   }
-  if (["open", "waiting", "later", "done", "all"].includes(parameters.get("view"))) {
-    document.querySelector(`input[name="view"][value="${parameters.get("view")}"]`).checked = true;
+  const requestedView = parameters.get("view") === "later" ? "saved" : parameters.get("view");     // Later became Saved
+  if (["open", "waiting", "saved", "done", "all"].includes(requestedView)) {
+    document.querySelector(`input[name="view"][value="${requestedView}"]`).checked = true;
   }
   if (parameters.get("domain") && DOMAINS[parameters.get("domain")]) filters.domain = parameters.get("domain");
-  if (parameters.get("work_type") && WORK_TYPES[parameters.get("work_type")]) filters.workType = parameters.get("work_type");
   if ([5, 15].includes(Number(parameters.get("max_minutes")))) filters.maxMinutes = Number(parameters.get("max_minutes"));
 
   for (const input of document.querySelectorAll('input[name="mode"]')) input.addEventListener("change", () => {
@@ -1435,8 +1212,8 @@
     const group = element(name).querySelector(".older");
     group.addEventListener("toggle", () => { if (!element("review-search").value.trim()) olderOpen[name] = group.open; });
   }
-  element("snoozed").querySelector(".snoozed-disclosure").addEventListener("toggle", event => {
-    if (!element("review-search").value.trim()) snoozedOpen = event.target.open;
+  element("not-now").querySelector(".not-now-disclosure").addEventListener("toggle", event => {
+    if (!element("review-search").value.trim()) notNowOpen = event.target.open;
   });
   element("review-undo").onclick = () => { const reverse = undo; element("review-notice").hidden = true; undo = null; if (reverse) reverse(); };
   document.addEventListener("visibilitychange", () => { if (!document.hidden && !window.StatusAsks.editing()) load(); });
@@ -1465,7 +1242,7 @@
   matchMedia("(max-width: 640px)").addEventListener("change", () => { renderFilters(); if (review && mode() === "triage") render(); });
   matchMedia("(min-width: 1184px)").addEventListener("change", () => { if (review && mode() === "triage") render(); });
   matchMedia("(min-width: 1184px)").addEventListener("change", () => { arrangeRegisters(); updateSection(); });
-  document.querySelectorAll(".older > summary, .snoozed-disclosure > summary").forEach(summary => summary.append(createChevron()));
+  document.querySelectorAll(".older > summary, .not-now-disclosure > summary").forEach(summary => summary.append(createChevron()));
   function followFragment() {
     if (/^#ask-\d+$/.test(location.hash) && mode() !== "all") setMode("all", {sync:false});
     if (mode() === "all" && /^#ask-\d+$/.test(location.hash)) {

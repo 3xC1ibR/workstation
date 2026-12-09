@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
-"""Report how the review page is used: opens per day, delivery latency and outcomes, operation report opens."""
+"""Report how the review page is used: opens per day, delivery latency and outcomes, operation report opens,
+and whether cards are enough to decide from (decisions from the card alone, items that came back, the oldest wait)."""
 from __future__ import annotations
 
 import argparse
@@ -29,8 +30,9 @@ def main():
         if arguments.days < 1 or since >= until:
             raise ValueError("The period must cover at least one day and end after it starts.")
         root = arguments.inbox.expanduser()
-        result = summarize(StatusReports(root), Deliveries(root), UsageEvents(root).read(since, until),
-                           since=since, until=until, zone=ZoneInfo(arguments.timezone))
+        usage = UsageEvents(root)
+        result = summarize(StatusReports(root), Deliveries(root), usage.read(since, until),
+                           since=since, until=until, zone=ZoneInfo(arguments.timezone), earlier=usage.read(None, since))
     except (ValueError, KeyError, OSError) as error:
         parser.error(str(error))
     print(json.dumps(result, ensure_ascii=False, indent=2))

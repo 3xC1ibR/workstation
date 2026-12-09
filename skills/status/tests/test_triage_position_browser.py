@@ -71,6 +71,12 @@ class TriagePositionBrowserTests(unittest.TestCase):
         with self.page.expect_response(lambda response: "/api/review" in response.url):
             self.page.evaluate("document.dispatchEvent(new Event('visibilitychange'))")
 
+    def close(self, reason="unwanted"):
+        """Close the item in hand with one of the four reasons."""
+        card = self.page.locator("#triage-card-host")
+        card.locator('details[data-menu="close"] summary').click()
+        card.locator(f'details[data-menu="close"] button[data-reason="{reason}"]').click()
+
     def capture(self, label):
         directory = os.environ.get("TRIAGE_POSITION_ARTIFACTS")
         if directory:
@@ -88,15 +94,17 @@ class TriagePositionBrowserTests(unittest.TestCase):
         self.assert_position(keys[5], 5, 6)
         self.capture("ask-fifth-after")
 
-    def test_ask_dismiss_snooze_and_answer_keep_position(self):
+    def test_ask_dismiss_not_now_and_answer_keep_position(self):
         self.populate("ask")
-        for width, action in ((390, "Dismiss"), (1280, "Snooze"), (390, "Send")):
+        for width, action in ((390, "Dismiss"), (1280, "Not now"), (390, "Send")):
             with self.subTest(width=width, action=action):
                 keys = self.open_queue(width)
                 self.select(4)
                 card = self.page.locator("#triage-card-host")
-                if action == "Snooze":
-                    card.locator(".ask-snooze summary").click()
+                if action == "Not now":
+                    menu = card.locator(".ask-snooze summary")
+                    browser_tests.expect(menu).to_have_text("Not now")
+                    menu.click()
                     card.get_by_role("button", name="Until tomorrow, 9 AM", exact=True).click()
                 elif action == "Send":
                     card.locator("textarea").fill("Proceed after the next verification.")
@@ -106,7 +114,7 @@ class TriagePositionBrowserTests(unittest.TestCase):
                 self.assert_position(keys[5], 5, 6)
                 self.asks[:] = []
                 self.populate("ask")
-                if action == "Snooze":
+                if action == "Not now":
                     # The final scenario uses an answer-bearing ask.
                     for ask in self.asks:
                         ask.update(kind="decision", options=["Proceed", "Wait"], resolutions=["answered", "dismissed"])
@@ -114,9 +122,13 @@ class TriagePositionBrowserTests(unittest.TestCase):
     def test_delivery_and_operation_actions_keep_fifth_position(self):
         for kind in ("delivery", "operation"):
             self.populate(kind)
+        deliveries, reports = browser_tests.Deliveries(self.root), browser_tests.StatusReports(self.root)
+        # Each action, what the store records for it, and whether it is sent to the agent's conversation.
+        actions = (("Approve", "accepted", True), ("Reply", "waiting", True), ("Not now", "snoozed", False),
+                   ("Close: noted", "absorbed", False), ("Close: unwanted", "dismissed", False))
         for width in (390, 1280):
             for kind in ("delivery", "operation"):
-                for action in ("Approve", "Mark done", "Later", "Snooze", "Dismiss", "Send & Hold", "Send"):
+                for action, stored, sent in actions:
                     with self.subTest(width=width, kind=kind, action=action):
                         self.page.goto(self.origin + "/")
                         # Keep the real action APIs while selecting one packet kind for this queue.
@@ -128,20 +140,37 @@ class TriagePositionBrowserTests(unittest.TestCase):
                         keys = self.page.locator(".triage-rail-item").evaluate_all("rows => rows.map(row => row.dataset.key)")
                         self.assertEqual(len(keys), 7)
                         self.select(4)
-                        card = self.page.locator("#triage-card-host")
-                        if action == "Snooze":
-                            card.locator(".triage-snooze summary").click()
+                        card, told = self.page.locator("#triage-card-host"), len(self.messages)
+                        if action == "Not now":
+                            card.locator('details[data-menu="not-now"] summary').click()
                             card.get_by_role("button", name="Tomorrow", exact=True).click()
+                        elif action.startswith("Close"):
+                            self.close(action.split(": ")[1])
                         else:
-                            if action in ("Send & Hold", "Send"):
-                                if action == "Send":
-                                    card.get_by_role("radio", name="Custom response", exact=True).check()
+                            if action == "Reply":
                                 card.locator(".response-note").fill("Add the deployment verification.")
                             card.get_by_role("button", name=action, exact=True).click()
                         self.assert_position(keys[5], 5, 6)
-                        self.page.locator("#review-undo").click()
-                        browser_tests.expect(self.page.locator(".triage-position")).to_contain_text("of 7")
-                        browser_tests.expect(self.page.locator('.triage-rail-item.is-active')).to_have_attribute("data-key", keys[4])
+                        identifier = keys[4].split("-", 1)[1]
+                        record = deliveries.record(identifier) if kind == "delivery" else reports.operation(identifier)
+                        response = record["response"] if kind == "delivery" else record["triage"]
+                        self.assertEqual(response["type"], stored)
+                        self.assertEqual(len(self.messages) - told, 1 if sent else 0)
+                        if sent:
+                            # A response the agent has been sent offers no Undo: reopening here would not take the message back.
+                            browser_tests.expect(self.page.locator("#review-notice")).to_contain_text("sent to")
+                            browser_tests.expect(self.page.locator("#review-undo")).to_be_hidden()
+                            self.assertTrue(response.get("notified_at"))
+                            self.assertEqual(self.messages[-1][0], "thread-review")
+                            if kind == "delivery":
+                                deliveries.respond(record["id"], "reopen")
+                            else:
+                                reports.triage(record["latest"], "reopen")
+                        else:
+                            self.assertIsNone(response.get("notified_at"))
+                            self.page.locator("#review-undo").click()
+                            browser_tests.expect(self.page.locator(".triage-position")).to_contain_text("of 7")
+                            browser_tests.expect(self.page.locator('.triage-rail-item.is-active')).to_have_attribute("data-key", keys[4])
                         self.page.unroute("**/api/review*")
 
     def review_kind(self, route, kind):
@@ -166,7 +195,10 @@ class TriagePositionBrowserTests(unittest.TestCase):
                     self.populate(kind)
                 keys = self.open_queue(390)
                 self.select(6)
-                self.page.locator("#triage-card-host").get_by_role("button", name="Dismiss", exact=True).click()
+                if kind == "ask":
+                    self.page.locator("#triage-card-host").get_by_role("button", name="Dismiss", exact=True).click()
+                else:
+                    self.close()
                 self.assert_position(keys[5], 6, 6)
                 self.page.unroute("**/api/review*")
                 self.asks.clear()
@@ -175,7 +207,7 @@ class TriagePositionBrowserTests(unittest.TestCase):
         self.page.route("**/api/review*", lambda route: self.review_kind(route, "ask"))
         self.page.goto(self.origin + "/")
         self.page.locator("#triage-card-host").get_by_role("button", name="Dismiss", exact=True).click()
-        browser_tests.expect(self.page.get_by_role("heading", name="Nothing needs you.")).to_be_visible()
+        browser_tests.expect(self.page.get_by_role("heading", name="Nothing needs a response.")).to_be_visible()
 
     def test_external_resolution_clamps_index_without_restarting(self):
         self.populate("ask")
@@ -218,7 +250,7 @@ class TriagePositionBrowserTests(unittest.TestCase):
         self.select(4)
         requests = []
         self.page.route("**/api/delivery-response", lambda route: requests.append(route))
-        self.page.locator("#triage-card-host").get_by_role("button", name="Dismiss", exact=True).click()
+        self.close()
         self.assertEqual(len(requests), 1)
         route = requests.pop()
         response = route.fetch()
@@ -237,7 +269,7 @@ class TriagePositionBrowserTests(unittest.TestCase):
         self.select(4)
         self.page.locator(".response-note").fill("Retain this instruction.")
         self.page.route("**/api/delivery-response", lambda route: route.fulfill(status=503, json={"error": "Resolution unavailable"}))
-        self.page.locator("#triage-card-host").get_by_role("button", name="Dismiss", exact=True).click()
+        self.close()
         browser_tests.expect(self.page.locator("#review-error")).to_have_text("Resolution unavailable")
         browser_tests.expect(self.page.locator(".triage-position")).to_have_text("5 of 7")
         browser_tests.expect(self.page.locator(".triage-rail-item.is-active")).to_have_attribute("data-key", keys[4])
@@ -253,7 +285,7 @@ class TriagePositionBrowserTests(unittest.TestCase):
         self.page.locator(".inspect-toggle").click()
         frame = self.page.locator("#triage-split-pane iframe")
         previous_source = frame.get_attribute("src")
-        self.page.locator("#triage-card-host").get_by_role("button", name="Dismiss", exact=True).click()
+        self.close()
         browser_tests.expect(self.page.locator(".triage-position")).to_have_text("5 of 7")
         browser_tests.expect(frame).not_to_have_attribute("src", previous_source)
         browser_tests.expect(self.page.locator("#triage-split-pane")).to_be_visible()
@@ -275,10 +307,11 @@ class TriagePositionBrowserTests(unittest.TestCase):
         keys = self.open_queue()
         self.select(4)
         scope = self.page.get_by_role("combobox", name="Queue", exact=True)
-        scope.select_option("all_open")
-        self.assert_position(keys[4], 5, 7)
-        scope.select_option("decisions")
-        self.assert_position(keys[4], 5, 7)
+        browser_tests.expect(scope.locator("option")).to_have_text(["Needs a response · 7", "Reports to read · 0"])
+        scope.select_option("reports")                       # an empty queue says so and keeps the way back
+        browser_tests.expect(self.page.get_by_role("heading", name="No reports left to read.")).to_be_visible()
+        scope.select_option("needs")
+        self.assert_position(keys[4], 5, 7)                  # the item in hand is kept when it is still in the queue
         selected_title = self.page.locator(".triage-rail-item.is-active .triage-rail-title").text_content()
         search = self.page.locator("#review-search")
         search.fill(selected_title)
@@ -293,7 +326,8 @@ class TriagePositionBrowserTests(unittest.TestCase):
         self.page.get_by_role("button", name="Triage 7 items →", exact=True).click()
         self.assert_position(keys[0], 1, 7)
         identifier = browser_tests.publish_delivery({
-            "title": "Deployment evidence", "summary": "Verification passed.", "work_type": "staff_work", "domain": "infra",
+            "title": "Deployment evidence", "summary": "Verification passed.", "domain": "infra",
+            "recommended_default": "Promote the verified build.",
         }, workspace="/project", root=self.root)
         self.refresh()
         self.page.get_by_role("radio", name="All", exact=True).check()
@@ -304,14 +338,17 @@ class TriagePositionBrowserTests(unittest.TestCase):
         self.page.get_by_role("combobox", name="Domain", exact=True).select_option("")
         self.page.get_by_role("radio", name="Triage", exact=False).check()
         self.assert_position("delivery-" + identifier, 8, 8)
-        prototype = browser_tests.publish_delivery({
+        # A delivery that asks nothing is a report to read: it joins the second queue and is never counted as waiting.
+        report = browser_tests.publish_delivery({
             "title": "Deployment explorer", "summary": "An optional prototype.", "work_type": "prototype", "domain": "infra",
         }, workspace="/project", root=self.root)
         self.refresh()
-        scope.select_option("all_open")
-        self.page.locator(f'[data-key="delivery-{prototype}"] .triage-rail-btn').click()
-        self.assert_position("delivery-" + prototype, 9, 9)
-        scope.select_option("decisions")
+        browser_tests.expect(self.page.locator("#mode-triage-count")).to_have_text("8")
+        browser_tests.expect(scope.locator("option")).to_have_text(["Needs a response · 8", "Reports to read · 1"])
+        scope.select_option("reports")
+        self.assert_position("delivery-" + report, 1, 1)
+        browser_tests.expect(self.page.locator("#triage-card-host .triage-card")).to_have_attribute("data-asks", "false")
+        scope.select_option("needs")
         self.assert_position(keys[0], 1, 8)
 
 

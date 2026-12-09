@@ -1,12 +1,15 @@
-"""Shared metadata schema, timing estimates, fallback inference, and unified triage helpers.
+"""Shared metadata schema, timing estimates, and the rules that place an item on the review page.
 
 Used by both status reports (operations) and proactive deliveries so the review
-page can group, filter, and prioritize all work uniformly while preserving full
-backwards compatibility with earlier records that omit these optional fields.
+page treats all work uniformly. Where an item appears is decided here, from what
+the item asks and how the owner responded, never from words in its title.
+Earlier records that omit optional fields remain valid.
 """
 from __future__ import annotations
 
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
+import hashlib
+import json
 import re
 
 WORK_TYPES = {
@@ -29,6 +32,18 @@ IMPACT_LEVELS = {
     "low": ("Low impact", "quiet"),
 }
 TRIAGE_TYPES = {"accepted", "answered", "absorbed", "later", "snoozed", "dismissed", "waiting"}
+# Why the owner closed an item without approving it. The reason is what a writer learns from.
+CLOSE_REASONS = {
+    "noted": "Noted",
+    "handled": "Already handled",
+    "unwanted": "Don't want this",
+    "obsolete": "No longer relevant",
+}
+# Where an item stands on the review page. Exactly one applies to every item.
+PLACES = ("needs_response", "unread_report", "ongoing", "with_agent", "not_now", "closed")
+ONGOING_STATES = {"on_track", "at_risk", "off_track", "blocked", "paused"}
+# A record from before "Not now" replaced "Later" returns to the queue this long after it was set aside.
+LATER_RETURNS_AFTER = timedelta(days=7)
 OPERATION_TRIAGE_ACTIONS = {"accept", "answer", "absorb", "later", "snooze", "dismiss", "hold", "reopen"}
 DELIVERY_ACTIONS = {"read", "accept", "answer", "absorb", "later", "snooze", "dismiss", "discuss", "hold", "reopen"}
 METADATA_FIELDS = {"work_type", "domain", "impact", "impact_note", "effort_minutes", "deadline"}
@@ -129,7 +144,8 @@ def extract_primary_decision(document):
     decisions = document.get("decisions")
     if not isinstance(decisions, list) or not decisions:
         return None
-    first = decisions[0]
+    # The first decision this page takes the answer to. One that names a Ribbon Field ask is answered in that ask.
+    first = next((entry for entry in decisions if not (isinstance(entry, dict) and entry.get("ask"))), None)
     if not isinstance(first, dict) or not first.get("question"):
         return None
     options = []
@@ -197,10 +213,11 @@ def derive_spine(item, *, kind, document=None):
         if isinstance(first_need, dict) and first_need.get("action"):
             default_call = first_need["action"]
     if isinstance(explicit, dict) and explicit.get("what") and explicit.get("why"):
+        # What the item asks is stated once, by its decision. A separately written call can drift from it.
         return {
             "what": explicit["what"].strip(),
             "why": explicit["why"].strip(),
-            "call": (explicit.get("call") or default_call or "").strip() or None,
+            "call": (default_call or explicit.get("call") or "").strip() or None,
         }
     summary = (item.get("summary") or "").strip()
     sentences = [s.strip() for s in _SENTENCE_SPLIT.split(summary) if s.strip()] if summary else []
@@ -350,138 +367,6 @@ def compute_delivery_timing(document, body=None):
     }
 
 
-def _match_any(haystack, patterns):
-    return any(re.search(pattern, haystack) for pattern in patterns)
-
-
-_DOMAIN_RULES = (
-    # Match concrete project/topic identifiers first so incidental words ("travel networks",
-    # "$10 trial", or agent name "proactive-daily-agent") never hijack the domain.
-    ("learning", (
-        r"\bmandarin\b", r"\bitalki\b", r"\btone tutor\b", r"\bchinese\b", r"\banki\b",
-        r"\blearning\b", r"\bflashcard", r"\blanguage study\b",
-    )),
-    ("income", (
-        r"\bholdco\b", r"\brevenue\b", r"\b1099\b", r"\be-?invoice\b", r"\binvoice\b",
-        r"\bbilling\b", r"\baws bill\b", r"\bapi credits?\b", r"\bmoney\b", r"\bcareer\b",
-        r"\bconsulting\b", r"\bapify\b", r"\bpricing\b", r"\bstripe\b", r"\bclient\b",
-        r"\bcoding gate\b", r"\bmake \$", r"\bshopping agents?\b",
-    )),
-    ("research", (
-        r"\bconjecture\b", r"\bood\b", r"\bframing\b", r"\bsociety of mind\b", r"\bsom-playground\b",
-        r"\bcombinatorics\b", r"\bspectral\b", r"\bcoding theory\b", r"\bnumber theory\b",
-        r"\bexpmath\b", r"\bopen-?kernel\b", r"\bkernel-challenge\b", r"\bdisproof\b",
-        r"\btheorem\b", r"\blinguistics\b", r"\bwhere the words\b", r"\bmath\b",
-        r"\bchaos-?bench\b", r"\bempirical\b", r"\bbenchmark\b", r"\bwidth-two\b",
-        r"\bresearch\b",
-    )),
-    ("infra", (
-        r"\bribbon field\b", r"\bagent-?coord\b", r"\bstoic\b", r"\bramble\b", r"\bcanvas browser\b",
-        r"\bwatchdog\b", r"\bdisk and memory\b", r"\bmemory guardian\b", r"\bvoice gate\b",
-        r"\btailscale\b", r"\bcutover\b", r"\bsemantic memory\b", r"\bantigravity\b",
-        r"\bresponsiveness\b", r"\brefactor", r"\barchitecture audit\b", r"\bci\b",
-        r"\bbacklog sweep\b", r"\br2-?compatible\b", r"\bartifacts? storage\b",
-    )),
-    ("meta", (
-        r"\bproactive agent\b", r"\bstanding systems?\b", r"\bstatus skill\b", r"\bstatus response\b",
-        r"\bdecision packet", r"\bagent report", r"\breplies owed\b", r"\bholiday lab\b",
-        r"\bradical agency\b", r"\bthermal field\b", r"\bworkflow\b", r"\bflourishing\b",
-        r"\bsteward\b", r"\bcapability\b",
-    )),
-    ("life", (
-        r"\balyssa\b", r"\bcharlie\b", r"\bthanksgiving\b", r"\bchristmas\b", r"\bchicago\b",
-        r"\bsan francisco\b", r"\bbernal\b", r"\bsublet\b", r"\btravel\b", r"\bpeople\b",
-        r"\bpersonal\b", r"\bgrocery\b", r"\bbedside\b", r"\bmorning edition\b", r"\bnetumscan\b",
-        r"\bflight\b", r"\bhotel\b", r"\bapartment\b", r"\bdinner\b", r"\bhappenings\b",
-    )),
-)
-
-_CATEGORY_DOMAIN = {
-    "money": "income",
-    "career": "income",
-    "income": "income",
-    "learning": "learning",
-    "travel": "life",
-    "people": "life",
-    "life": "life",
-    "personal": "life",
-    "health": "life",
-    "research": "research",
-    "capability": "meta",
-    "meta": "meta",
-    "standing system": "meta",
-    "tools": "infra",
-    "projects": "infra",
-    "infra": "infra",
-}
-
-_PROTOTYPE_PATTERNS = (
-    r"\bprototype\b", r"\bplayground\b", r"\bdemo\b", r"\bpreview\b",
-    r"\bholiday lab\b", r"\bsom-playground\b",
-)
-_EXPLORATORY_PATTERNS = (
-    r"\bconjecture\b", r"\baudit\b", r"\bood lab\b", r"\bmeta[- ]research\b",
-    r"\blinguistics\b", r"\bwhere the words\b", r"\binvestigation\b", r"\bexperiment\b",
-    r"\bfindings\b", r"\bdisproof\b", r"\bsurvey\b", r"\bexploratory\b",
-    r"\bchaos-?bench\b", r"\bempirical failure\b",
-)
-_STANDING_PATTERNS = (
-    r"\bhealth\b", r"\boperational status\b", r"\bwork status\b", r"\bportfolio status\b",
-    r"\bdecember portfolio\b", r"\bbacklog sweep\b", r"\bstanding\b", r"\bmonitor\b",
-    r"\bupdate and agent activity\b", r"\binterface implementation status\b",
-)
-_GENERIC_AGENTS = {"proactive-agent", "proactive-daily-agent", "rook"}
-
-
-def infer_domain(*, title="", subject="", category="", operation="", agent="", workspace="", key="", summary=""):
-    """Deterministically infer one of the 6 fixed domains from item identity before generic fallbacks."""
-    # Pass 1: explicit item identity (title, subject, operation key, delivery key)
-    primary = " ".join(str(x) for x in (title, subject, operation, key) if x).lower()
-    for domain, patterns in _DOMAIN_RULES:
-        if _match_any(primary, patterns):
-            return domain
-    # Pass 2: specific workspace path or non-generic agent name
-    agent_text = "" if (agent or "").strip().lower() in _GENERIC_AGENTS else (agent or "")
-    context = " ".join(str(x) for x in (workspace, agent_text) if x).lower()
-    for domain, patterns in _DOMAIN_RULES:
-        if _match_any(context, patterns):
-            return domain
-    # Pass 3: legacy delivery category
-    cat = (category or "").strip().lower()
-    if cat in _CATEGORY_DOMAIN:
-        return _CATEGORY_DOMAIN[cat]
-    # Pass 4: summary text as last resort
-    secondary = (summary or "").lower()
-    for domain, patterns in _DOMAIN_RULES:
-        if _match_any(secondary, patterns):
-            return domain
-    return "infra"
-
-
-def infer_work_type(*, kind, title="", subject="", category="", operation="", key="", state=None,
-                    has_decision=False, has_recommended_default=False, needs_you_count=0):
-    """Deterministically infer work_type for legacy items that omit an explicit value."""
-    primary = " ".join(str(x) for x in (title, subject, operation, key) if x).lower()
-    if _match_any(primary, _PROTOTYPE_PATTERNS):
-        return "prototype"
-    if _match_any(primary, _EXPLORATORY_PATTERNS):
-        return "exploratory"
-    if kind == "delivery":
-        if _match_any(primary, _STANDING_PATTERNS) or (category or "").strip().lower() == "standing system":
-            return "standing"
-        if has_decision or has_recommended_default:
-            return "staff_work"
-        return "exploratory"
-    # Operation report
-    if _match_any(primary, _STANDING_PATTERNS):
-        return "standing"
-    if has_decision and state == "done":
-        return "staff_work"
-    if has_decision and state not in {"blocked", "off_track", "at_risk", "paused"}:
-        return "staff_work"
-    return "standing"
-
-
 def infer_impact(*, reversibility=None, state=None, deadline=None, ask_count=0, now=None):
     """Infer impact level conservatively when omitted."""
     if reversibility == "irreversible" or state in {"blocked", "off_track"} or (ask_count and ask_count > 0):
@@ -498,30 +383,15 @@ def infer_impact(*, reversibility=None, state=None, deadline=None, ask_count=0, 
 
 
 def enrich_operation(operation, *, document=None, now=None):
-    """Attach work_type, domain, impact, timing, deadline, and effective triage to an operation dict."""
-    origin = operation.get("origin") or {}
+    """Attach the author's labels, impact, timing, deadline, the primary decision and the spine to an operation dict."""
     timing = compute_report_timing(document) if document else None
     read_minutes = operation.get("read_minutes") or (timing["read_minutes"] if timing else estimate_read_minutes(operation.get("title"), operation.get("subject"), operation.get("summary")))
     effort_minutes = operation.get("effort_minutes") if type(operation.get("effort_minutes")) is int else (timing["effort_minutes"] if timing else 0)
     total_minutes = operation.get("total_minutes") or max(1, read_minutes + effort_minutes)
     deadline = operation.get("deadline") or (timing["deadline"] if timing else None)
-    work_type = operation.get("work_type") or infer_work_type(
-        kind="operation",
-        title=operation.get("title", ""),
-        subject=operation.get("subject", ""),
-        operation=origin.get("operation", ""),
-        state=operation.get("state"),
-        has_decision=bool(operation.get("decision_count")),
-        needs_you_count=operation.get("needs_you_count") or 0,
-    )
-    domain = operation.get("domain") or infer_domain(
-        title=operation.get("title", ""),
-        subject=operation.get("subject", ""),
-        operation=origin.get("operation", ""),
-        agent=origin.get("agent", ""),
-        workspace=origin.get("workspace", ""),
-        summary=operation.get("summary", ""),
-    )
+    # Labels are the author's own. An item without them shows none; nothing is guessed from its words.
+    work_type = operation.get("work_type")
+    domain = operation.get("domain")
     impact = operation.get("impact") or infer_impact(
         state=operation.get("state"),
         deadline=deadline,
@@ -554,8 +424,7 @@ def enrich_operation(operation, *, document=None, now=None):
 
 
 def enrich_delivery(delivery, *, body=None, now=None):
-    """Attach work_type, domain, impact, timing, and deadline to a delivery dict."""
-    origin = delivery.get("origin") or {}
+    """Attach the author's labels, impact, timing, deadline and the spine to a delivery dict."""
     if delivery.get("read_minutes") and delivery.get("total_minutes"):
         read_minutes = delivery["read_minutes"]
         effort_minutes = delivery.get("effort_minutes") if type(delivery.get("effort_minutes")) is int else 0
@@ -567,22 +436,8 @@ def enrich_delivery(delivery, *, body=None, now=None):
         effort_minutes = timing["effort_minutes"]
         total_minutes = timing["total_minutes"]
         deadline = timing["deadline"]
-    work_type = delivery.get("work_type") or infer_work_type(
-        kind="delivery",
-        title=delivery.get("title", ""),
-        category=delivery.get("category", ""),
-        key=delivery.get("key", ""),
-        has_decision=bool(delivery.get("decision")),
-        has_recommended_default=bool(delivery.get("recommended_default")),
-    )
-    domain = delivery.get("domain") or infer_domain(
-        title=delivery.get("title", ""),
-        category=delivery.get("category", ""),
-        key=delivery.get("key", ""),
-        agent=origin.get("agent", ""),
-        workspace=origin.get("workspace", ""),
-        summary=delivery.get("summary", ""),
-    )
+    work_type = delivery.get("work_type")
+    domain = delivery.get("domain")
     impact = delivery.get("impact") or infer_impact(
         reversibility=delivery.get("reversibility"),
         deadline=deadline,
@@ -614,3 +469,136 @@ def is_snooze_active(triage, *, now=None):
         return parse_timestamp(until) > (now or datetime.now(timezone.utc))
     except ValueError:
         return False
+
+
+def _plain(value):
+    """Text as compared between versions: spacing and letter case never make an ask new."""
+    return " ".join(str(value).split()).casefold()
+
+
+def report_ask(document):
+    """What an operation report asks of the owner, or None when it asks nothing.
+
+    A report asks something when it lists a decision or an action that needs
+    him. Everything else in a report is information. A decision or an action
+    that names a Ribbon Field ask (`ask`) is that ask: it waits, is counted and
+    is answered there, once, so the report does not ask it a second time.
+    """
+    if not isinstance(document, dict):
+        return None
+    here = lambda entry: isinstance(entry, dict) and not entry.get("ask")
+    decisions = [entry for entry in document.get("decisions") or [] if here(entry) and entry.get("question")]
+    needs = [entry for entry in document.get("needs_you") or [] if here(entry) and entry.get("action")]
+    if not decisions and not needs:
+        return None
+    return {
+        "decisions": [{
+            "question": entry["question"],
+            "recommended": entry.get("recommendation"),
+            "options": [option["label"] for option in entry.get("options") or []
+                        if isinstance(option, dict) and option.get("label")],
+        } for entry in decisions],
+        "needs": [entry["action"] for entry in needs],
+    }
+
+
+def delivery_ask(document):
+    """What a delivery asks of the owner, or None when it only reports."""
+    if not isinstance(document, dict):
+        return None
+    decision = document.get("decision") if isinstance(document.get("decision"), dict) else None
+    recommended = document.get("recommended_default")
+    if not decision and not recommended:
+        return None
+    return {
+        "decisions": [{
+            "question": decision.get("question") if decision else None,
+            "recommended": recommended,
+            "options": [option for option in (decision.get("options") or []) if isinstance(option, str)] if decision else [],
+        }],
+        "needs": [],
+    }
+
+
+def ask_fingerprint(ask):
+    """A short stable name for what an item asks. Two versions with the same fingerprint ask the same thing."""
+    if ask is None:
+        return None
+    normalized = {
+        "decisions": [{
+            "question": _plain(entry.get("question") or ""),
+            "recommended": _plain(entry.get("recommended") or ""),
+            "options": sorted(_plain(option) for option in entry.get("options") or []),
+        } for entry in ask.get("decisions") or []],
+        "needs": sorted(_plain(action) for action in ask.get("needs") or []),
+    }
+    encoded = json.dumps(normalized, sort_keys=True, ensure_ascii=False, separators=(",", ":")).encode("utf-8")
+    return hashlib.sha256(encoded).hexdigest()[:20]
+
+
+def standing_response(response, *, latest, ask, asked, now=None):
+    """The owner's response while it still stands, otherwise None.
+
+    One rule covers reports and deliveries: a response stands until the item
+    asks something it did not ask when he responded. `latest` is the newest
+    version, `ask` the fingerprint of what it asks, and `asked` the fingerprint
+    of what the item asked on the version he responded to.
+
+    Two responses also end by themselves. A reply waits for the agent and ends
+    when the agent publishes again. "Not now" ends at its date. A record from
+    before "Not now" replaced "Later" is read as "Not now" for one week after
+    it was set aside, so nothing stays deferred without a date.
+    """
+    if not isinstance(response, dict) or response.get("type") not in TRIAGE_TYPES:
+        return None
+    current = now or datetime.now(timezone.utc)
+    kind, same_version = response["type"], response.get("version") == latest
+    if kind == "waiting":
+        return response if same_version else None
+    if not same_version and ask is not None and ask != asked:
+        return None
+    if kind == "snoozed":
+        return response if is_snooze_active(response, now=current) else None
+    if kind == "later":
+        if ask is None:
+            return None                              # a saved read; see saved_from_later
+        try:
+            until = parse_timestamp(response.get("at")) + LATER_RETURNS_AFTER
+        except ValueError:
+            return None
+        return {**response, "type": "snoozed", "snooze_until": until.isoformat()} if until > current else None
+    return response
+
+
+def saved_from_later(response, ask):
+    """When an earlier "Later" on an item that asks nothing was recorded: such an item is a saved read."""
+    if isinstance(response, dict) and response.get("type") == "later" and ask is None:
+        return response.get("at")
+    return None
+
+
+def place_item(*, kind, asks, response, latest, unread, state=None, withdrawn=False):
+    """Where an item stands on the review page: one of PLACES.
+
+    `response` is the standing response (see standing_response). An approval
+    or a written answer settles the version it was given on. When the agent
+    then publishes a version that asks nothing, that version is news and is
+    read like any other report. Closing an item keeps it closed.
+    """
+    if withdrawn:
+        return "closed"
+    if response:
+        kind_of_response = response["type"]
+        if kind_of_response == "waiting":
+            return "with_agent"
+        if kind_of_response == "snoozed":
+            return "not_now"
+        answered_earlier_version = (kind_of_response in {"accepted", "answered"}
+                                    and response.get("version") != latest and not asks)
+        if not answered_earlier_version:
+            return "closed"
+    if asks:
+        return "needs_response"
+    if kind == "operation" and state in ONGOING_STATES:
+        return "ongoing"
+    return "unread_report" if unread else "closed"

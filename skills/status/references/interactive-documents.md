@@ -17,7 +17,9 @@ operation's asks, version history, and the way back.
 The title, summary, recommended default, and decision are still required and
 must stand alone: they are what the list shows, what he answers, and what
 remains if the document fails to load. The structured report and the Markdown
-write-up stay available beside an interactive document and render as before.
+write-up stay available: the page folds them under **Written report** below the
+document, so the same content is not shown twice. Put in the document what he
+explores, and in the summary and decision what he answers.
 Do not move the decision into the document; a document can only propose a
 response (see [Propose a response](#propose-a-response)).
 
@@ -113,10 +115,12 @@ and use `window.StatusDocument`:
 ```
 
 The relative address is correct for every retained document on both the local
-and the tailnet address. An embedded application loads it from the review
-page's path on the host, for example `/status/document_bridge.js`. Without the
-helper a document still displays, at a fixed height and without the functions
-below. Opened outside the review page, `StatusDocument.embedded` is `false`,
+and the tailnet address. A retained document that does not load the helper is
+served with it added, so its frame is always as tall as its content; load it
+yourself when you call the functions below. An embedded application loads it
+from the review page's path on the host, for example
+`/status/document_bridge.js`; without it an application displays at a fixed
+height and without the functions below. Opened outside the review page, `StatusDocument.embedded` is `false`,
 saving and loading reject, and the other calls do nothing.
 
 | Call | Effect |
@@ -176,14 +180,15 @@ damaged. `--since` also selects items whose state was saved after that time.
 ### Propose a response
 
 A document on a delivery may propose a response. The page shows the proposal
-in its own response panel, in its own words ("The document proposes: accept
+in its own response panel, in its own words ("The document proposes: approve
 'Ham'." with **Confirm** and **Ignore**), and records it only when he chooses
 **Confirm** there. It is then an ordinary response, validated and stored like
 any other. **A document can never record a response by itself.**
 
 - `action` is `accept` or `dismiss`. For `accept`, `choice` is
   `"recommended_default"` (the default) or exactly one of the delivery's
-  `decision.options`; any other choice is ignored.
+  `decision.options`; any other choice is ignored. A confirmed `dismiss` is
+  recorded as closed with the reason "Don't want this".
 - `note` accompanies the response as his note would.
 - The page accepts one proposal a second, on the latest version only. Reports
   have no proposals; use `response_fields` for questions in a report.
