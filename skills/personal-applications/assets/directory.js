@@ -290,6 +290,8 @@
   }
 
   function buildTile(item, { inactive = false } = {}) {
+    // A pinned application stays in the dock while offline, dimmed like the offline shelf.
+    inactive = inactive || item.availability === "offline";
     const li = document.createElement("li");
     li.className = inactive ? "tile tile--inactive" : "tile";
     li.dataset.appId = item.id;

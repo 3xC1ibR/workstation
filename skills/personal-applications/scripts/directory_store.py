@@ -3,7 +3,9 @@
 from __future__ import annotations
 
 from concurrent.futures import ThreadPoolExecutor
+from contextlib import contextmanager
 from datetime import datetime, timezone
+import fcntl
 import hashlib
 import html
 import json
@@ -13,6 +15,7 @@ import re
 import shutil
 import socket
 import subprocess
+import sys
 import threading
 import time
 import urllib.error
@@ -36,6 +39,13 @@ MAX_STATE_BYTES = 256 * 1024
 MAX_SITE_FILES = 2000
 MAX_SITE_BYTES = 128 * 1024 * 1024
 PROBE_CACHE_SECONDS = 15.0
+# A failed read of the Tailscale serve configuration is retried this soon, while the last good routes stay listed.
+SERVE_CONFIG_RETRY_SECONDS = 2.0
+# Loopback connect allowance. A refused connection returns at once; only a busy or stalled listener waits this long.
+PROBE_CONNECT_TIMEOUT_SECONDS = 1.0
+# A service that answered before stays listed as running through failed probes for this long, so a restart or one
+# slow answer never moves it off the shelf. Only a service that stays unreachable this long is shown as offline.
+OFFLINE_GRACE_SECONDS = 60.0
 ICON_CACHE_SECONDS = 3600.0
 ICON_FAILURE_CACHE_SECONDS = 300.0
 TAILSCALE_CANDIDATES = (
@@ -137,7 +147,12 @@ def find_tailscale_binary() -> str | None:
     return None
 
 
-def read_tailscale_serve_config() -> dict:
+def read_tailscale_serve_config() -> dict | None:
+    """The serve configuration, {} when Tailscale serves nothing, or None when it could not be read.
+
+    None is a failed read (a timeout, a non-zero exit, unparseable output), never an empty configuration:
+    the directory keeps listing the routes it last read rather than dropping every discovered service.
+    """
     binary = find_tailscale_binary()
     if not binary:
         return {}
@@ -155,11 +170,11 @@ def read_tailscale_serve_config() -> dict:
             env=env,
         )
         if completed.returncode != 0 or not completed.stdout.strip():
-            return {}
+            return None
         parsed = json.loads(completed.stdout)
-        return parsed if isinstance(parsed, dict) else {}
+        return parsed if isinstance(parsed, dict) else None
     except (OSError, ValueError, subprocess.SubprocessError):
-        return {}
+        return None
 
 
 def parse_loopback_target(proxy_url: str) -> tuple[str, int, str] | None:
@@ -179,7 +194,7 @@ def probe_http_target(proxy_url: str, *, fetch_title: bool = True) -> dict:
     host, port, _ = parsed
     reachable = False
     try:
-        with socket.create_connection((host, port), timeout=0.25):
+        with socket.create_connection((host, port), timeout=PROBE_CONNECT_TIMEOUT_SECONDS):
             reachable = True
     except OSError:
         return {"reachable": False, "title": None, "status_code": None, "icons": []}
@@ -230,7 +245,11 @@ class DirectoryStore:
         self.self_public_port = self_public_port
         self._lock = threading.RLock()
         self._probe_cache: dict[str, tuple[float, dict]] = {}
-        self._tailscale_cache: tuple[float, dict] = (0.0, {})
+        # Probe target -> (last time it answered, time it first failed since then or None).
+        self._reachability: dict[str, tuple[float | None, float | None]] = {}
+        # The last serve configuration that was read successfully, kept across failed reads and restarts.
+        self._tailscale_cache: tuple[float, dict] = (0.0, self._load_serve_memory())
+        self._tailscale_read_ok = False
         # Application identifier -> icon source (absolute URL, data URI, or "site:<id>/<path>").
         self._icon_sources: dict[str, str] = {}
         # Remote icon source -> (fetched_at, bytes or None, content type or None).
@@ -271,6 +290,30 @@ class DirectoryStore:
 
     def _save_registry(self, data: dict) -> None:
         atomic_write_json(self.registry_path, data)
+
+    @contextmanager
+    def _registry_transaction(self):
+        """Serialize registry read-modify-write cycles across threads and processes.
+
+        The service records opens and preferences while the command line registers and publishes, each in its own
+        process. Without one lock across processes, a write based on an older read silently drops a new entry.
+        """
+        with self._lock:
+            self.root.mkdir(parents=True, exist_ok=True)
+            with open(self.root / ".registry.lock", "a+b") as lock_file:
+                fcntl.flock(lock_file.fileno(), fcntl.LOCK_EX)
+                try:
+                    yield
+                finally:
+                    fcntl.flock(lock_file.fileno(), fcntl.LOCK_UN)
+
+    @property
+    def serve_memory_path(self) -> Path:
+        return self.root / "service" / "serve-configuration.json"
+
+    def _load_serve_memory(self) -> dict:
+        raw = read_json_or_default(self.serve_memory_path, {})
+        return raw if isinstance(raw, dict) else {}
 
     @property
     def discovery_memory_path(self) -> Path:
@@ -327,20 +370,55 @@ class DirectoryStore:
     def invalidate_cache(self) -> None:
         with self._lock:
             self._probe_cache.clear()
-            self._tailscale_cache = (0.0, {})
+            # Expire the serve configuration without forgetting it: a failed reread keeps the last good routes.
+            self._tailscale_cache = (0.0, self._tailscale_cache[1])
 
     def _get_tailscale_config(self, *, fresh: bool = False) -> dict:
         now = time.monotonic()
         with self._lock:
             cached_at, cached_value = self._tailscale_cache
-            if not fresh and (now - cached_at) < PROBE_CACHE_SECONDS:
+            lifetime = PROBE_CACHE_SECONDS if self._tailscale_read_ok else SERVE_CONFIG_RETRY_SECONDS
+            if not fresh and cached_at and (now - cached_at) < lifetime:
                 return cached_value
-        loaded = self.tailscale_reader()
-        if not isinstance(loaded, dict):
-            loaded = {}
+        try:
+            loaded = self.tailscale_reader()
+        except Exception:                                   # a reader failure is a failed read, never "no routes"
+            loaded = None
         with self._lock:
-            self._tailscale_cache = (time.monotonic(), loaded)
-        return loaded
+            if isinstance(loaded, dict):
+                changed = loaded != self._tailscale_cache[1]
+                self._tailscale_cache, self._tailscale_read_ok = (time.monotonic(), loaded), True
+            else:
+                changed = False
+                if self._tailscale_read_ok or not self._tailscale_cache[0]:
+                    print("personal-applications: Tailscale serve configuration could not be read; "
+                          "keeping the last routes read", file=sys.stderr, flush=True)
+                self._tailscale_cache, self._tailscale_read_ok = (time.monotonic(), self._tailscale_cache[1]), False
+            value = self._tailscale_cache[1]
+        if changed:
+            try:
+                atomic_write_json(self.serve_memory_path, value)
+            except OSError:
+                pass
+        return value
+
+    def _effective_probe(self, target: str, outcome: dict, now: float) -> dict:
+        """Apply the offline grace period: a failed probe of a service that answered recently still reads as running."""
+        if outcome.get("reachable"):
+            return outcome
+        with self._lock:
+            last_reachable, failing_since = self._reachability.get(target, (None, None))
+        if last_reachable is None or failing_since is None or (now - failing_since) >= OFFLINE_GRACE_SECONDS:
+            return outcome
+        return {**outcome, "reachable": True, "unconfirmed": True}
+
+    def _record_probe(self, target: str, outcome: dict, at: float) -> None:
+        with self._lock:
+            last_reachable, failing_since = self._reachability.get(target, (None, None))
+            if outcome.get("reachable"):
+                self._reachability[target] = (at, None)
+            else:
+                self._reachability[target] = (last_reachable, failing_since if failing_since is not None else at)
 
     def _probe_many(self, targets: list[str], *, fresh: bool = False) -> dict[str, dict]:
         now = time.monotonic()
@@ -363,9 +441,12 @@ class DirectoryStore:
                     except Exception:
                         outcome = {"reachable": False, "title": None, "status_code": None}
                     resolved[target] = outcome
+                    probed_at = time.monotonic()
+                    self._record_probe(target, outcome, probed_at)
                     with self._lock:
-                        self._probe_cache[target] = (time.monotonic(), outcome)
-        return resolved
+                        self._probe_cache[target] = (probed_at, outcome)
+        now = time.monotonic()
+        return {target: self._effective_probe(target, outcome, now) for target, outcome in resolved.items()}
 
     def publish_static(
         self,
@@ -460,7 +541,7 @@ class DirectoryStore:
             raise
 
         now = utc_now_iso()
-        with self._lock:
+        with self._registry_transaction():
             registry = self._load_registry()
             existing = registry["applications"].get(identifier, {})
             resolved_title = (title or "").strip() or existing.get("title") or extracted_title or humanize_path_label(identifier)
@@ -520,7 +601,7 @@ class DirectoryStore:
             normalized_prefix = "/" + path_prefix.strip("/")
 
         now = utc_now_iso()
-        with self._lock:
+        with self._registry_transaction():
             registry = self._load_registry()
             existing = registry["applications"].get(identifier, {})
             kind = "proxied_service" if (proxy and port is not None) else "registered_service"
@@ -556,7 +637,7 @@ class DirectoryStore:
     def remove_application(self, identifier: str) -> bool:
         identifier = validate_identifier(identifier)
         removed = False
-        with self._lock:
+        with self._registry_transaction():
             registry = self._load_registry()
             if identifier in registry["applications"]:
                 registry["applications"].pop(identifier)
@@ -573,7 +654,7 @@ class DirectoryStore:
     def get_registered_application(self, identifier: str) -> dict | None:
         if not IDENTIFIER_PATTERN.fullmatch(identifier or ""):
             return None
-        with self._lock:
+        with self._registry_transaction():
             registry = self._load_registry()
             entry = registry["applications"].get(identifier)
             return dict(entry) if isinstance(entry, dict) else None
@@ -581,7 +662,7 @@ class DirectoryStore:
     def set_pinned(self, application_id: str, pinned: bool) -> dict:
         if not isinstance(application_id, str) or not application_id.strip():
             raise DirectoryError("Application identifier is required.")
-        with self._lock:
+        with self._registry_transaction():
             registry = self._load_registry()
             prefs = dict(registry["preferences"].get(application_id, {}))
             prefs["pinned"] = bool(pinned)
@@ -595,7 +676,7 @@ class DirectoryStore:
     def set_archived(self, application_id: str, archived: bool) -> dict:
         if not isinstance(application_id, str) or not application_id.strip():
             raise DirectoryError("Application identifier is required.")
-        with self._lock:
+        with self._registry_transaction():
             registry = self._load_registry()
             prefs = dict(registry["preferences"].get(application_id, {}))
             prefs["archived"] = bool(archived)
@@ -609,7 +690,7 @@ class DirectoryStore:
     def rename_application(self, application_id: str, *, title: str | None = None, summary: str | None = None) -> dict:
         if not isinstance(application_id, str) or not application_id.strip():
             raise DirectoryError("Application identifier is required.")
-        with self._lock:
+        with self._registry_transaction():
             registry = self._load_registry()
             prefs = dict(registry["preferences"].get(application_id, {}))
             if title is not None:
@@ -632,7 +713,7 @@ class DirectoryStore:
         if not isinstance(application_id, str) or not application_id.strip():
             raise DirectoryError("Application identifier is required.")
         now = utc_now_iso()
-        with self._lock:
+        with self._registry_transaction():
             registry = self._load_registry()
             prefs = dict(registry["preferences"].get(application_id, {}))
             prefs["last_opened_at"] = now
@@ -886,7 +967,8 @@ class DirectoryStore:
         inactive: list[dict] = []
 
         for item in items:
-            if item["archived"] or item["availability"] == "offline":
+            # A pinned application keeps its place in the dock while offline; only archiving takes it out.
+            if item["archived"] or (item["availability"] == "offline" and not item["pinned"]):
                 inactive.append(item)
             elif item["pinned"]:
                 pinned.append(item)
