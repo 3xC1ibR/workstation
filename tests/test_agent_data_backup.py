@@ -67,6 +67,18 @@ class AgentDataBackupTests(unittest.TestCase):
         self.state = self.root / "state"
         self.state.mkdir()
 
+    def test_state_roots_cover_applications_and_standing_agents(self):
+        applications, state = self.root / "apps", self.root / "state"
+        for name in ("reader", ".hidden"):
+            (applications / name).mkdir(parents=True)
+        for name in ("reader", ".hidden", "agent-os", "unrelated"):
+            (state / name).mkdir(parents=True)
+        self.assertEqual(backup.application_state_roots(applications, state),
+                         [state / "agent-os", state / "reader"])
+        (state / "token-utilization").mkdir()
+        self.assertEqual(backup.application_state_roots(self.root / "absent", state),
+                         [state / "agent-os", state / "token-utilization"])
+
     def test_online_snapshot_includes_uncheckpointed_wal(self):
         path = self.source / "history.sqlite3"
         with closing(sqlite3.connect(path)) as source:

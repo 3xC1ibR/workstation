@@ -153,13 +153,18 @@ def default_roots():
     return list(dict.fromkeys(roots))
 
 
-def application_state_roots(applications=Path("/opt/projects/apps")):
-    """Runtime data of each personal application: ~/.local/state/<name> for every directory in apps/."""
-    state = Path.home() / ".local/state"
-    if not applications.is_dir():
-        return []
-    return [state / app.name for app in sorted(applications.iterdir())
-            if app.is_dir() and not app.name.startswith(".") and (state / app.name).is_dir()]
+# Runtime data of the standing agents in /opt/projects/.agent-os: delivery journals and receipts
+# (agent-os) and the user-entered record of banked provider limit resets (token-utilization).
+STANDING_AGENT_STATE = ("agent-os", "token-utilization")
+
+
+def application_state_roots(applications=Path("/opt/projects/apps"), state=None):
+    """Runtime data directories under ~/.local/state: one per personal application in apps/, and the standing agents'."""
+    state = state or Path.home() / ".local/state"
+    names = list(STANDING_AGENT_STATE)
+    if applications.is_dir():
+        names += [app.name for app in sorted(applications.iterdir()) if app.is_dir() and not app.name.startswith(".")]
+    return [state / name for name in dict.fromkeys(names) if (state / name).is_dir()]
 
 
 def escape_glob(text):
