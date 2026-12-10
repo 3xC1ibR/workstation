@@ -398,6 +398,9 @@
       if (structured) panel.append(structured.element);
       let sendButton = null, replyButton = null;
       const resolutionButtons = [];
+      // A listing without resolutions comes from a Ribbon Field that predates ask kinds, when every ask was a
+      // decision. Ribbon Field answers such an ask with Send or dismisses it, so the page offers the same two.
+      const resolutions = ask.resolutions?.length ? ask.resolutions : ["answered", "dismissed"];
       // What he has written decides the solid button: a resolution while the field is empty, the reply once it holds
       // words and no offered resolution takes them as the answer.
       const updateAvailability = () => {
@@ -406,7 +409,7 @@
         if (replyButton) { replyButton.className = replying ? "primary" : "secondary"; replyButton.dataset.armed = String(Boolean(state.text.trim())); }
         resolutionButtons.forEach((button, index) => { button.className = !replying && index === 0 ? "primary" : "secondary"; });
       };
-      const decision = (ask.resolutions || []).includes("answered"), options = ask.options || [];
+      const decision = resolutions.includes("answered"), options = ask.options || [];
       if (decision && options.length) panel.append(createChoices(`ask-${ask.id}-choice`, "Choices", options.map(option => ({value: option, label: option})),
         state.option, state.busy, option => { state.option = option; updateAvailability(); }));
       const field = createLine("ask-note", state.text, structured ? "Optional note" : !decision ? "Reply or note for the agent" : options.length ? "Other answer or note" : "Your answer",
@@ -435,7 +438,7 @@
         else (panel.querySelector(".choice input") || field).focus();
       };
       let primary = "primary";
-      for (const resolution of ask.resolutions || []) {
+      for (const resolution of resolutions) {
         if (resolution === "dismissed") continue;
         if (resolution === "answered") resolutionButtons.push(sendButton = add(buttons, LABELS.answered, answer, primary));
         else resolutionButtons.push(add(buttons, LABELS[resolution] || resolution.replace(/_/g, " "), () => { if (!structured || structured.validate()) resolve({resolution, ...note(), ...(structured ? {values: {...structured.values}} : {})}, resolution); }, primary));
@@ -469,7 +472,7 @@
       for (const [label, until] of snoozeChoices()) add(menu, label, () => resolve({until: Math.floor(until / 1000)}, "snoozed"), "quiet");
       const utilities = make("div", null, "ask-utilities");
       utilities.append(later);
-      if ((ask.resolutions || []).includes("dismissed")) add(utilities, "Dismiss", () => resolve({resolution: "dismissed", ...note()}, "dismissed"), "quiet");
+      if (resolutions.includes("dismissed")) add(utilities, "Dismiss", () => resolve({resolution: "dismissed", ...note()}, "dismissed"), "quiet");
       buttons.append(utilities);
       panel.append(buttons);
       requestAnimationFrame(() => {

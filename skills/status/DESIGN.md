@@ -221,7 +221,9 @@ margin column and the two-column Brief and All begin at 1184 px.
   - An ask keeps Ribbon Field's resolutions, the first solid; on an ask
     without an answer resolution, once words are written Reply without
     resolving becomes the solid button and the resolutions become outlined.
-    Its quiet row is Not now and Dismiss.
+    Its quiet row is Not now and Dismiss. A listing without resolutions
+    comes from a Ribbon Field that predates ask kinds and is a decision:
+    Send and Dismiss, as Ribbon Field offers it.
   - Desktop: 40 px buttons, the quiet row beneath a hairline, and an accent
     Conversation ↗ at the sheet's foot. Phone Triage: one fixed strip whose
     first row is the commitments as equal 44 px halves and whose second row
@@ -453,6 +455,10 @@ Preferences opens from the review header. Active instructions are editable in pl
   a quiet Open Ribbon Field fallback. Errors keep the pasted link; success
   replaces only unavailable controls, preserving the current item and drafts.
   Use existing spacing, typography and touch targets without a new surface.
+
+- 2026-12-09: An ask listed without resolutions is offered Send and Dismiss, as
+  Ribbon Field treats it. A structured decision listed that way had no Send, so its
+  fields could not be submitted from Triage or All Streams.
 
 - 2026-12-05: Service-generated pages share the quiet Feedback link for bugs and
   feature requests. It opens the shared form in a separate tab. Sandboxed and
