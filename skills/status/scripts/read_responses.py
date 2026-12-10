@@ -6,6 +6,13 @@ it covers the user's responses to proactive deliveries instead. Both include
 what an item's interactive document saved (document_state), which is the
 document's own data and never an approval.
 
+Each item also carries the user's edits to its change plans (`plan_edits`):
+every row of the version's plans with whether he kept it (`included`), his
+changed target or proposed state with the agent's `original`, his notes, and
+the changes he added (`author: "user"`). It is null when he edited nothing.
+Edits are his instructions about the plan; like document state, saving them is
+not an approval.
+
 Each item also carries where it stands on the review page (`place`), the
 owner's rating and its reason (`rating`), whether he saved it (`saved_at`),
 and a withdrawal of the latest version (`withdrawn`). A response records the
@@ -19,6 +26,7 @@ from pathlib import Path
 from build_status import timestamp
 from delivery_store import Deliveries
 from document_state import DocumentStates
+from plan_edits import PlanEdits, item_plans
 from register_status import inbox_directory
 from status_store import StatusReports
 
@@ -26,6 +34,7 @@ from status_store import StatusReports
 def read_deliveries(parser, args):
     """Print each selected delivery with the user's current response and the times of every response."""
     deliveries = Deliveries(args.inbox.expanduser() if args.inbox else inbox_directory())
+    plan_edits = PlanEdits(deliveries.root)
     try:
         since = timestamp(args.since) if args.since else None
         listing = {"deliveries": [deliveries.record(args.delivery)], "unreadable": 0} if args.delivery else deliveries.list()
@@ -36,15 +45,17 @@ def read_deliveries(parser, args):
                 continue
             saved = (delivery["document_state"] or {}).get("saved_at")
             marked = [value for value in ((delivery["rating"] or {}).get("at"), delivery["saved_at"]) if value]
+            edited = plan_edits.summary(delivery["id"], item_plans("delivery", delivery)) if plan_edits.exists(delivery["id"]) else None
             changed = max([timestamp(event["at"]) for event in delivery["history"]] + [timestamp(value) for value in marked]
-                          + ([timestamp(saved)] if saved else []), default=None)
+                          + ([timestamp(saved)] if saved else []) + ([timestamp(edited["saved_at"])] if edited and edited.get("saved_at") else []),
+                          default=None)
             if since and (changed is None or changed <= since):
                 continue
-            results.append({key: delivery.get(key) for key in (
+            results.append({**{key: delivery.get(key) for key in (
                 "id", "title", "origin", "received_at", "status", "read_at", "response", "discussed_at", "history",
                 "recommended_default", "decision", "key", "series", "version", "version_count", "interactive",
                 "document_state", "work_type", "domain", "impact", "deadline", "total_minutes",
-                "place", "asks", "rating", "saved_at", "withdrawn")})
+                "place", "asks", "rating", "saved_at", "withdrawn")}, "plan_edits": edited})
     except (ValueError, OSError) as error:
         parser.error(str(error))
     print(json.dumps({"deliveries": results, "unreadable": listing["unreadable"]}, ensure_ascii=False, indent=2))
@@ -71,6 +82,7 @@ def main():
         return read_deliveries(parser, args)
     reports = StatusReports(args.inbox)
     states = DocumentStates(reports.root)
+    plan_edits = PlanEdits(reports.root)
     try:
         since = timestamp(args.since) if args.since else None
         listing = {"reports": [reports._manifest(args.report)], "unreadable": 0} if args.report else reports.list()
@@ -88,16 +100,19 @@ def main():
             # His marks and the item's place belong to the operation; a listing names them once, on its latest version.
             standing = {key: op[key] if latest else None for key in ("place", "rating", "saved_at", "withdrawn")}
             marked = bool(standing["rating"] or standing["saved_at"])
+            edited = (plan_edits.summary(report["id"], item_plans("report", reports._raw_document(report["id"]) or {}))
+                      if plan_edits.exists(report["id"]) else None)
             if (not args.report and not report.get("response_field_count") and not (state and state["version"] == report["id"])
-                    and not triage and not marked):
+                    and not triage and not marked and not edited):
                 continue                            # a listing names saved state, triage or marks once, on the version that holds them
             response = reports.responses(report["id"])
             changed = [value for value in (response["updated_at"], state and state["saved_at"], triage and triage["at"],
-                                           (standing["rating"] or {}).get("at"), standing["saved_at"]) if value]
+                                           (standing["rating"] or {}).get("at"), standing["saved_at"],
+                                           edited and edited.get("saved_at")) if value]
             if since and not any(timestamp(value) > since for value in changed):
                 continue
             results.append({**response, "operation": report["operation_id"], "interactive": report["interactive"],
-                            "document_state": state, "triage": triage, **standing})
+                            "document_state": state, "triage": triage, **standing, "plan_edits": edited})
     except (ValueError, OSError) as error:
         parser.error(str(error))
     print(json.dumps({"responses": results, "unreadable": listing["unreadable"]}, ensure_ascii=False, indent=2))

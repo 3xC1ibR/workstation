@@ -135,3 +135,32 @@ Each plan has optional `title` and `summary` text and a nonempty `changes` list.
 | `unchanged` | Both optional |
 
 Use `modify` when a target keeps its identity and a setting changes. Use `replace` when one rule, service or mechanism takes the place of another.
+
+### The user's edits to a plan
+
+On the served page the user can skip a row, change its target or proposed
+state, write a note on it, and add a change of his own. Only the latest version
+is editable. Edits are saved as he makes them, never change the version, and are
+not an approval. They reach you two ways:
+
+- His next Approve, Done or Reply message lists them under "Plan changes he made on the page".
+- `read_responses.py` returns `plan_edits` on the report or delivery (null when he edited nothing):
+
+```json
+"plan_edits": {
+  "version": "<version-id>", "revision": 2, "saved_at": "2026-12-10T22:10:00+00:00",
+  "plans": [{"location": "plan_diffs[0]", "title": "Overnight schedule", "edited": true, "changes": [
+    {"index": 1, "author": "agent", "action": "modify", "target": "Review start", "current": "02:00",
+     "proposed": "03:00", "original": {"proposed": "02:30"}, "included": true, "note": "Backups ran late twice."},
+    {"index": 3, "author": "agent", "action": "remove", "target": "Hourly disk scan", "current": "Every hour", "included": false},
+    {"index": null, "author": "user", "action": "add", "id": "k3x9", "target": "Wake log summary",
+     "proposed": "One line in the morning report", "included": true}
+  ]}],
+  "summary": ["Changed Review start: 02:30 → 03:00", "Skipped: Hourly disk scan", "Added: Wake log summary → One line in the morning report"]
+}
+```
+
+Carry out the plan as he left it: skip rows with `included: false`, use his
+`target` and `proposed` where `original` shows he changed them, and treat his
+added changes and notes as instructions. Publish a new version when the plan
+itself changes; his edits stay with the version he made them on.

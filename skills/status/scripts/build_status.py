@@ -349,14 +349,14 @@ def render(document, connection=None, *, page=None, previous=None):
                            f'<p class="action-owner">{escape(action["owner"])} · <span class="action-status">{escape(status)}</span></p>'
                            f'{reason}{provenance(action)}</li>')
         written.append('</ol></section>')
-    for section in document.get("sections", []):
+    for section_index, section in enumerate(document.get("sections", [])):
         heading = escape(section["title"])
         if section.get("collapsed"):
             written.append(f'<details><summary>{heading}</summary>')
         else:
             written.append(f'<section><h2 class="section-heading">{heading}</h2>')
         text = f'<p class="text">{prose(section["text"])}</p>' if section.get("text") else ""
-        written.append(f'{text}{table(section)}{render_plan_diffs(section, nested=True)}{provenance(section)}')
+        written.append(f'{text}{table(section)}{render_plan_diffs(section, nested=True, prefix=f"sections[{section_index}].")}{provenance(section)}')
         written.append('</details>' if section.get("collapsed") else '</section>')
     if document.get("sources"):
         written.append('<details><summary>Sources</summary>')

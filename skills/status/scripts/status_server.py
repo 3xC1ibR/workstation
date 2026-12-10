@@ -25,6 +25,7 @@ from delivery_store import Deliveries
 from document_state import DocumentStates
 import interactive_documents
 import lifecycle_sync
+from plan_edits import PlanEdits, item_plans, summary_lines
 from register_status import inbox_directory
 from response_access import response_key
 import read_preferences
@@ -56,7 +57,7 @@ FILES = {"/preferences.js": "text/javascript", "/preferences.css": "text/css",
          "/responses.js": "text/javascript", "/report.js": "text/javascript", "/review.js": "text/javascript",
          "/report_page.js": "text/javascript", "/delivery.js": "text/javascript", "/asks.js": "text/javascript",
          "/embedded_host.js": "text/javascript", "/document_bridge.js": "text/javascript", "/selection_messages.js": "text/javascript",
-         "/review_prefetch.js": "text/javascript"}
+         "/review_prefetch.js": "text/javascript", "/plan_edits.js": "text/javascript"}
 # The review list is ~700 KB of JSON and the page's scripts and styles ~250 KB; compressed they are a tenth of that.
 COMPRESSIBLE = ("application/json", "text/html", "text/javascript", "text/css", "application/manifest+json", "image/svg+xml")
 COMPRESSION_MINIMUM = 1024
@@ -72,7 +73,8 @@ POSTS = {"/api/preferences": ({"action", "revision"}, {"id", "fields"}, 24 * 102
          "/api/events": ({"type"}, {"view", "item_kind", "item", "action", "narrow"}, 4096),
          "/api/ask-resolution": ({"id", "body"}, {"snooze"}, 512 * 1024),
          "/api/ask-reply": ({"id", "text"}, set(), 32 * 1024),
-         "/api/item-message": ({"kind", "id", "message"}, set(), 64 * 1024)}
+         "/api/item-message": ({"kind", "id", "message"}, set(), 64 * 1024),
+         "/api/plan-edits": ({"kind", "id", "revision", "plans"}, set(), 192 * 1024)}
 
 
 class StaticAssets:
@@ -210,6 +212,7 @@ def make_server(root, port=DEFAULT_PORT, *, public_url=None, ask_reader=None, as
                 tailscale_ip_ttl=60, tailscale_ip_clock=time.monotonic, preferences_file=None, warm=False):
     root = Path(root).resolve()
     reports, deliveries, usage, states = StatusReports(root), Deliveries(root), UsageEvents(root), DocumentStates(root)
+    plan_store = PlanEdits(root)
     preference_file = Path(preferences_file) if preferences_file else read_preferences.preferences_path(root)
     asks = ask_reader or AskReader()
     live_coord_db = coord_db if coord_db is not None else (
@@ -387,6 +390,31 @@ def make_server(root, port=DEFAULT_PORT, *, public_url=None, ask_reader=None, as
             listing["history"] = [ask for ask in matches if ask.get("status", "open") != "open"]
             return operation, listing
 
+        def plan_item(self, kind, identifier):
+            """(plans of exactly this version, whether it is the latest and so may be edited)."""
+            if kind == "delivery":
+                record = deliveries.version(identifier)
+                if record["id"] != identifier:
+                    raise StatusError("This delivery has no such version.")
+                return item_plans("delivery", record), record["latest"]
+            if kind == "report":
+                manifest = reports._manifest(identifier)
+                document = reports.document(identifier)
+                plans = item_plans("report", document) if document else {}
+                return plans, reports.operation(manifest["operation_id"])["latest"] == identifier
+            raise StatusError("Plan edits belong to a report or a delivery.")
+
+        def plan_connection(self, kind, identifier, plans, editable):
+            """What a page needs to show and save the user's plan edits; None when the version has no plan."""
+            if not plans:
+                return None
+            try:
+                record = plan_store.read(identifier)
+            except StatusError:
+                record = {"revision": 0, "saved_at": None, "version": None, "plans": {}, "unreadable": True}
+            return {"kind": kind, "id": identifier, "editable": bool(editable), "record": record,
+                    "summary": summary_lines(plans, record)}
+
         def review(self):
             operations, delivered = reports.operations(), deliveries.list()
             if live_coord_db is not None:
@@ -457,6 +485,9 @@ def make_server(root, port=DEFAULT_PORT, *, public_url=None, ask_reader=None, as
                 number = len(operation["versions"]) - [v["id"] for v in operation["versions"]].index(identifier)
                 configuration["conversation"] = {"session": session, "link": "agentcoord://thread/" + session,
                                                  "title": manifest["title"], "version": number}
+            plans = self.plan_connection("report", identifier, item_plans("report", document), latest)
+            if plans:
+                configuration["plan_edits"] = plans
             if fields:
                 configuration["responses"] = {"fields": fields, "connection": {
                     "id": identifier, "url": f"{base}/api/report-responses/{identifier}",
@@ -468,7 +499,7 @@ def make_server(root, port=DEFAULT_PORT, *, public_url=None, ask_reader=None, as
                     interactive, self.frame_source(interactive, "/reports/" + identifier), manifest["title"],
                     f"{self.public_url()}/reports/{identifier}" if public else None, "report")
             scripts = (("controls.js",) + (("responses.js", "report.js") if fields else ()) + ("asks.js", "report_page.js", "selection_messages.js")
-                       + (("embedded_host.js",) if interactive else ()))
+                       + (("embedded_host.js",) if interactive else ()) + (("plan_edits.js",) if plans else ()))
             # Earlier versions, newest first, give the measures their trend and their value last time.
             later = [version["id"] for version in operation["versions"]]
             previous = [earlier for earlier in (reports.document(version) for version in later[later.index(identifier) + 1:][:20])
@@ -489,8 +520,9 @@ def make_server(root, port=DEFAULT_PORT, *, public_url=None, ask_reader=None, as
                     "delivery")
             _, related = self.related_listing([], [record], history=True)
             links = review_pages.related_ask_links(self.base(), related["/deliveries/" + record["series"]])
+            plans = self.plan_connection("delivery", record["id"], item_plans("delivery", record), record["latest"])
             return review_pages.delivery_page(self.addresses(), record, deliveries.document(record["id"]), embedded,
-                                              self.public_url(), sheet=sheet, ask_links=links)
+                                              self.public_url(), sheet=sheet, ask_links=links, plan_edits=plans)
 
         def delivery_version(self, identifier):
             """The version a delivery address shows: the latest of the series it names, or the one ?version= names.
@@ -621,6 +653,11 @@ def make_server(root, port=DEFAULT_PORT, *, public_url=None, ask_reader=None, as
                         asks.invalidate()
                     operation, listing = self.operation_asks(path.removeprefix("/api/operations/"))
                     self.send(200, {"operation": operation, "asks": listing, "public_url": self.public_url()})
+                elif path.startswith("/api/plan-edits/"):
+                    kind, _, identifier = path.removeprefix("/api/plan-edits/").partition("/")
+                    plans, editable = self.plan_item(kind, identifier)
+                    self.send(200, self.plan_connection(kind, identifier, plans, editable) or
+                              {"kind": kind, "id": identifier, "editable": False, "record": None})
                 elif path.startswith("/api/document-state/"):
                     kind, _, identifier = path.removeprefix("/api/document-state/").partition("/")
                     self.send(200, states.read(self.document_state_item(kind, identifier)[0]))
@@ -761,6 +798,14 @@ def make_server(root, port=DEFAULT_PORT, *, public_url=None, ask_reader=None, as
                         usage.record("response", item_kind="delivery", item=body["id"], action=body["action"], remote=self.remote())
                     record.pop("document_state")
                     self.send(200, record)
+                elif path == "/api/plan-edits":
+                    plans, editable = self.plan_item(body["kind"], body["id"])
+                    if not editable:
+                        raise ResponseConflict("Only the latest version's plan can be edited. Open the latest version.")
+                    record = plan_store.save(body["id"], plans, body["plans"], body["revision"])
+                    usage.record("plan_edit", item_kind="delivery" if body["kind"] == "delivery" else "operation", item=body["id"],
+                                 remote=self.remote())
+                    self.send(200, self.plan_connection(body["kind"], body["id"], plans, True))
                 elif path == "/api/document-state":
                     key, latest = self.document_state_item(body["kind"], body["id"])
                     if not latest:

@@ -83,9 +83,10 @@ def plan_counts(plans, *, include_zero=False):
             if counts[action] or (include_zero and action != "unchanged")]
 
 
-def render_plan_diffs(record, *, nested=False):
+def render_plan_diffs(record, *, nested=False, prefix=""):
+    """Plans as plain HTML. `data-plan` and `data-row` name each plan and row, so the served page can attach editing."""
     blocks = []
-    for _, plan in plan_blocks(record):
+    for location, plan in plan_blocks(record, prefix):
         title = plan.get("title") or ("" if nested else "Change plan")
         level = "h3" if nested else "h2"
         heading = f'<{level}>{escape(title)}</{level}>' if title else ""
@@ -93,7 +94,7 @@ def render_plan_diffs(record, *, nested=False):
         counts = plan_counts([plan], include_zero=True)
         bar = "".join(f"<li>{count}</li>" for count in counts)
         rows = []
-        for change in plan["changes"]:
+        for index, change in enumerate(plan["changes"]):
             action = change["action"]
             context = " · ".join(escape(change[key]) for key in ("scope", "owner") if key in change)
             meta = f'<span class="plan-context">{context}</span>' if context else ""
@@ -102,10 +103,10 @@ def render_plan_diffs(record, *, nested=False):
             details = f'<dl class="plan-states">{states}</dl>' if states else ""
             effect = (f'<p class="plan-effect"><span>Effect</span> {escape(change["effect"])}</p>'
                       if "effect" in change else "")
-            rows.append(f'<li><div class="plan-target"><strong>{escape(change["target"])}</strong>'
+            rows.append(f'<li data-row="{index}" data-action="{action}"><div class="plan-target"><strong>{escape(change["target"])}</strong>'
                         f'<span class="plan-action"><span aria-hidden="true">{PLAN_SYMBOLS[action]}</span> '
                         f'{action.title()}</span>{meta}</div>{details}{effect}</li>')
-        blocks.append(f'<div class="plan-diff">{heading}{summary}<ul class="plan-counts" aria-label="Change counts">'
+        blocks.append(f'<div class="plan-diff" data-plan="{escape(location)}">{heading}{summary}<ul class="plan-counts" aria-label="Change counts">'
                       f'{bar}</ul><ul class="plan-rows">{"".join(rows)}</ul></div>')
     return "".join(blocks)
 

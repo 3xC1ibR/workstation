@@ -130,7 +130,7 @@ When proposing or reporting a schedule, rule, budget or service configuration ch
 }
 ```
 
-The [shared plan schema](report-format.md#operational-change-plans) defines all five actions and their required states.
+The [shared plan schema](report-format.md#operational-change-plans) defines all five actions and their required states. The user can skip, edit, annotate and add rows on the page; read them as `plan_edits` ([format](report-format.md#the-users-edits-to-a-plan)).
 
 ## Versions
 

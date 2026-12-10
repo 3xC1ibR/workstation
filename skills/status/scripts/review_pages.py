@@ -298,7 +298,7 @@ def written_report(markup):
     return f'<details class="written-report"><summary>Written report</summary>{markup}</details>' if markup else ""
 
 
-def delivery_page(addresses, delivery, body, embedded="", public_url=None, *, sheet=False, ask_links=""):
+def delivery_page(addresses, delivery, body, embedded="", public_url=None, *, sheet=False, ask_links="", plan_edits=None):
     """One version of a delivery. `embedded` is the markup of its interactive document, placed under the response panel."""
     base = addresses.base
     body = without_repeated_title(body) if body else body
@@ -362,8 +362,11 @@ def delivery_page(addresses, delivery, body, embedded="", public_url=None, *, sh
     configuration = {"delivery": {key: value for key, value in delivery.items() if key not in {"document_state", "plan_diff", "plan_diffs"}}, "public_url": public_url}
     if delivery["interactive"]:
         configuration["embedded"] = {"kind": "delivery", "item": delivery["id"], "latest": delivery["latest"], "public_url": public_url}
+    if plan_edits:
+        configuration["plan_edits"] = plan_edits
     return document(delivery["title"], base, content,
-                    ("controls.js", "delivery.js", "asks.js", "selection_messages.js") + (("embedded_host.js",) if delivery["interactive"] else ()),
+                    ("controls.js", "delivery.js", "asks.js", "selection_messages.js") + (("embedded_host.js",) if delivery["interactive"] else ())
+                    + (("plan_edits.js",) if plan_edits else ()),
                     configuration, sheet=sheet)
 
 

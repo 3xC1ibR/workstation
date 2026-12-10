@@ -344,27 +344,31 @@
       agent: item.origin?.agent || null,
       label: `${delivery ? "your delivery" : "your report"} "${item.title}"` + (number > 1 ? ` (version ${number})` : ""),
       question: delivery ? item.decision?.question || null : item.primary_decision?.question || null,
-      needs: item.ask?.needs || [], choices: choicesFor(item),
+      needs: item.ask?.needs || [], choices: choicesFor(item), plans: Boolean(item.plan_summary),
     };
   }
 
   // The words the agent receives. They say what he did, on what, and what the agent should do next.
-  function agentMessage(target, response) {
+  function agentMessage(target, response, planChanges = []) {
     const lines = [];
+    // His edits to the change plan travel with the response they belong to, in the plan's own words.
+    const plan = planChanges.length ? ["", "Plan changes he made on the page:", ...planChanges.map(line => `- ${line}`)] : [];
     if (response.type === "accepted") {
       const chosen = target.choices.find(choice => choice.value === response.choice || choice.rawLabel === response.choice);
       lines.push(`Approved on the Status review page: ${target.label}.`, "");
       if (target.question) lines.push(`Question: ${target.question}`);
       lines.push(`Approved: ${chosen?.rawLabel || response.choice}`);
       if (response.note) lines.push(`Note: ${response.note}`);
+      lines.push(...plan);
       lines.push("", "Go ahead now. Publish a new version when it is done, or sooner if something has to change first.");
     } else if (response.type === "absorbed") {
       lines.push(`Marked done on the Status review page: ${target.label}.`, "");
       for (const action of target.needs) lines.push(`Done: ${action}`);
       if (response.note) lines.push(`Note: ${response.note}`);
+      lines.push(...plan);
       lines.push("", "Continue from here. Publish a new version if you need anything else from the user.");
     } else {
-      lines.push(`Reply from the Status review page on ${target.label}:`, "", response.note || "", "",
+      lines.push(`Reply from the Status review page on ${target.label}:`, "", response.note || "", ...plan, "",
         "The item now waits for you. Publish a new version that answers this, or finish your thread if nothing more is needed.");
     }
     return lines.join("\n");
@@ -374,7 +378,11 @@
   // On this Mac the Status service forwards the message; another device sends through its own Ribbon Field pairing.
   async function tellAgent(target, response) {
     if (!target.session) throw Error("No conversation is linked to this item.");
-    const message = agentMessage(target, response);
+    // Read the plan edits as saved now: he may have edited them in the full report a moment ago.
+    const planChanges = target.plans
+      ? await request(`/api/plan-edits/${target.kind}/${target.id}`).then(result => result.summary || [], () => [])
+      : [];
+    const message = agentMessage(target, response, planChanges);
     const rf = window.StatusAsks?.ribbonField;
     if (rf) await rf.connect();
     if (!rf || rf.local) await request("/api/item-message", {kind: target.kind, id: target.id, message});
