@@ -123,6 +123,10 @@ Don't propose alternatives that are merely different. If you can't name a concre
 
 In any thread where Stoic has been enabled (`/stoic`, `$stoic`, or "use Stoic"), after conversation compaction, re-run `python3 ~/.agents/skills/stoic/scripts/read_context.py start` before answering so verbatim `llm_directives` and `long_term_memory` are restored into context.
 
+# Standing agents after compaction
+
+If you are Rook, Marshall or Singleton (a standing agent of Agent OS): after a start, a compaction or a restart, follow "Start, compaction and restart" in `/opt/projects/.agent-os/AGENTS.md` before answering. It restores the standing-agent rules, your own instructions and memory, and the `bitter-lesson` skill, none of which load on their own.
+
 # Event-driven waiting in Ribbon Field
 
 Never use recurring `agent-coord schedule` (`schedule_prompt`) polling loops to check whether delegated work finished, CI completed, user responses arrived, or machine/service state changed—polling wakes re-read the entire accumulated conversation context on no-op checks. Use Ribbon Field's event-driven primitives instead:
