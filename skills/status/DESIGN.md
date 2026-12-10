@@ -178,12 +178,20 @@ margin column and the two-column Brief and All begin at 1184 px.
   list names only, with Recommended under the name, and each row has its own
   Details control (44 px target) that opens the whole rationale in place.
 - **Operational plan diffs** show schedule, rule, budget and service changes in
-  reports and deliveries. Added 2026-12-10 so the user can compare each target
-  before responding. Pair each count with its symbol and action word in neutral
-  ink. Give the target the strongest weight in the row. Compare current and
-  proposed states side by side on desktop and stack them in reading order on
-  phones. Place the effect beneath the states and a hairline between targets.
-  The triage sheet shows a single count line across all plans.
+  reports and deliveries as a hairline-framed white ledger on the ivory canvas.
+  Added 2026-12-10 so the user can compare and amend each target in place before
+  responding. The ledger header states active included counts in plain words;
+  static summaries pair non-zero counts with their symbol and action word. Give
+  the target the strongest weight in the row, lead its subline with a framed
+  action word ahead of quiet provenance and semantic amendment status, and pin
+  the explicit Include/Keep/Skipped checkbox toggle beside Edit at top-right.
+  Compare two-state current and proposed values side by side across a vertical
+  hairline on desktop, and align single-state rows, phone comparisons, notes
+  and effects on one hanging-label column. Preserve the agent's superseded
+  proposal and re-label its effect when amended. Collapse skipped rows and
+  group user-added changes ahead of quiet unchanged reference items. Inline
+  edit and add forms retain row context and commit with one solid primary
+  button. The triage sheet shows a single count line across all plans.
 - **Figures:** above the question on a one-column sheet they are a compact
   block between two hairlines, two per row, value first (20 px semibold over a
   13 px label) when every value is nine characters or fewer. In the desktop
@@ -450,6 +458,16 @@ animation.
 Preferences opens from the review header. Active instructions are editable in place. Proposed instructions show the applicable scope and condition, with supporting evidence and counterevidence in one disclosure. Accepting a proposal preserves its evidence. Wide screens place the active list beside proposals. Phones read active instructions first.
 
 ## Decision record
+
+- 2026-12-10: **Change plan review ledger (reference-rethink).** Frame interactive
+  change plans as a white ledger with a plain-language count bar, a stable
+  two-column row header pinning explicit Include/Keep/Skipped and Edit controls
+  at top-right, left-aligned action stamps distinct from provenance and
+  semantic Edited state, hanging-label alignment for notes, effects and phone
+  states, preserved superseded agent proposals, collapsed skipped rows, user
+  additions ordered ahead of quiet unchanged reference rows, context-preserving
+  inline forms with one solid commitment button, and phone Feedback moved to
+  the page foot so it never covers row controls.
 
 - 2026-12-08: Preferences opens from a sliders glyph after Notifications in
   the review header, with the same size, colour and hover as that button, so

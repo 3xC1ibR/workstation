@@ -91,7 +91,7 @@ def render_plan_diffs(record, *, nested=False, prefix=""):
         level = "h3" if nested else "h2"
         heading = f'<{level}>{escape(title)}</{level}>' if title else ""
         summary = f'<p class="plan-summary">{escape(plan["summary"])}</p>' if "summary" in plan else ""
-        counts = plan_counts([plan], include_zero=True)
+        counts = plan_counts([plan])
         bar = "".join(f"<li>{count}</li>" for count in counts)
         rows = []
         for index, change in enumerate(plan["changes"]):
@@ -101,11 +101,13 @@ def render_plan_diffs(record, *, nested=False, prefix=""):
             states = "".join(f'<div><dt>{key.title()}</dt><dd>{escape(change[key])}</dd></div>'
                              for key in ("current", "proposed") if key in change)
             details = f'<dl class="plan-states">{states}</dl>' if states else ""
-            effect = (f'<p class="plan-effect"><span>Effect</span> {escape(change["effect"])}</p>'
+            effect = (f'<p class="plan-effect"><span class="plan-effect-label">Effect</span> '
+                      f'<span class="plan-effect-text">{escape(change["effect"])}</span></p>'
                       if "effect" in change else "")
-            rows.append(f'<li data-row="{index}" data-action="{action}"><div class="plan-target"><strong>{escape(change["target"])}</strong>'
-                        f'<span class="plan-action"><span aria-hidden="true">{PLAN_SYMBOLS[action]}</span> '
-                        f'{action.title()}</span>{meta}</div>{details}{effect}</li>')
+            rows.append(f'<li data-row="{index}" data-action="{action}"><div class="plan-target">'
+                        f'<div class="plan-title-group"><strong>{escape(change["target"])}</strong>'
+                        f'<div class="plan-subline"><span class="plan-action"><span aria-hidden="true">{PLAN_SYMBOLS[action]}</span> '
+                        f'{action.title()}</span>{meta}</div></div></div>{details}{effect}</li>')
         blocks.append(f'<div class="plan-diff" data-plan="{escape(location)}">{heading}{summary}<ul class="plan-counts" aria-label="Change counts">'
                       f'{bar}</ul><ul class="plan-rows">{"".join(rows)}</ul></div>')
     return "".join(blocks)

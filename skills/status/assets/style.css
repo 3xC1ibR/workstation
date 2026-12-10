@@ -391,52 +391,126 @@ button.primary:disabled { background: color-mix(in srgb, var(--action) var(--dis
 .response-status .status-detail { color: var(--ink-tertiary); font-size: var(--meta); }
 .response-choice { overflow-wrap: anywhere; }
 
-/* Operational change plans share a reading order across the report and delivery. */
+/* Operational change plans: a hairline-framed ledger comparing current and proposed states across targets. */
 .plan-diff { max-width: var(--measure); margin-block: var(--space-5); overflow-wrap: anywhere; }
 .plan-diff h2, .plan-diff h3 { font-weight: var(--display-weight); }
-.plan-summary { margin-top: var(--space-2); color: var(--ink-secondary); }
+.plan-summary { margin-top: var(--space-1); color: var(--ink-secondary); font-size: var(--table); line-height: var(--leading-22); }
 .plan-counts, .plan-rows { list-style: none; padding: 0; margin: 0; }
 .plan-counts { display: flex; flex-wrap: wrap; gap: var(--space-1) var(--space-4); padding-block: var(--space-2); color: var(--ink-secondary); font-size: var(--meta); font-variant-numeric: tabular-nums; }
-.plan-rows > li { padding-block: var(--space-3); border-top: var(--stroke) solid var(--rule); }
-.plan-target { display: flex; flex-wrap: wrap; align-items: baseline; gap: var(--text-gap) var(--space-3); }
-.plan-target strong { font-weight: var(--weight-strong); }
-.plan-context, .plan-action, .plan-states dt, .plan-effect span { font-size: var(--meta); color: var(--ink-tertiary); }
-.plan-action { white-space: nowrap; }
-.plan-states { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: var(--space-2) var(--space-5); margin-top: var(--space-2); }
-.plan-states > :only-child { grid-column: 1 / -1; }
-.plan-states dd, .plan-effect { font-size: var(--table); }
-.plan-effect { margin-top: var(--space-2); color: var(--ink-secondary); }
-.plan-effect span { margin-right: var(--space-1); }
-/* Editing a plan on the served page: a checkbox includes or skips a row; Edit opens the row's fields in place. */
-.plan-row { display: grid; grid-template-columns: var(--touch-height) minmax(0, 1fr); align-items: start; }
-.plan-row:not(:has(> .plan-include)) { display: block; }
-.plan-include { display: flex; justify-content: flex-start; align-items: center; min-height: calc(var(--reading) * var(--line)); }
-.plan-include input { width: var(--choice-mark); height: var(--choice-mark); min-height: 0; margin: 0; accent-color: var(--ink); }
-.plan-row[data-included="false"] .plan-body > :not(.plan-target), .plan-row[data-included="false"] .plan-target > :not(.plan-mark, .plan-edit) { color: var(--ink-tertiary); }
-.plan-row[data-included="false"] .plan-target strong { font-weight: var(--weight-medium); }
-.plan-mark { font-size: var(--meta); color: var(--ink-secondary); white-space: nowrap; }
-.plan-edit { margin-left: auto; min-height: var(--control-height); padding-inline: var(--space-2); }
-.plan-note { margin-top: var(--space-2); font-size: var(--table); }
-.plan-note span { margin-right: var(--space-1); font-size: var(--meta); color: var(--ink-tertiary); }
-.plan-add { margin-top: var(--space-1); padding-inline: var(--space-2); margin-left: calc(var(--touch-height) - var(--space-2)); }
+
+.plan-ledger, .plan-diff:not([data-enhanced="true"]) > .plan-rows { margin-top: var(--space-3); background: var(--surface); border: var(--stroke) solid var(--rule); border-radius: var(--radius); overflow: hidden; }
+.plan-bar { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: var(--space-1) var(--space-3); padding: var(--space-2) var(--plan-row-inset); background: var(--surface-quiet); border-bottom: var(--stroke) solid var(--rule); font-size: var(--meta); line-height: var(--leading-18); font-variant-numeric: tabular-nums; }
+.plan-tally-primary { color: var(--ink); font-weight: var(--weight-strong); }
+.plan-tally-detail, .plan-tally-quiet { color: var(--ink-secondary); }
+
+.plan-rows > li { position: relative; padding: var(--space-3) var(--plan-row-inset); border-top: var(--stroke) solid var(--rule); background: var(--surface); }
+.plan-rows > li:first-child { border-top: 0; }
+
+/* Row header: stable two-column grid with target + action/provenance on the left and pinned controls at top-right. */
+.plan-target { display: grid; grid-template-columns: minmax(0, 1fr) auto; column-gap: var(--space-3); align-items: start; }
+.plan-title-group { min-width: 0; }
+.plan-title-line { display: flex; flex-wrap: wrap; align-items: baseline; gap: var(--text-gap) var(--space-2); }
+.plan-target strong { font-size: var(--reading); line-height: var(--leading-22); font-weight: var(--weight-strong); color: var(--ink); }
+.plan-was { font-size: var(--meta); line-height: var(--leading-18); font-weight: var(--weight-regular); color: var(--ink-tertiary); }
+.plan-subline { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-1) var(--space-2); margin-top: var(--space-1); }
+.plan-action { display: inline-flex; align-items: center; padding: var(--plan-action-vpad) var(--plan-action-pad); border-radius: var(--radius-small); background: var(--surface-quiet); color: var(--ink-secondary); font-size: var(--keyboard-text); line-height: var(--leading-18); font-weight: var(--weight-strong); white-space: nowrap; }
+.plan-context { font-size: var(--meta); line-height: var(--leading-18); color: var(--ink-tertiary); }
+.plan-mark { font-size: var(--meta); line-height: var(--leading-18); font-weight: var(--weight-strong); white-space: nowrap; }
+.plan-mark--edited { color: var(--attention); }
+.plan-mark--yours { color: var(--ink-secondary); font-weight: var(--weight-medium); }
+.plan-mark--skipped { color: var(--ink-tertiary); font-weight: var(--weight-medium); }
+
+/* Pinned row controls: explicit Include/Keep/Skipped checkbox toggle paired with Edit at a shared height. */
+.plan-controls { display: flex; align-items: center; gap: var(--space-1); margin-block: calc(-1 * var(--space-1)); margin-inline-end: calc(-1 * var(--space-2)); }
+.plan-include { display: inline-flex; align-items: center; gap: var(--gap-6); min-height: var(--control-height); padding-inline: var(--space-2); border: var(--stroke) solid transparent; border-radius: var(--radius-control); color: var(--ink-secondary); font-size: var(--meta); font-weight: var(--weight-medium); white-space: nowrap; cursor: pointer; user-select: none; transition: background var(--quick), border-color var(--quick), color var(--quick); }
+.plan-include:hover { background: var(--surface-quiet); color: var(--ink); }
+.plan-include:has(input:focus-visible) { outline: var(--focus) solid var(--accent); outline-offset: calc(-1 * var(--focus)); }
+.plan-include input { width: var(--plan-check-size); height: var(--plan-check-size); min-height: 0; margin: 0; padding: 0; flex-shrink: 0; accent-color: var(--action); cursor: pointer; }
+.plan-include input:focus-visible { outline: none; }
+.plan-edit { min-height: var(--control-height); padding-inline: var(--space-2); font-size: var(--meta); }
+
+/* Before/after comparison: side-by-side with a hairline divider when comparing two states on desktop; hanging-label rows for single states and phones. */
+.plan-states { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: var(--space-2) var(--space-4); margin-top: var(--space-3); }
+.plan-states > div, .plan-effect > span, .plan-note > span, .plan-form-reference > div, .plan-field { min-width: 0; }
+.plan-states > div + div { padding-inline-start: var(--space-4); border-inline-start: var(--stroke) solid var(--rule); }
+.plan-states dt { font-size: var(--meta); line-height: var(--leading-18); color: var(--ink-tertiary); }
+.plan-states dd { margin-top: var(--text-gap); font-size: var(--table); line-height: var(--leading-22); color: var(--ink); font-weight: var(--weight-medium); }
+.plan-state-current dd { color: var(--ink-secondary); font-weight: var(--weight-regular); }
+.plan-row[data-edited="true"] .plan-state-proposed dt { color: var(--ink-secondary); font-weight: var(--weight-strong); }
+.plan-original { display: block; margin-top: var(--text-gap); font-size: var(--meta); line-height: var(--leading-18); font-weight: var(--weight-regular); color: var(--ink-tertiary); }
+.plan-states:has(> :only-child) { grid-template-columns: minmax(0, 1fr); margin-top: var(--space-2); }
+.plan-states > :only-child { display: grid; grid-template-columns: var(--plan-label-width) minmax(0, 1fr); column-gap: var(--space-3); align-items: baseline; }
+.plan-states > :only-child dd { margin-top: 0; }
+
+/* Hanging-label rows for Effect and Your note so wrapped lines align to the value column rather than under the label. */
+.plan-effect, .plan-note { display: grid; grid-template-columns: var(--plan-label-width) minmax(0, 1fr); column-gap: var(--space-3); align-items: baseline; margin-top: var(--space-2); font-size: var(--text-14); line-height: var(--leading-20); }
+.plan-effect { color: var(--ink-secondary); }
+.plan-effect-label { font-size: var(--meta); line-height: var(--leading-18); color: var(--ink-tertiary); }
+.plan-row[data-edited="true"] .plan-effect { color: var(--ink-tertiary); }
+.plan-note { color: var(--ink); font-size: var(--table); line-height: var(--leading-22); }
+.plan-note-label { font-size: var(--meta); line-height: var(--leading-18); font-weight: var(--weight-medium); color: var(--ink-secondary); }
+
+/* Three-tier row hierarchy: user-amended/added rows carry the 3 px ink left bar; skipped and unchanged rows recede onto the quiet surface. */
+.plan-row[data-edited="true"][data-included="true"]::before,
+.plan-row--yours::before,
+.plan-row[data-editing="true"]::before,
+.plan-row--form::before { content: ""; position: absolute; inset-block: 0; left: 0; width: var(--accent-edge); background: var(--ink); }
+
+.plan-row[data-included="false"] { background: var(--surface-quiet); padding-block: var(--space-2); }
+.plan-row[data-included="false"] .plan-target strong { color: var(--ink-tertiary); font-weight: var(--weight-regular); text-decoration: line-through; }
+.plan-row[data-included="false"] .plan-action { background: transparent; padding: 0; color: var(--ink-tertiary); font-weight: var(--weight-medium); }
+.plan-row[data-included="false"] .plan-subline > * + *::before,
+.plan-row[data-action="unchanged"][data-edited="false"][data-included="true"] .plan-subline > * + *::before { content: "·"; margin-inline-end: var(--space-2); color: var(--ink-tertiary); font-weight: var(--weight-regular); }
+.plan-row[data-included="false"] .plan-include { background: var(--surface); border-color: var(--rule-strong); color: var(--ink-secondary); }
+
+.plan-row[data-action="unchanged"][data-edited="false"][data-included="true"] { background: var(--surface-quiet); padding-block: var(--space-2); }
+.plan-row[data-action="unchanged"][data-edited="false"][data-included="true"] .plan-target strong { font-size: var(--table); color: var(--ink-secondary); font-weight: var(--weight-medium); }
+.plan-row[data-action="unchanged"][data-edited="false"][data-included="true"] .plan-action { background: transparent; padding: 0; color: var(--ink-tertiary); font-weight: var(--weight-medium); }
+.plan-row[data-action="unchanged"][data-edited="false"][data-included="true"] .plan-states { margin-top: var(--space-1); }
+.plan-row[data-action="unchanged"][data-edited="false"][data-included="true"] .plan-states dd { font-size: var(--text-14); color: var(--ink-secondary); font-weight: var(--weight-regular); }
+
+/* Ledger footer: Add a change aligned left and concise save state aligned right within the same frame. */
+.plan-footer { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: var(--space-1) var(--space-3); padding: var(--space-2) var(--plan-row-inset); border-top: var(--stroke) solid var(--rule); background: var(--surface); }
+.plan-footer[hidden], .plan-footer:not(:has(> :not([hidden]))), .plan-add[hidden], .plan-save-status[hidden] { display: none; }
+.plan-add { min-height: var(--control-height); padding-inline: var(--space-2); margin-inline-start: calc(-1 * var(--space-2)); font-size: var(--meta); }
 .plan-add > span { color: var(--ink-tertiary); }
-.plan-count-yours { color: var(--ink); }
-.plan-save-status { margin-top: var(--space-2); color: var(--ink-tertiary); font-size: var(--meta); }
-.plan-save-status button { min-height: var(--control-height); padding-inline: var(--space-2); }
+.plan-save-status { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-1); margin-inline-start: auto; color: var(--ink-tertiary); font-size: var(--meta); line-height: var(--leading-18); }
+.plan-save-status button { min-height: var(--control-height); padding-inline: var(--space-2); font-size: var(--meta); }
+
+/* Inline edit and add forms retain row action, current value, and agent proposal context above compact fields. */
+.plan-row[data-editing="true"], .plan-row--form { background: var(--surface-quiet); padding-block: var(--space-4); }
+.plan-row[data-editing="true"] .plan-action { background: var(--surface); border: var(--stroke) solid var(--rule); }
 .plan-form { display: grid; gap: var(--space-3); }
-.plan-row--form { display: block; padding-left: var(--touch-height); }
+.plan-form-head { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: var(--space-1) var(--space-3); }
+.plan-form-head .plan-subline { margin-top: 0; }
+.plan-form-heading { font-size: var(--table); line-height: var(--leading-20); font-weight: var(--weight-strong); color: var(--ink); }
+.plan-form-reference { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, var(--field-width)), 1fr)); gap: var(--space-2) var(--space-4); padding: var(--space-2) var(--space-3); background: var(--surface); border: var(--stroke) solid var(--rule); border-radius: var(--radius-control); }
+.plan-form-reference dt { font-size: var(--keyboard-text); line-height: var(--leading-18); color: var(--ink-tertiary); }
+.plan-form-reference dd { font-size: var(--text-14); line-height: var(--leading-20); color: var(--ink-secondary); }
+.plan-form-fields { display: grid; gap: var(--gap-10); }
 .plan-field { display: grid; gap: var(--space-1); }
-.plan-field > span { font-size: var(--meta); color: var(--ink-tertiary); }
-.plan-field textarea { min-height: calc(var(--control-height) * 2); }
+.plan-field-label { font-size: var(--meta); line-height: var(--leading-18); font-weight: var(--weight-medium); color: var(--ink-secondary); }
+.plan-field :is(input, textarea) { min-height: var(--control-height); font-size: var(--table); line-height: var(--leading-22); }
 .plan-form-buttons { display: flex; flex-wrap: wrap; gap: var(--space-2); align-items: center; }
-.plan-form-buttons .plan-restore, .plan-form-buttons .plan-delete { margin-left: auto; }
+.plan-form-buttons .plan-restore, .plan-form-buttons .plan-delete { margin-inline-start: auto; }
 .plan-form-buttons .plan-delete { color: var(--critical); }
+
+/* Keep the floating Feedback button clear of open plan forms and narrow-viewport row controls. */
+body:has(.plan-form) personal-app-feedback { display: none; }
+.plan-feedback-foot { display: none; }
+
+@media (max-width: 820px) {
+  body:has(.plan-diff) personal-app-feedback { display: none; }
+  .plan-feedback-foot { display: flex; justify-content: flex-end; margin-top: var(--space-5); padding-top: var(--space-3); border-top: var(--stroke) solid var(--rule); }
+}
+
 @media (max-width: 640px) {
-  .plan-states { grid-template-columns: minmax(0, 1fr); }
-  .plan-row { grid-template-columns: var(--space-7) minmax(0, 1fr); }
-  .plan-include { min-height: var(--touch-height); }
-  .plan-edit, .plan-add, .plan-save-status button, .plan-form-buttons button { min-height: var(--touch-height); }
-  .plan-target { align-items: center; }
-  .plan-add { margin-left: calc(var(--space-7) - var(--space-2)); }
-  .plan-row--form { padding-left: 0; }
+  .plan-target strong { font-size: var(--table); line-height: var(--leading-20); }
+  .plan-controls { margin-block: calc(-1 * var(--space-2)); }
+  .plan-edit { min-width: var(--touch-height); justify-content: center; }
+  .plan-include, .plan-edit, .plan-add, .plan-save-status button, .plan-form-buttons button { min-height: var(--touch-height); }
+  .plan-states { grid-template-columns: minmax(0, 1fr); gap: var(--space-1); margin-top: var(--space-2); }
+  .plan-states > div { display: grid; grid-template-columns: var(--plan-label-width) minmax(0, 1fr); column-gap: var(--space-3); align-items: baseline; }
+  .plan-states > div + div { padding-inline-start: 0; border-inline-start: 0; }
+  .plan-states dd { margin-top: 0; }
 }
