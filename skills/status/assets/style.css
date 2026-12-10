@@ -390,3 +390,23 @@ button.primary:disabled { background: color-mix(in srgb, var(--action) var(--dis
 .response-status { display: flex; flex-wrap: wrap; align-items: baseline; gap: var(--space-1) var(--space-2); }
 .response-status .status-detail { color: var(--ink-tertiary); font-size: var(--meta); }
 .response-choice { overflow-wrap: anywhere; }
+
+/* Operational change plans share a reading order across the report and delivery. */
+.plan-diff { max-width: var(--measure); margin-block: var(--space-5); overflow-wrap: anywhere; }
+.plan-diff h2, .plan-diff h3 { font-weight: var(--display-weight); }
+.plan-summary { margin-top: var(--space-2); color: var(--ink-secondary); }
+.plan-counts, .plan-rows { list-style: none; padding: 0; margin: 0; }
+.plan-counts { display: flex; flex-wrap: wrap; gap: var(--space-1) var(--space-4); padding-block: var(--space-2); color: var(--ink-secondary); font-size: var(--meta); font-variant-numeric: tabular-nums; }
+.plan-rows > li { padding-block: var(--space-3); border-top: var(--stroke) solid var(--rule); }
+.plan-target { display: flex; flex-wrap: wrap; align-items: baseline; gap: var(--text-gap) var(--space-3); }
+.plan-target strong { font-weight: var(--weight-strong); }
+.plan-context, .plan-action, .plan-states dt, .plan-effect span { font-size: var(--meta); color: var(--ink-tertiary); }
+.plan-action { white-space: nowrap; }
+.plan-states { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: var(--space-2) var(--space-5); margin-top: var(--space-2); }
+.plan-states > :only-child { grid-column: 1 / -1; }
+.plan-states dd, .plan-effect { font-size: var(--table); }
+.plan-effect { margin-top: var(--space-2); color: var(--ink-secondary); }
+.plan-effect span { margin-right: var(--space-1); }
+@media (max-width: 640px) {
+  .plan-states { grid-template-columns: minmax(0, 1fr); }
+}

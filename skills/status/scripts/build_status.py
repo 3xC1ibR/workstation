@@ -15,8 +15,9 @@ import sys
 from urllib.parse import urlsplit
 from zoneinfo import ZoneInfo
 
+from report_checks import validate_plan_diffs
 from status_fields import validate_fields
-from report_blocks import Blocks, METRIC_NUMBERS, TOP_LEVEL, validate_blocks, validate_metric_numbers
+from report_blocks import Blocks, METRIC_NUMBERS, TOP_LEVEL, render_plan_diffs, validate_blocks, validate_metric_numbers
 from triage_metadata import DOMAINS, IMPACT_LEVELS, METADATA_FIELDS, STRUCTURED_BRIEF_FIELDS, WORK_TYPES, compute_report_timing, report_ask, validate_metadata
 
 
@@ -24,7 +25,7 @@ FIELDS = {
     "notices": ({"title", "text"}, set()),
     "metrics": ({"label", "value"}, {"detail", "source", "observed_at", "freshness_minutes"} | METRIC_NUMBERS),
     "actions": ({"action", "owner"}, {"reason", "status", "source"}),
-    "sections": ({"title"}, {"text", "columns", "rows", "source", "observed_at", "freshness_minutes", "collapsed"}),
+    "sections": ({"title"}, {"text", "columns", "rows", "source", "observed_at", "freshness_minutes", "collapsed", "plan_diff", "plan_diffs"}),
     "sources": ({"label", "location"}, {"observed_at"}),
 }
 
@@ -64,7 +65,7 @@ def validate(document):
             location = f"{collection}[{index}]"
             check_fields(record, required_fields, optional, location)
             for key, value in record.items():
-                if key in {"columns", "rows", "collapsed", "freshness_minutes"} | METRIC_NUMBERS:
+                if key in {"columns", "rows", "collapsed", "freshness_minutes", "plan_diff", "plan_diffs"} | METRIC_NUMBERS:
                     continue
                 if key == "value" and value is None:
                     continue
@@ -88,11 +89,13 @@ def validate(document):
                 if not isinstance(rows, list) or any(not isinstance(row, list) or len(row) != len(columns)
                         or not all(isinstance(cell, str) for cell in row) for row in rows):
                     raise ValueError(f"{location}.rows must match the columns and contain text cells")
-            if collection == "sections" and not record.get("text") and "columns" not in record:
-                raise ValueError(f"{location} requires text or a table")
+            if collection == "sections":
+                if not (record.get("text") or "columns" in record or "plan_diff" in record or record.get("plan_diffs")):
+                    raise ValueError(f"{location} requires text, a table or a plan diff")
             if collection == "metrics":
                 validate_metric_numbers(record, location)
     validate_blocks(document)
+    validate_plan_diffs(document)
 
 
 def escape(value):
@@ -290,6 +293,7 @@ def render(document, connection=None, *, page=None, previous=None):
               '<div class="sheet-opening"><div class="sheet-lead">']
     # At-a-glance Spine leads first, then actionable tasks/decisions and recent changes.
     output.append(assessment_markup)
+    output.append(render_plan_diffs(document))
     output.append(blocks.needs_you())
     output.append(blocks.decisions())
     # The served page draws the response here when the report asks something; a report with a decision draws it
@@ -352,7 +356,7 @@ def render(document, connection=None, *, page=None, previous=None):
         else:
             written.append(f'<section><h2 class="section-heading">{heading}</h2>')
         text = f'<p class="text">{prose(section["text"])}</p>' if section.get("text") else ""
-        written.append(f'{text}{table(section)}{provenance(section)}')
+        written.append(f'{text}{table(section)}{render_plan_diffs(section, nested=True)}{provenance(section)}')
         written.append('</details>' if section.get("collapsed") else '</section>')
     if document.get("sources"):
         written.append('<details><summary>Sources</summary>')

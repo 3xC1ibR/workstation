@@ -633,6 +633,7 @@
     const columns = make("div", null, "sheet-columns"), main = make("div", null, "sheet-main"), margin = make("aside", null, "sheet-margin");
     const phone = matchMedia("(max-width: 640px)").matches;
     if (summary.textContent.trim()) main.append(summary);
+    if (active.plan_summary) main.append(make("p", active.plan_summary, "secondary numeric"));
     // A one-column sheet reads the key figures directly above the question; a wide sheet sets them in the margin after the call.
     const oneColumn = !matchMedia("(min-width: 1184px)").matches;
     if (numbers && oneColumn) main.append(numbers);

@@ -12,6 +12,8 @@ import hashlib
 import json
 import re
 
+from report_blocks import document_plans, plan_counts
+
 WORK_TYPES = {
     "staff_work": "Staff work",
     "prototype": "Prototype",
@@ -320,7 +322,7 @@ def earliest_deadline(candidates):
 def compute_report_timing(document):
     """Compute read_minutes, effort_minutes, total_minutes, and deadline for a report document."""
     texts = []
-    for key in ("title", "subject", "summary", "decisions", "needs_you", "changes", "notices", "actions", "sections"):
+    for key in ("title", "subject", "summary", "decisions", "needs_you", "changes", "notices", "actions", "sections", "plan_diffs"):
         if key in document:
             _collect_strings(document[key], texts)
     read_minutes = estimate_read_minutes(*texts)
@@ -349,6 +351,8 @@ def compute_report_timing(document):
 def compute_delivery_timing(document, body=None):
     """Compute read_minutes, effort_minutes, total_minutes, and deadline for a delivery."""
     texts = [document.get("title"), document.get("summary"), document.get("recommended_default"), body]
+    for _, plan in document_plans(document):
+        _collect_strings(plan, texts)
     decision = document.get("decision")
     if isinstance(decision, dict):
         texts.append(decision.get("question"))
@@ -380,6 +384,12 @@ def infer_impact(*, reversibility=None, state=None, deadline=None, ask_count=0, 
         except ValueError:
             pass
     return "medium"
+
+
+def attach_plan_summary(record, document):
+    counts = plan_counts(plan for _, plan in document_plans(document))
+    if counts:
+        record["plan_summary"] = "Change plan · " + " · ".join(counts)
 
 
 def enrich_operation(operation, *, document=None, now=None):
@@ -419,6 +429,8 @@ def enrich_operation(operation, *, document=None, now=None):
         "primary_decision": primary_decision,
         "stats": stats,
     }
+    if document:
+        attach_plan_summary(enriched, document)
     enriched["spine"] = derive_spine(enriched, kind="operation", document=document)
     return enriched
 
@@ -454,6 +466,7 @@ def enrich_delivery(delivery, *, body=None, now=None):
         "total_minutes": total_minutes,
         "deadline": deadline,
     }
+    attach_plan_summary(enriched, delivery)
     enriched["spine"] = derive_spine(enriched, kind="delivery")
     return enriched
 

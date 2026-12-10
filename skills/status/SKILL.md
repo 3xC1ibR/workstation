@@ -145,6 +145,8 @@ deliveries (each row 1 crisp sentence, ≤ 20–25 words):
   (`out/proactive-.../`). Link every artifact in `links`, `sources`, or clickable
   Markdown links `[Label](url)`.
 
+For a proposed or completed change to a schedule, standing rule, service, architecture or budget, use a structured change plan. Give each target its own row and describe what the change means for the user. A report accepts top-level `plan_diffs`. A report section or delivery accepts `plan_diff` or `plan_diffs`. Counts are calculated from the rows. See the [report schema and example](references/report-format.md#operational-change-plans) and [delivery example](references/deliveries.md#operational-change-plans).
+
 ### 4. Decisions he can make from the card
 Every decision-bearing report or delivery must satisfy the seven criteria in
 `references/decision-packet.md`: completed staff work, plain-English Spine without

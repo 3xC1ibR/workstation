@@ -38,6 +38,8 @@ def card(item, kind):
     summary = spine.get("what") or item.get("summary") or ""
     if summary:
         lines += ["", summary]
+    if item.get("plan_summary"):
+        lines.append(item["plan_summary"])
     if asks:
         if kind == "delivery":
             question, risk = (item.get("decision") or {}).get("question"), (item.get("reversibility"), item.get("confidence"))

@@ -252,7 +252,7 @@ a.row-title:focus-visible, .row[data-open="false"] .ask-toggle:focus-visible { o
   .review > .empty-state { clear: both; }
   .delivery { display: grid; grid-template-columns: minmax(0, var(--main-width)) minmax(0, var(--rail-width)); grid-template-rows: auto auto 1fr; column-gap: var(--gutter); align-items: start; }
   .delivery > * { grid-column: 1 / -1; }
-  .delivery > .assessment { grid-column: 1; grid-row: 2; }
+  .delivery > :is(.assessment, .delivery-plan-overview) { grid-column: 1; grid-row: 2; }
   /* The response stands in the rail beside the summary and ends above wide content: a write-up with tables, an
      interactive document or another application takes the page's whole width below it. */
   .delivery > .response-panel { grid-column: 2; grid-row: 2; padding-block: var(--space-5); }
@@ -376,7 +376,8 @@ a.row-title:focus-visible, .row[data-open="false"] .ask-toggle:focus-visible { o
   .sheet.delivery > .sheet-header { order: 0; }
   .sheet.delivery > .response-panel { order: 2; margin-top: var(--space-4); border: 0; border-radius: 0; padding: 0; background: none; scroll-margin-top: var(--space-4); }
   .sheet.delivery > .assessment { order: 1; font-size: var(--table); line-height: var(--line); padding-bottom: 0; }
-  .sheet.delivery > :not(.sheet-header, .response-panel, .assessment) { order: 3; }
+  .sheet.delivery > .delivery-plan-overview { order: 1; }
+  .sheet.delivery > :not(.sheet-header, .response-panel, .assessment, .delivery-plan-overview) { order: 3; }
   .response-quiet { gap: 0; }
   .response-quiet > * { padding-inline: var(--space-2); }
   .choice { padding: var(--space-2); }

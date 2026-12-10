@@ -28,6 +28,7 @@ import tempfile
 
 from document_state import DocumentStates
 import interactive_documents
+from report_checks import validate_plan_diffs
 from report_blocks import CONFIDENCE_LEVELS, REVERSIBILITY_LEVELS
 from status_store import IDENTIFIER, ResponseConflict, StatusError, moment, read_text, write_json
 from triage_metadata import (
@@ -46,6 +47,7 @@ from triage_metadata import (
     validate_metadata,
 )
 
+MANIFEST_LIMIT = 256 * 1024
 DOCUMENT_LIMIT = 2 * 1024 * 1024
 ATTACHMENT_LIMIT = 2 * 1024 * 1024
 ATTACHMENT_COUNT = 12
@@ -58,7 +60,7 @@ DELIVERY_KEY = re.compile(r"[a-z0-9]+(-[a-z0-9]+)*\Z")           # the same rule
 STATE_FIELDS = {"read_at", "read_version", "response", "discussed_at", "history"}
 EARLIER_STATE_FIELDS = STATE_FIELDS - {"read_version"}            # records written before deliveries had versions
 DOCUMENT_FIELDS = ({"title", "summary", "recommended_default", "decision", "reversibility", "reversibility_note",
-                    "confidence", "confidence_basis", "category", "links", "thread", "created_at", "effort", "changes"}
+                    "confidence", "confidence_basis", "category", "links", "thread", "created_at", "effort", "changes", "plan_diff", "plan_diffs"}
                    | METADATA_FIELDS | STRUCTURED_BRIEF_FIELDS)
 
 
@@ -92,6 +94,7 @@ def validate(document):
     text(document.get("recommended_default"), "recommended_default", 1000)
     text(document.get("category"), "category", 60)
     validate_metadata(document, allow_effort_text=True)
+    validate_plan_diffs(document)
     if "reversibility" in document and document["reversibility"] not in REVERSIBILITY_LEVELS:
         raise ValueError(f"reversibility must be one of {sorted(REVERSIBILITY_LEVELS)}")
     if "reversibility_note" in document:
@@ -213,9 +216,12 @@ def publish(document, *, workspace, agent=None, provider=None, thread_id=None, b
         manifest["interactive"] = interactive
     if key or series:
         manifest.update({"key": key} if key else {"series": series}, content_digest=digest)
+    encoded_manifest = (json.dumps(manifest, ensure_ascii=False) + "\n").encode("utf-8")
+    if len(encoded_manifest) > MANIFEST_LIMIT:
+        raise ValueError("The delivery record exceeds 256 KiB. Move supporting detail to the Markdown document.")
     staging = Path(tempfile.mkdtemp(prefix=".pending-", dir=deliveries))
     try:
-        (staging / "delivery.json").write_text(json.dumps(manifest, ensure_ascii=False) + "\n", encoding="utf-8")
+        (staging / "delivery.json").write_bytes(encoded_manifest)
         if body is not None:
             (staging / "document.md").write_text(body, encoding="utf-8")
         if retained is not None:
@@ -254,7 +260,7 @@ class Deliveries:
         """The stored record of one version."""
         directory = self._directory(identifier)
         try:
-            manifest = json.loads(read_text(directory / "delivery.json", 256 * 1024))
+            manifest = json.loads(read_text(directory / "delivery.json", MANIFEST_LIMIT))
             if manifest.get("version") != 1 or manifest.get("id") != identifier:
                 raise ValueError("Unsupported delivery record")
             validate({key: value for key, value in manifest.items()

@@ -15,7 +15,7 @@ from urllib.parse import urlsplit
 
 import interactive_documents
 import markdown_text
-from report_blocks import CONFIDENCE_LEVELS, REVERSIBILITY_LEVELS
+from report_blocks import CONFIDENCE_LEVELS, REVERSIBILITY_LEVELS, render_plan_diffs
 from triage_metadata import DOMAINS, IMPACT_LEVELS, WORK_TYPES
 
 ASSETS = Path(__file__).resolve().parents[1] / "assets"
@@ -306,6 +306,9 @@ def delivery_page(addresses, delivery, body, embedded="", public_url=None, *, sh
     # The record's spine is the derived one: its call is the recommendation when the delivery has one.
     spine = delivery.get("spine") if isinstance(delivery.get("spine"), dict) and delivery["spine"].get("why") else None
     assessment_html = render_spine_block(spine, delivery.get("stats"), delivery.get("summary", ""), call=not delivery.get("asks"))
+    plans = render_plan_diffs(delivery)
+    if plans:
+        assessment_html = f'<div class="delivery-plan-overview">{assessment_html}{plans}</div>'
     surprisal_html = render_surprisal_diff(delivery.get("surprisal_diff")) if delivery.get("version_count", 1) > 1 else ""
     recommendation = (f'<p class="recommendation"><strong>Recommended:</strong> {escape(delivery["recommended_default"])}</p>'
                       if delivery.get("recommended_default") else "")
@@ -356,7 +359,7 @@ def delivery_page(addresses, delivery, body, embedded="", public_url=None, *, sh
         + (written_report(written) if embedded else written)
         + (f'<section><h2 class="section-heading">{heading}</h2><ul class="link-list">{references}</ul></section>' if references else "")
         + '</article>')
-    configuration = {"delivery": {key: value for key, value in delivery.items() if key != "document_state"}, "public_url": public_url}
+    configuration = {"delivery": {key: value for key, value in delivery.items() if key not in {"document_state", "plan_diff", "plan_diffs"}}, "public_url": public_url}
     if delivery["interactive"]:
         configuration["embedded"] = {"kind": "delivery", "item": delivery["id"], "latest": delivery["latest"], "public_url": public_url}
     return document(delivery["title"], base, content,

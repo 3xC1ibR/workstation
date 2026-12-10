@@ -1,0 +1,135 @@
+"""Operational plans in report sections, delivery pages and review cards."""
+from html import escape
+from pathlib import Path
+import sys
+from tempfile import TemporaryDirectory
+from types import SimpleNamespace
+import unittest
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts"))
+from build_status import render, validate as validate_report
+from card_text import card, draft_delivery, draft_report
+from delivery_store import MANIFEST_LIMIT, publish, validate as validate_delivery
+from report_blocks import render_plan_diffs
+from report_checks import check_delivery_gates, check_report_gates
+from review_pages import delivery_page
+
+
+REPORT = {"title": "Night shift", "subject": "Operations", "generated_at": "2026-12-10T08:00:00Z",
+          "summary": "Adjust the overnight review schedule."}
+DELIVERY = {"title": REPORT["title"], "summary": REPORT["summary"]}
+ROWS = [
+    {"action": "add", "target": "Fallback check", "proposed": "Daily"},
+    {"action": "modify", "target": "Review start", "current": "02:00", "proposed": "02:15"},
+    {"action": "replace", "target": "Wake trigger", "current": "Timer", "proposed": "Completion event",
+     "owner": "Operations", "scope": "Night shift", "effect": "Review starts when the backup finishes."},
+    {"action": "remove", "target": "Hourly scan", "current": "Every hour"},
+    {"action": "unchanged", "target": "Backup deadline"},
+]
+
+
+class PlanDiffTests(unittest.TestCase):
+    def test_every_action_renders_in_order_and_is_counted_once(self):
+        plan = {"title": "Review schedule", "summary": "Three checks change timing.", "changes": ROWS}
+        report = {**REPORT, "plan_diffs": [plan]}
+        validate_report(report)
+        markup = render_plan_diffs(report)
+        for count in ["+1 add", "~1 modify", "−/+1 replace", "−1 remove", "=1 unchanged"]:
+            self.assertEqual(markup.count(count), 1)
+        self.assertEqual(sorted(ROWS, key=lambda row: markup.index(row["target"])), ROWS)
+        for value in (plan["title"], plan["summary"], "Operations", "Night shift", ROWS[2]["effect"]):
+            self.assertIn(value, markup)
+        self.assertEqual(markup.count("<dt>Current</dt>"), 3)
+        self.assertEqual(markup.count("<dt>Proposed</dt>"), 3)
+        self.assertIn(markup, render(report))
+
+    def test_card_combines_top_level_and_section_counts_without_repeating_details(self):
+        add = {"changes": [ROWS[0]]}
+        report = {**REPORT, "plan_diffs": [add], "sections": [
+            {"title": "Fallbacks", "plan_diff": add},
+            {"title": "Optional detail", "collapsed": True, "plan_diffs": [{"changes": [ROWS[1]]}, add]}]}
+        markup = render(report)
+        self.assertEqual(markup.count('class="plan-diff"'), 4)
+        disclosed = markup.split("<details><summary>Optional detail</summary>", 1)[1].split("</details>", 1)[0]
+        self.assertEqual(disclosed.count('class="plan-diff"'), 2)
+        self.assertNotIn("=0 unchanged", markup)
+        summary = card(draft_report(report), "operation")
+        self.assertIn("Change plan · +3 add · ~1 modify", summary)
+        self.assertNotIn(ROWS[0]["proposed"], summary)
+
+    def test_delivery_page_and_card_accept_both_forms(self):
+        plan = {"changes": [ROWS[2]]}
+        for field, value in (("plan_diff", plan), ("plan_diffs", [plan, plan])):
+            with self.subTest(field=field):
+                document = {**DELIVERY, field: value}
+                validate_delivery(document)
+                record = draft_delivery(document)
+                record.update(id="preview", series="preview", version_count=1, attachments=[], versions=[],
+                              received_at=REPORT["generated_at"], interactive=None)
+                markup = delivery_page(SimpleNamespace(base=""), record, body=None)
+                self.assertIn(render_plan_diffs(document), markup)
+                self.assertLess(markup.index('class="plan-diff"'), markup.index('id="delivery-decision"'))
+                count = 1 if field == "plan_diff" else 2
+                self.assertIn(f"Change plan · −/+{count} replace", card(record, "delivery"))
+
+    def test_documents_without_plans_need_no_migration(self):
+        for item, kind in ((draft_report(REPORT), "operation"), (draft_delivery(DELIVERY), "delivery")):
+            self.assertNotIn("plan_summary", item)
+            self.assertNotIn("Change plan", card(item, kind))
+        self.assertEqual(render_plan_diffs(REPORT), "")
+
+    def test_required_states_target_action_and_nonempty_lists(self):
+        invalid = [
+            {"plan_diffs": None}, {"plan_diff": []}, {"plan_diffs": [None]},
+            {"plan_diff": {"changes": []}}, {"plan_diff": {"changes": "row"}},
+            {"plan_diff": {"unknown": "field", "changes": ROWS}},
+            {"plan_diff": {"summary": False, "changes": ROWS}},
+            {"plan_diff": {"title": " ", "changes": ROWS}},
+        ]
+        bad_rows = [None, {}, {"target": "Job", "action": "restart"}, {"target": "Job", "action": []},
+                    {**ROWS[0], "target": " "}, {**ROWS[0], "owner": 3}, {**ROWS[0], "unknown": "field"}]
+        for row in ROWS:
+            for key in row.keys() & {"target", "current", "proposed"}:
+                bad_rows.append({field: value for field, value in row.items() if field != key})
+        invalid.extend({"plan_diff": {"changes": [row]}} for row in bad_rows)
+        for fields in invalid:
+            section = {**REPORT, "sections": [{"title": "Review", **fields}]}
+            delivery = {**DELIVERY, **fields}
+            for validate, gates, document in ((validate_report, check_report_gates, section),
+                                              (validate_delivery, check_delivery_gates, delivery)):
+                with self.subTest(validate=validate, fields=fields):
+                    with self.assertRaises(ValueError):
+                        validate(document)
+                    blocking, _ = gates(document)
+                    self.assertTrue(any("plan_diff" in issue for issue in blocking))
+
+    def test_oversized_delivery_plan_is_refused_before_a_version_is_retained(self):
+        row = {**ROWS[0], "proposed": "é" * (MANIFEST_LIMIT // 2)}
+        with TemporaryDirectory() as directory:
+            root = Path(directory)
+            with self.assertRaisesRegex(ValueError, "256 KiB"):
+                publish({**DELIVERY, "plan_diff": {"changes": [row]}}, root=root, workspace="preview")
+            self.assertEqual(list((root / "deliveries").iterdir()), [])
+
+    def test_author_text_is_escaped_in_every_field(self):
+        literal = '<em title="quoted">A & B</em>'
+        row = {key: literal for key in ("target", "current", "proposed", "scope", "owner", "effect")}
+        markup = render_plan_diffs({"plan_diff": {"title": literal, "summary": literal,
+                                                  "changes": [{"action": "replace", **row}]}})
+        self.assertEqual(markup.count(escape(literal)), 8)
+        self.assertNotIn("<em", markup)
+
+    def test_identifier_gate_covers_all_visible_fields_and_locations(self):
+        identifier = "i-abcdef0123456789"
+        for key in ("title", "summary", "target", "scope", "owner", "current", "proposed", "effect"):
+            row = dict(ROWS[2])
+            plan = {"changes": [row]}
+            (plan if key in ("title", "summary") else row)[key] = identifier
+            for gates, document in (
+                (check_report_gates, {**REPORT, "plan_diffs": [plan]}),
+                (check_report_gates, {**REPORT, "sections": [{"title": "Review", "plan_diff": plan}]}),
+                (check_delivery_gates, {**DELIVERY, "plan_diff": plan}),
+            ):
+                with self.subTest(field=key, gates=gates):
+                    blocking, _ = gates(document)
+                    self.assertTrue(any("raw identifiers" in issue for issue in blocking))

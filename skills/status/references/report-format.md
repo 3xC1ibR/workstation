@@ -27,7 +27,7 @@ Collections:
 | `notices` | Visible, priority-ordered `{title, text}` records for material exceptions. |
 | `metrics` | `{label, value, detail?, source?, observed_at?, freshness_minutes?, current?, target?, better?, series?}`. `value` is display text or null (Unknown). `current` and `target` are numbers: with both, a bar toward the target is drawn. `better` is `higher` or `lower` and colours the change since the last version. `series` is `[[timestamp, number], ...]` for a small trend line; without it, `current` values from earlier versions with the same `label` draw the trend. |
 | `actions` | `{action, owner, reason?, status?, source?}`. Distinguish planned, recommended, blocked, etc. in `status`. |
-| `sections` | `{title, text?, columns?, rows?, source?, observed_at?, freshness_minutes?, collapsed?}`. Arbitrary narrative and optional tables; rows are lists of text cells matching columns. |
+| `sections` | `{title, text?, columns?, rows?, plan_diff?, plan_diffs?, source?, observed_at?, freshness_minutes?, collapsed?}`. Arbitrary narrative and optional tables; rows are lists of text cells matching columns. |
 | `sources` | `{label, location, observed_at?}`. HTTP(S) links are clickable; local paths remain readable text. |
 | `response_fields` | Agent-defined user questions: `{id, label, type, help?, required?, options?}`. See [responses.md](responses.md) for field types, saving, and agent retrieval. |
 
@@ -35,7 +35,7 @@ Collections:
 ## Visual blocks
 
 Optional, and rendered in this order: the header's state (with optional
-confidence); after the summary, `decisions`, then `needs_you`, then `changes`,
+confidence); after the summary, `plan_diffs`, then `needs_you`, `decisions`, and `changes`,
 then `notices`; after the opening, `phases`, `timeline`, `workstreams`,
 `charts`, then response fields, actions, sections, sources. Read
 [decision-packet.md](decision-packet.md) and [briefing.md](briefing.md) for
@@ -104,3 +104,34 @@ Illustrative example, not operational data:
   }]
 }
 ```
+
+## Operational change plans
+
+Use top-level `plan_diffs` for operational or configuration changes the user should see before responding. Inside a section, use a single `plan_diff` object or a `plan_diffs` list. A plan can be the entire content of a section. Use `changes` at the report root for developments since the previous version.
+
+```json
+{
+  "plan_diffs": [{
+    "title": "Overnight coverage",
+    "changes": [{
+      "action": "replace",
+      "target": "Nightly review trigger",
+      "scope": "Operations agent",
+      "current": "Wake every 15 minutes",
+      "proposed": "Wake when the backup finishes",
+      "effect": "The review starts as soon as backup results are available."
+    }]
+  }]
+}
+```
+
+Each plan has optional `title` and `summary` text and a nonempty `changes` list. Every row requires an `action` and a short `target`. Optional `scope`, `owner` and one-sentence `effect` give context. Use readable names in every field and place raw identifiers in the evidence. The page counts the rows by action.
+
+| Action | Required state |
+| --- | --- |
+| `add` | `proposed` |
+| `modify`, `replace` | `current` and `proposed` |
+| `remove` | `current` |
+| `unchanged` | Both optional |
+
+Use `modify` when a target keeps its identity and a setting changes. Use `replace` when one rule, service or mechanism takes the place of another.

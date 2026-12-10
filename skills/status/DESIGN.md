@@ -177,6 +177,13 @@ margin column and the two-column Brief and All begin at 1184 px.
   14/20 px secondary; Recommended is a right-aligned word. On phones the rows
   list names only, with Recommended under the name, and each row has its own
   Details control (44 px target) that opens the whole rationale in place.
+- **Operational plan diffs** show schedule, rule, budget and service changes in
+  reports and deliveries. Added 2026-12-10 so the user can compare each target
+  before responding. Pair each count with its symbol and action word in neutral
+  ink. Give the target the strongest weight in the row. Compare current and
+  proposed states side by side on desktop and stack them in reading order on
+  phones. Place the effect beneath the states and a hairline between targets.
+  The triage sheet shows a single count line across all plans.
 - **Figures:** above the question on a one-column sheet they are a compact
   block between two hairlines, two per row, value first (20 px semibold over a
   13 px label) when every value is nine characters or fewer. In the desktop

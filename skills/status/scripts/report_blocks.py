@@ -9,7 +9,9 @@ a chart opens in a native disclosure.
 """
 from __future__ import annotations
 
+from collections import Counter
 from datetime import datetime, timedelta
+from html import escape
 import hashlib
 import math
 import re
@@ -54,7 +56,58 @@ BLOCKS = {
                                             "observed_at", "freshness_minutes"}),
 }
 METRIC_NUMBERS = {"current", "target", "better", "series"}
-TOP_LEVEL = set(BLOCKS) | {"state", "timeline_window"}
+TOP_LEVEL = set(BLOCKS) | {"state", "timeline_window", "plan_diffs"}
+PLAN_SYMBOLS = {"add": "+", "modify": "~", "replace": "−/+", "remove": "−", "unchanged": "="}
+
+
+def plan_blocks(record, prefix=""):
+    """Yield each plan with its source location, preserving order within the list."""
+    if "plan_diff" in record:
+        yield prefix + "plan_diff", record["plan_diff"]
+    plans = record.get("plan_diffs", [])
+    if not isinstance(plans, list):
+        raise ValueError(f"{prefix}plan_diffs must be a list")
+    for index, plan in enumerate(plans):
+        yield f"{prefix}plan_diffs[{index}]", plan
+
+
+def document_plans(document):
+    yield from plan_blocks(document)
+    for index, section in enumerate(document.get("sections", [])):
+        yield from plan_blocks(section, f"sections[{index}].")
+
+
+def plan_counts(plans, *, include_zero=False):
+    counts = Counter(change["action"] for plan in plans for change in plan["changes"])
+    return [f"{symbol}{counts[action]} {action}" for action, symbol in PLAN_SYMBOLS.items()
+            if counts[action] or (include_zero and action != "unchanged")]
+
+
+def render_plan_diffs(record, *, nested=False):
+    blocks = []
+    for _, plan in plan_blocks(record):
+        title = plan.get("title") or ("" if nested else "Change plan")
+        level = "h3" if nested else "h2"
+        heading = f'<{level}>{escape(title)}</{level}>' if title else ""
+        summary = f'<p class="plan-summary">{escape(plan["summary"])}</p>' if "summary" in plan else ""
+        counts = plan_counts([plan], include_zero=True)
+        bar = "".join(f"<li>{count}</li>" for count in counts)
+        rows = []
+        for change in plan["changes"]:
+            action = change["action"]
+            context = " · ".join(escape(change[key]) for key in ("scope", "owner") if key in change)
+            meta = f'<span class="plan-context">{context}</span>' if context else ""
+            states = "".join(f'<div><dt>{key.title()}</dt><dd>{escape(change[key])}</dd></div>'
+                             for key in ("current", "proposed") if key in change)
+            details = f'<dl class="plan-states">{states}</dl>' if states else ""
+            effect = (f'<p class="plan-effect"><span>Effect</span> {escape(change["effect"])}</p>'
+                      if "effect" in change else "")
+            rows.append(f'<li><div class="plan-target"><strong>{escape(change["target"])}</strong>'
+                        f'<span class="plan-action"><span aria-hidden="true">{PLAN_SYMBOLS[action]}</span> '
+                        f'{action.title()}</span>{meta}</div>{details}{effect}</li>')
+        blocks.append(f'<div class="plan-diff">{heading}{summary}<ul class="plan-counts" aria-label="Change counts">'
+                      f'{bar}</ul><ul class="plan-rows">{"".join(rows)}</ul></div>')
+    return "".join(blocks)
 
 
 def _timestamp(value, location):

@@ -44,6 +44,7 @@ python3 -B <skill-directory>/scripts/publish_delivery.py /absolute/path/delivery
 | `title` | yes | Short scan-friendly handle (`Subject: concrete noun or ask`, target ≤10 words, hard limit 14 words; max 300 characters). Never write a multi-clause thesis sentence in `title`. |
 | `spine` | no (recommended) | `{what, why, call?}` structured at-a-glance card (each row ≤25 words). `what`: what was built/found; `why`: why it matters; `call`: concrete recommendation or `"FYI — no decision needed"`. |
 | `stats` | no | Up to 6 `{label, value}` chips (e.g. `[{"label": "Sessions", "value": "4,099"}]`) so counts stay out of sentences. |
+| `plan_diff`, `plan_diffs` | no | One operational change plan or a list of plans, visible from the first version. |
 | `changes` | no | Up to 10 strings or `{text, direction}` items shown in the `Since last version` diff block on `v2+` deliveries. |
 | `summary` | yes | Crisp fallback summary (target ≤80 words; max 2000 characters). Put evidence and option tables in `--document`. |
 | `work_type` | no | `staff_work` (finished, verified, ready for yes/no or merge/deploy), `prototype` (branch/playground/demo to try), `exploratory` (audit/research/findings, optional read), or `standing` (recurring health/ops monitor). Controls review-page grouping. |
@@ -110,6 +111,26 @@ interactive document, shown inside the delivery's page under the response
 controls: a plan to adjust, a picker, a calculator, a timeline, data to
 explore. Use the Markdown write-up for simple content. See
 [interactive-documents.md](interactive-documents.md).
+
+## Operational change plans
+
+When proposing or reporting a schedule, rule, budget or service configuration change, use `plan_diff` for one plan or `plan_diffs` for several. The card summarizes the action counts. The delivery page shows each target, its states and its effect above the response. Use the decision fields when the user needs to approve the work.
+
+```json
+{
+  "title": "Nightly budget limit",
+  "summary": "The proposed limit covers one additional backup retry.",
+  "plan_diff": {
+    "changes": [{
+      "action": "modify", "target": "Nightly spending limit",
+      "current": "$8", "proposed": "$10",
+      "effect": "A failed backup can retry once within the nightly budget."
+    }]
+  }
+}
+```
+
+The [shared plan schema](report-format.md#operational-change-plans) defines all five actions and their required states.
 
 ## Versions
 

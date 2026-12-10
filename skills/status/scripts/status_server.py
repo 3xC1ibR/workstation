@@ -312,6 +312,9 @@ def make_server(root, port=DEFAULT_PORT, *, public_url=None, ask_reader=None, as
                 item["open_asks"] = [{"id": ask["id"], "title": ask["title"]} for ask in related[path]]
                 item["ask_count"] = len(item["open_asks"]) if listing["available"] else None
             for delivery in delivered["deliveries"]:
+                # The queue carries counts. The full delivery page carries the plan rows.
+                delivery.pop("plan_diff", None)
+                delivery.pop("plan_diffs", None)
                 delivery.pop("document_state")       # the list needs no document data; agents read it with read_responses.py
             for operation in operations["operations"]:
                 if operation["ask_count"] and operation.get("impact") == "medium":

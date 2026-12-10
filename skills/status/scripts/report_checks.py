@@ -8,6 +8,8 @@ from __future__ import annotations
 
 import re
 
+from report_blocks import PLAN_SYMBOLS, document_plans
+
 TITLE_WORDS = 11
 TITLE_HARD_WORDS = 14
 SPINE_ROW_WORDS = 26
@@ -55,6 +57,46 @@ STOPWORDS = {"a", "an", "and", "as", "at", "be", "by", "do", "for", "if", "in", 
 
 def words(text):
     return len(text.split())
+
+
+def validate_plan_diffs(document):
+    """Validate every plan, including those inside report sections."""
+    for location, plan in document_plans(document):
+        if not isinstance(plan, dict) or plan.keys() - {"title", "summary", "changes"}:
+            raise ValueError(f"{location} must be an object with changes and optional title and summary")
+        for key in ("title", "summary"):
+            if key in plan and (not isinstance(plan[key], str) or not plan[key].strip()):
+                raise ValueError(f"{location}.{key} must be nonempty text")
+        if not isinstance(plan.get("changes"), list) or not plan["changes"]:
+            raise ValueError(f"{location}.changes must be a nonempty list")
+        for index, row in enumerate(plan["changes"]):
+            where = f"{location}.changes[{index}]"
+            if not isinstance(row, dict) or row.keys() - {"action", "target", "current", "proposed", "effect", "scope", "owner"}:
+                raise ValueError(f"{where} must be a change row with recognized fields")
+            action = row.get("action")
+            if not isinstance(action, str) or action not in PLAN_SYMBOLS:
+                raise ValueError(f"{where}.action must be one of {', '.join(PLAN_SYMBOLS)}")
+            required = {"target"}
+            if action in ("remove", "modify", "replace"):
+                required.add("current")
+            if action in ("add", "modify", "replace"):
+                required.add("proposed")
+            for key in sorted(required | row.keys()):
+                if not isinstance(row.get(key), str) or not row[key].strip():
+                    raise ValueError(f"{where}.{key} must be nonempty text")
+
+
+def _check_plan_diffs(document, blocking):
+    try:
+        validate_plan_diffs(document)
+    except ValueError as error:
+        blocking.append(str(error))
+        return
+    for location, plan in document_plans(document):
+        texts = [plan.get("title", ""), plan.get("summary", "")]
+        texts.extend(value for row in plan["changes"] for value in row.values())
+        if any(IDENTIFIER.search(value) for value in texts):
+            blocking.append(f"{location} contains raw identifiers. Use readable names and put identifiers in sources or links.")
 
 
 def _plain(text):
@@ -171,6 +213,7 @@ def _report_text_fields(document):
 def check_report_gates(document, *, operation=False):
     """Return `(blocking, advisory)` check messages for an operation status report."""
     blocking, advisory = [], []
+    _check_plan_diffs(document, blocking)
     _check_title_and_spine(document, blocking, advisory)
     summary = document["summary"]
     summary_words = words(summary)
@@ -257,6 +300,7 @@ def check(document, *, operation=False):
 def check_delivery_gates(document, body=None):
     """Return `(blocking, advisory)` check messages for a proactive delivery and its Markdown document."""
     blocking, advisory = [], []
+    _check_plan_diffs(document, blocking)
     _check_title_and_spine(document, blocking, advisory)
     summary = document.get("summary", "")
     summary_words = words(summary)
