@@ -27,6 +27,14 @@ Honor explicit selections and exclusions. Otherwise make routine choices using t
 - Preserve relative order, remove duplicates, and normally skip bookmarks whose notes already contain `#printed`, unless the user wants a reprint. Printing is not evidence that an article has been read.
 - Record each exclusion and its reason. Distinguish suitability from unavailable or incomplete content.
 
+When the user asks the agent to curate, actively consider human-computer interaction, transhumanism,
+control theory, persuasive technology, finance, and world politics. Look for a substantial piece
+from another discipline that explains a concrete question in the user's current work or thinking.
+Use user-authored notes, Ramble transcripts, active projects, and confirmed outcomes as evidence.
+Keep tentative ideas tentative, and treat agent-authored drafts as suggestions. For a piece worth
+surfacing beyond this print selection, use the shared reading nomination command in
+`/opt/projects/.agent-os/AGENTS.md`.
+
 Do not replace a requested complete article with a summary, rewrite, excerpt, or silently truncated extraction. For Ronnie's personal printing, work from the complete article at the supplied public URL; do not require an upload or an explicit reuse license as a routine prerequisite. Preserve attribution and source links. Do not bypass access controls. Request a source copy only when the complete text or essential figures cannot be retrieved through normal access, and describe the actual missing content.
 
 ## Reflow for the actual paper
