@@ -1045,7 +1045,9 @@
   async function load(freshAsks = false) {
     const current = ++revision;
     try {
-      const result = await request("/api/review" + (freshAsks ? "?fresh=asks" : ""));
+      const early = !freshAsks && window.StatusReviewPrefetch;
+      window.StatusReviewPrefetch = null;
+      const result = (early && await early) || await request("/api/review" + (freshAsks ? "?fresh=asks" : ""));
       if (current !== revision) return;
       failure("");
       element("review-coverage").hidden = !result.unreadable;

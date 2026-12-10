@@ -19,6 +19,7 @@ import stat
 import tempfile
 
 import interactive_documents
+from record_cache import RecordCache
 from status_fields import validate_fields, validate_values
 from triage_metadata import (
     CLOSE_REASONS,
@@ -36,6 +37,10 @@ from triage_metadata import (
     saved_from_later,
     standing_response,
 )
+
+# Versions are immutable once published; their parsed manifests and documents are reused while unchanged on disk.
+RECORDS = RecordCache()
+
 
 class StatusError(ValueError):
     """An unreadable or unsupported status inbox record."""
@@ -130,8 +135,23 @@ class StatusReports:
 
     def _manifest(self, identifier):
         directory = self._directory(identifier)
+        manifest, operation_id, interactive = RECORDS.load(directory / "manifest.json",
+                                                           lambda path: self._parse_manifest(identifier, path))
+        state = self.root / "dismissed" / (identifier + ".json")
+        dismissed_at = None
+        if state.exists() or state.is_symlink():
+            try:
+                dismissed_at = json.loads(self._read(state, 4096))["dismissed_at"]
+                if not isinstance(dismissed_at, str):
+                    raise ValueError("Invalid dismissal")
+            except (ValueError, KeyError, TypeError) as error:
+                raise StatusError("The report's dismissal record is invalid.") from error
+        return {**manifest, "dismissed_at": dismissed_at, "operation_id": operation_id, "interactive": interactive}
+
+    def _parse_manifest(self, identifier, path):
+        """(validated manifest, operation identity, interactive document record) of one immutable version."""
         try:
-            manifest = json.loads(self._read(directory / "manifest.json", 256 * 1024))
+            manifest = json.loads(self._read(path, 256 * 1024))
             if manifest.get("version") != 1 or manifest.get("id") != identifier:
                 raise ValueError("Unsupported report record")
             for field in ("title", "subject", "summary", "generated_at", "received_at"):
@@ -144,18 +164,9 @@ class StatusReports:
             if not isinstance(origin, dict) or any(value is not None and not isinstance(value, str) for value in origin.values()):
                 raise ValueError("Invalid report origin")
             interactive = interactive_documents.recorded(manifest)
+            return manifest, operation_identity(manifest), interactive
         except (ValueError, KeyError, TypeError, AttributeError) as error:
             raise StatusError("The status report record is invalid.") from error
-        state = self.root / "dismissed" / (identifier + ".json")
-        dismissed_at = None
-        if state.exists() or state.is_symlink():
-            try:
-                dismissed_at = json.loads(self._read(state, 4096))["dismissed_at"]
-                if not isinstance(dismissed_at, str):
-                    raise ValueError("Invalid dismissal")
-            except (ValueError, KeyError, TypeError) as error:
-                raise StatusError("The report's dismissal record is invalid.") from error
-        return {**manifest, "dismissed_at": dismissed_at, "operation_id": operation_identity(manifest), "interactive": interactive}
 
     def _raw_triage(self, operation_id):
         path = self.root / "operation-triage" / (operation_id + ".json")
@@ -207,9 +218,12 @@ class StatusReports:
         path = self.root / "reports" / identifier / "report.json"
         if not path.exists() or path.is_symlink():
             return None
-        try:
+
+        def parse(path):
             data = json.loads(self._read(path, 8 * 1024 * 1024))
             return data if isinstance(data, dict) else None
+        try:
+            return RECORDS.load(path, parse)
         except (StatusError, ValueError):
             return None
 
@@ -220,63 +234,66 @@ class StatusReports:
         for report in listing["reports"]:          # already newest first
             groups.setdefault(report["operation_id"], []).append(report)
         now = datetime.now(timezone.utc)
-        operations = []
-        for identifier, versions in groups.items():
-            latest, opened = versions[0], self._opened(identifier)
-            ask, fingerprint = self._ask(latest["id"])
-            triage, raw = self._effective_triage(identifier, latest, now=now)
-            dismissed_at = latest["dismissed_at"] or (triage["at"] if triage and triage["type"] == "dismissed" else None)
-            unread = opened.get("opened_report") != latest["id"]
-            state = latest.get("state") if isinstance(latest.get("state"), str) else None
-            withdrawn = self.withdrawals.read("operation", identifier, latest["id"])
-            marks = self.marks.read("operation", identifier)
-            place = place_item(kind="operation", asks=ask is not None, response=triage, latest=latest["id"],
-                               unread=unread, state=state, withdrawn=bool(withdrawn))
-            asked_since = None
-            if place == "needs_response":          # how long this same ask has stood, across the versions that repeat it
-                asked_since = latest["received_at"]
-                for version in versions[1:]:
-                    if self._ask(version["id"])[1] != fingerprint:
-                        break
-                    asked_since = version["received_at"]
-            base_op = {
-                "id": identifier, "title": latest["title"], "subject": latest["subject"], "summary": latest["summary"],
-                "origin": latest["origin"], "latest": latest["id"], "generated_at": latest["generated_at"],
-                "received_at": latest["received_at"], "dismissed_at": dismissed_at, "triage": triage,
-                "response_field_count": latest.get("response_field_count") or 0, "interactive": latest["interactive"],
-                "state": state,
-                "decision_count": latest.get("decision_count") if type(latest.get("decision_count")) is int else 0,
-                "needs_you_count": latest.get("needs_you_count") if type(latest.get("needs_you_count")) is int else 0,
-                "unread": unread, "opened_at": opened.get("opened_at"),
-                "asks": ask is not None, "ask": ask, "ask_fingerprint": fingerprint, "asked_since": asked_since,
-                "place": place, "withdrawn": withdrawn, "rating": marks["rating"],
-                "saved_at": marks["saved_at"] or saved_from_later(raw, fingerprint),
-                "threads": sorted({version["origin"].get("thread_id") for version in versions} - {None}),
-                "versions": [{"id": version["id"], "title": version["title"], "generated_at": version["generated_at"],
-                              "received_at": version["received_at"], "dismissed_at": version["dismissed_at"]}
-                             for version in versions]}
-            for field in METADATA_FIELDS | STRUCTURED_BRIEF_FIELDS | {"read_minutes", "total_minutes"}:
-                if field in latest:
-                    base_op[field] = latest[field]
-            doc = self._raw_document(latest["id"])
-            prev_doc = self._raw_document(versions[1]["id"]) if len(versions) > 1 else None
-            base_op["surprisal_diff"] = extract_surprisal_diff(doc, prev_doc) if len(versions) > 1 else None
-            probe_path = self.root / "probes" / (identifier + ".json")
-            if probe_path.exists() and not probe_path.is_symlink():
-                try:
-                    base_op["probe"] = json.loads(self._read(probe_path, 32768))
-                except (StatusError, ValueError):
-                    base_op["probe"] = None
-            operations.append(enrich_operation(base_op, document=doc, now=now))
+        operations = [self._operation_record(identifier, versions, now) for identifier, versions in groups.items()]
         return {"operations": operations, "unreadable": listing["unreadable"]}
 
+    def _operation_record(self, identifier, versions, now):
+        """One operation from its versions, newest first, with the user's standing response and marks."""
+        latest, opened = versions[0], self._opened(identifier)
+        ask, fingerprint = self._ask(latest["id"])
+        triage, raw = self._effective_triage(identifier, latest, now=now)
+        dismissed_at = latest["dismissed_at"] or (triage["at"] if triage and triage["type"] == "dismissed" else None)
+        unread = opened.get("opened_report") != latest["id"]
+        state = latest.get("state") if isinstance(latest.get("state"), str) else None
+        withdrawn = self.withdrawals.read("operation", identifier, latest["id"])
+        marks = self.marks.read("operation", identifier)
+        place = place_item(kind="operation", asks=ask is not None, response=triage, latest=latest["id"],
+                           unread=unread, state=state, withdrawn=bool(withdrawn))
+        asked_since = None
+        if place == "needs_response":          # how long this same ask has stood, across the versions that repeat it
+            asked_since = latest["received_at"]
+            for version in versions[1:]:
+                if self._ask(version["id"])[1] != fingerprint:
+                    break
+                asked_since = version["received_at"]
+        base_op = {
+            "id": identifier, "title": latest["title"], "subject": latest["subject"], "summary": latest["summary"],
+            "origin": latest["origin"], "latest": latest["id"], "generated_at": latest["generated_at"],
+            "received_at": latest["received_at"], "dismissed_at": dismissed_at, "triage": triage,
+            "response_field_count": latest.get("response_field_count") or 0, "interactive": latest["interactive"],
+            "state": state,
+            "decision_count": latest.get("decision_count") if type(latest.get("decision_count")) is int else 0,
+            "needs_you_count": latest.get("needs_you_count") if type(latest.get("needs_you_count")) is int else 0,
+            "unread": unread, "opened_at": opened.get("opened_at"),
+            "asks": ask is not None, "ask": ask, "ask_fingerprint": fingerprint, "asked_since": asked_since,
+            "place": place, "withdrawn": withdrawn, "rating": marks["rating"],
+            "saved_at": marks["saved_at"] or saved_from_later(raw, fingerprint),
+            "threads": sorted({version["origin"].get("thread_id") for version in versions} - {None}),
+            "versions": [{"id": version["id"], "title": version["title"], "generated_at": version["generated_at"],
+                          "received_at": version["received_at"], "dismissed_at": version["dismissed_at"]}
+                         for version in versions]}
+        for field in METADATA_FIELDS | STRUCTURED_BRIEF_FIELDS | {"read_minutes", "total_minutes"}:
+            if field in latest:
+                base_op[field] = latest[field]
+        doc = self._raw_document(latest["id"])
+        prev_doc = self._raw_document(versions[1]["id"]) if len(versions) > 1 else None
+        base_op["surprisal_diff"] = extract_surprisal_diff(doc, prev_doc) if len(versions) > 1 else None
+        probe_path = self.root / "probes" / (identifier + ".json")
+        if probe_path.exists() and not probe_path.is_symlink():
+            try:
+                base_op["probe"] = json.loads(self._read(probe_path, 32768))
+            except (StatusError, ValueError):
+                base_op["probe"] = None
+        return enrich_operation(base_op, document=doc, now=now)
+
     def operation(self, identifier):
+        """One operation, built from its own versions only."""
         if not isinstance(identifier, str) or not IDENTIFIER.fullmatch(identifier):
             raise StatusError("Invalid operation identifier.")
-        for operation in self.operations()["operations"]:
-            if operation["id"] == identifier:
-                return operation
-        raise StatusError("This operation has no retained reports.")
+        versions = [report for report in self.list()["reports"] if report["operation_id"] == identifier]
+        if not versions:
+            raise StatusError("This operation has no retained reports.")
+        return self._operation_record(identifier, versions, datetime.now(timezone.utc))
 
     def _opened(self, operation):
         path = self.root / "operation-state" / (operation + ".json")

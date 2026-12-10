@@ -30,7 +30,7 @@ from document_state import DocumentStates
 import interactive_documents
 from report_checks import validate_plan_diffs
 from report_blocks import CONFIDENCE_LEVELS, REVERSIBILITY_LEVELS
-from status_store import IDENTIFIER, ResponseConflict, StatusError, moment, read_text, write_json
+from status_store import IDENTIFIER, RECORDS, ResponseConflict, StatusError, moment, read_text, write_json
 from triage_metadata import (
     CLOSE_REASONS,
     DELIVERY_ACTIONS,
@@ -257,10 +257,14 @@ class Deliveries:
         return directory
 
     def manifest(self, identifier):
-        """The stored record of one version."""
+        """The stored record of one version (a copy: callers may add fields to it)."""
         directory = self._directory(identifier)
+        return dict(RECORDS.load(directory / "delivery.json", lambda path: self._parse_manifest(identifier, path)))
+
+    @staticmethod
+    def _parse_manifest(identifier, path):
         try:
-            manifest = json.loads(read_text(directory / "delivery.json", MANIFEST_LIMIT))
+            manifest = json.loads(read_text(path, MANIFEST_LIMIT))
             if manifest.get("version") != 1 or manifest.get("id") != identifier:
                 raise ValueError("Unsupported delivery record")
             validate({key: value for key, value in manifest.items()

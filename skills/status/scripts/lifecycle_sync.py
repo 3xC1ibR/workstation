@@ -171,14 +171,22 @@ def _thread_settled_after(lifecycle: dict | None, reference_iso: str | None) -> 
     return True, note
 
 
-def reconcile_inbox(root: Path, *, db_path: Path | None = None, now: datetime | None = None, apply: bool = False) -> dict:
-    """Identify (and when apply=True, record `absorb` on) open items already resolved in Ribbon Field or past their window."""
+def reconcile_inbox(root: Path, *, db_path: Path | None = None, now: datetime | None = None, apply: bool = False,
+                    listing: tuple | None = None) -> dict:
+    """Identify (and when apply=True, record `absorb` on) open items already resolved in Ribbon Field or past their window.
+
+    `listing` is (reports store, deliveries store, operations, deliveries) already read, with thread lifecycles
+    attached, so the review page reconciles the listing it is about to show instead of reading the inbox twice.
+    """
     current_time = now or datetime.now(timezone.utc)
-    deliveries = Deliveries(root)
-    reports = StatusReports(root)
-    dlv_list = deliveries.list()["deliveries"]
-    op_list = reports.operations()["operations"]
-    attach_thread_lifecycle(op_list, dlv_list, db_path=db_path)
+    if listing is not None:
+        reports, deliveries, op_list, dlv_list = listing
+    else:
+        deliveries = Deliveries(root)
+        reports = StatusReports(root)
+        dlv_list = deliveries.list()["deliveries"]
+        op_list = reports.operations()["operations"]
+        attach_thread_lifecycle(op_list, dlv_list, db_path=db_path)
 
     actions = []
 

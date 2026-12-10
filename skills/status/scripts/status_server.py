@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 import argparse
+import gzip
+import hashlib
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import ipaddress
 import json
@@ -53,7 +55,11 @@ FILES = {"/preferences.js": "text/javascript", "/preferences.css": "text/css",
          "/icon-180.png":"image/png", "/icon-512.png":"image/png", "/controls.js": "text/javascript",
          "/responses.js": "text/javascript", "/report.js": "text/javascript", "/review.js": "text/javascript",
          "/report_page.js": "text/javascript", "/delivery.js": "text/javascript", "/asks.js": "text/javascript",
-         "/embedded_host.js": "text/javascript", "/document_bridge.js": "text/javascript", "/selection_messages.js": "text/javascript"}
+         "/embedded_host.js": "text/javascript", "/document_bridge.js": "text/javascript", "/selection_messages.js": "text/javascript",
+         "/review_prefetch.js": "text/javascript"}
+# The review list is ~700 KB of JSON and the page's scripts and styles ~250 KB; compressed they are a tenth of that.
+COMPRESSIBLE = ("application/json", "text/html", "text/javascript", "text/css", "application/manifest+json", "image/svg+xml")
+COMPRESSION_MINIMUM = 1024
 DOCUMENT_HELPER = "/document_bridge.js"            # loaded by sandboxed documents, whose origin is opaque
 POSTS = {"/api/preferences": ({"action", "revision"}, {"id", "fields"}, 24 * 1024),
          "/api/dismiss": ({"id", "dismissed"}, set(), 4096),
@@ -67,6 +73,31 @@ POSTS = {"/api/preferences": ({"action", "revision"}, {"id", "fields"}, 24 * 102
          "/api/ask-resolution": ({"id", "body"}, {"snooze"}, 512 * 1024),
          "/api/ask-reply": ({"id", "text"}, set(), 32 * 1024),
          "/api/item-message": ({"kind", "id", "message"}, set(), 64 * 1024)}
+
+
+class StaticAssets:
+    """Page scripts, styles and icons with a content tag, reread only when the file changes."""
+    def __init__(self, directory):
+        self.directory, self.entries, self.lock = directory, {}, threading.Lock()
+
+    def read(self, name):
+        path = self.directory / name
+        metadata = path.stat()
+        signature = (metadata.st_ino, metadata.st_mtime_ns, metadata.st_size)
+        with self.lock:
+            entry = self.entries.get(name)
+            if entry and entry[0] == signature:
+                return entry[1], entry[2]
+        content = path.read_bytes()
+        tag = '"' + hashlib.sha256(content).hexdigest()[:32] + '"'
+        with self.lock:
+            self.entries[name] = (signature, content, tag)
+        return content, tag
+
+
+def compress(content):
+    """gzip at a level that keeps the review list's compression near 10 ms."""
+    return gzip.compress(content, compresslevel=5, mtime=0)
 
 
 def page_policy(public):
@@ -137,7 +168,7 @@ class TailscaleAddressCache:
 
 def make_server(root, port=DEFAULT_PORT, *, public_url=None, ask_reader=None, ask_resolver=resolve_ask, ask_replier=reply_to_ask,
                 message_sender=queue_message, coord_db=None, tailscale_ip_reader=read_tailscale_self_addresses,
-                tailscale_ip_ttl=60, tailscale_ip_clock=time.monotonic, preferences_file=None):
+                tailscale_ip_ttl=60, tailscale_ip_clock=time.monotonic, preferences_file=None, warm=False):
     root = Path(root).resolve()
     reports, deliveries, usage, states = StatusReports(root), Deliveries(root), UsageEvents(root), DocumentStates(root)
     preference_file = Path(preferences_file) if preferences_file else read_preferences.preferences_path(root)
@@ -149,6 +180,7 @@ def make_server(root, port=DEFAULT_PORT, *, public_url=None, ask_reader=None, as
     public = public_address(public_url)
     policy = page_policy(public)
     tailscale_addresses = TailscaleAddressCache(tailscale_ip_reader, tailscale_ip_ttl, tailscale_ip_clock)
+    assets = StaticAssets(ASSETS)
 
     class Handler(BaseHTTPRequestHandler):
         def setup(self):
@@ -161,17 +193,37 @@ def make_server(root, port=DEFAULT_PORT, *, public_url=None, ask_reader=None, as
                 super().log_message(message, *arguments)
 
         def send(self, status, content, content_type="application/json", *, policy=policy, cors=False, location=None,
-                 framing="DENY", readers="same-origin"):
-            """`framing` and `readers` loosen only for a sandboxed document and for the helper such documents load."""
+                 framing="DENY", readers="same-origin", tag=None):
+            """`framing` and `readers` loosen only for a sandboxed document and for the helper such documents load.
+
+            A response with a `tag` (a page asset) is revalidated by the browser instead of downloaded again.
+            """
             if not isinstance(content, bytes):
                 content = json.dumps(content, ensure_ascii=False).encode("utf-8")
             # Service-generated pages share Feedback. Retained and interactive documents keep their sandbox policies.
             if content_type == "text/html" and "sandbox" not in policy and FEEDBACK_SCRIPT not in content:
                 content = content.replace(b"</body>", FEEDBACK_SCRIPT + b"</body>", 1)
+            unchanged = tag is not None and status == 200 and tag in (self.headers.get("If-None-Match") or "")
+            compressed = (not unchanged and len(content) >= COMPRESSION_MINIMUM and content_type in COMPRESSIBLE
+                          and "gzip" in (self.headers.get("Accept-Encoding") or "").lower())
+            if unchanged:
+                status, content = 304, b""
+            elif compressed:
+                content = compress(content)
             self.send_response(status)
             self.send_header("Content-Type", content_type if content_type.startswith("image/") else content_type + "; charset=utf-8")
-            self.send_header("Content-Length", str(len(content)))
-            self.send_header("Cache-Control", "no-store")
+            if status != 304:
+                self.send_header("Content-Length", str(len(content)))
+            if compressed:
+                self.send_header("Content-Encoding", "gzip")
+            vary = ["Accept-Encoding"] if content_type in COMPRESSIBLE else []
+            if cors and self.headers.get("Origin"):
+                vary.append("Origin")
+            if vary:
+                self.send_header("Vary", ", ".join(vary))
+            if tag is not None:
+                self.send_header("ETag", tag)
+            self.send_header("Cache-Control", "no-cache" if tag is not None else "no-store")
             self.send_header("Content-Security-Policy", policy)
             self.send_header("X-Content-Type-Options", "nosniff")
             self.send_header("X-Frame-Options", framing)
@@ -183,7 +235,6 @@ def make_server(root, port=DEFAULT_PORT, *, public_url=None, ask_reader=None, as
                 self.send_header("Location", location)
             if cors and self.headers.get("Origin"):
                 self.send_header("Access-Control-Allow-Origin", self.headers["Origin"])
-                self.send_header("Vary", "Origin")
                 self.send_header("Access-Control-Allow-Methods", "GET, POST")
                 self.send_header("Access-Control-Allow-Headers", "Content-Type, X-Status-Report-Token")
             try:
@@ -298,15 +349,19 @@ def make_server(root, port=DEFAULT_PORT, *, public_url=None, ask_reader=None, as
             return operation, listing
 
         def review(self):
-            if live_coord_db is not None:
-                try:
-                    lifecycle_sync.reconcile_inbox(root, db_path=live_coord_db, apply=True)
-                except Exception:
-                    pass
             operations, delivered = reports.operations(), deliveries.list()
-            listing, related = self.related_listing(operations["operations"], delivered["deliveries"])
             if live_coord_db is not None:
                 lifecycle_sync.attach_thread_lifecycle(operations["operations"], delivered["deliveries"], db_path=live_coord_db)
+                try:
+                    settled = lifecycle_sync.reconcile_inbox(
+                        root, db_path=live_coord_db, apply=True,
+                        listing=(reports, deliveries, operations["operations"], delivered["deliveries"]))["count"]
+                except Exception:
+                    settled = 0
+                if settled:                          # items were just closed: show them as they now stand
+                    operations, delivered = reports.operations(), deliveries.list()
+                    lifecycle_sync.attach_thread_lifecycle(operations["operations"], delivered["deliveries"], db_path=live_coord_db)
+            listing, related = self.related_listing(operations["operations"], delivered["deliveries"])
             for item in [*operations["operations"], *delivered["deliveries"]]:
                 path = "/deliveries/" + item["series"] if "series" in item else "/operations/" + item["id"]
                 item["open_asks"] = [{"id": ask["id"], "title": ask["title"]} for ask in related[path]]
@@ -505,7 +560,8 @@ def make_server(root, port=DEFAULT_PORT, *, public_url=None, ask_reader=None, as
                     self.send(200, {"domains": read_preferences.DOMAINS,
                                     "projects": sorted(key for key in projects if key and read_preferences.PROJECT_KEY.fullmatch(key))})
                 elif path in FILES:
-                    self.send(200, (ASSETS / path[1:]).read_bytes(), FILES[path],
+                    content, tag = assets.read(path[1:])
+                    self.send(200, content, FILES[path], tag=tag,
                               readers="cross-origin" if path == DOCUMENT_HELPER else "same-origin")
                 elif path in {"/health", "/api/health"}:
                     self.send(200, {"service": SERVICE, "version": VERSION, "inbox": str(reports.root), "public_url": self.public_url()})
@@ -698,6 +754,14 @@ def make_server(root, port=DEFAULT_PORT, *, public_url=None, ask_reader=None, as
 
     server = ThreadingHTTPServer(("127.0.0.1", port), Handler)
     server.ask_reader = asks
+    if warm:
+        def warm_caches():
+            """Read every version and the asks once at start, so the first page load after a restart is not the slow one."""
+            try:
+                reports.operations(), deliveries.list(), asks.current()
+            except Exception:
+                pass
+        threading.Thread(target=warm_caches, name="status-cache-warming", daemon=True).start()
     return server
 
 
@@ -843,7 +907,7 @@ def main():
         public_url = arguments.public_url.rstrip("/") if arguments.public_url else None
         public_address(public_url)
         if arguments.command == "serve":
-            with make_server(root, arguments.port, public_url=public_url) as server:
+            with make_server(root, arguments.port, public_url=public_url, warm=True) as server:
                 print(f"http://127.0.0.1:{server.server_port}/", flush=True)
                 stop = None
                 if public_url and root == inbox_directory().resolve():
