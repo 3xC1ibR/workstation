@@ -134,8 +134,6 @@ def public_address(value):
 TRUSTED_TAILSCALE_PEERS = frozenset({
     "iphone-15-pro",
     "ipad-air-gen-4",
-    "palma-2",
-    "ronnie-quinonez---fh3yxl504m",
 })
 
 
