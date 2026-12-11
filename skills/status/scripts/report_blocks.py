@@ -105,9 +105,9 @@ def render_plan_diffs(record, *, nested=False, prefix=""):
                       f'<span class="plan-effect-text">{escape(change["effect"])}</span></p>'
                       if "effect" in change else "")
             rows.append(f'<li data-row="{index}" data-action="{action}"><div class="plan-target">'
-                        f'<div class="plan-title-group"><strong>{escape(change["target"])}</strong>'
-                        f'<div class="plan-subline"><span class="plan-action"><span aria-hidden="true">{PLAN_SYMBOLS[action]}</span> '
-                        f'{action.title()}</span>{meta}</div></div></div>{details}{effect}</li>')
+                        f'<div class="plan-title-line"><strong>{escape(change["target"])}</strong></div>'
+                        f'<div class="plan-subline"><span class="plan-action"><span class="plan-action-symbol" aria-hidden="true">'
+                        f'{PLAN_SYMBOLS[action]}</span> {action.title()}</span>{meta}</div></div>{details}{effect}</li>')
         blocks.append(f'<div class="plan-diff" data-plan="{escape(location)}">{heading}{summary}<ul class="plan-counts" aria-label="Change counts">'
                       f'{bar}</ul><ul class="plan-rows">{"".join(rows)}</ul></div>')
     return "".join(blocks)

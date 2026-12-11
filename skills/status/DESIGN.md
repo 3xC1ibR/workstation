@@ -178,20 +178,42 @@ margin column and the two-column Brief and All begin at 1184 px.
   list names only, with Recommended under the name, and each row has its own
   Details control (44 px target) that opens the whole rationale in place.
 - **Operational plan diffs** show schedule, rule, budget and service changes in
-  reports and deliveries as a hairline-framed white ledger on the ivory canvas.
-  Added 2026-12-10 so the user can compare and amend each target in place before
-  responding. The ledger header states active included counts in plain words;
-  static summaries pair non-zero counts with their symbol and action word. Give
-  the target the strongest weight in the row, lead its subline with a framed
-  action word ahead of quiet provenance and semantic amendment status, and pin
-  the explicit Include/Keep/Skipped checkbox toggle beside Edit at top-right.
-  Compare two-state current and proposed values side by side across a vertical
-  hairline on desktop, and align single-state rows, phone comparisons, notes
-  and effects on one hanging-label column. Preserve the agent's superseded
-  proposal and re-label its effect when amended. Collapse skipped rows and
-  group user-added changes ahead of quiet unchanged reference items. Inline
-  edit and add forms retain row context and commit with one solid primary
-  button. The triage sheet shows a single count line across all plans.
+  reports and deliveries. Added 2026-12-10 so the user can compare and amend
+  each target in place before responding. A plan drawn without the editor (a
+  static report or card) states its non-zero counts with symbol and action word in neutral ink (+1 add, ~1 modify,
+  −/+1 replace, −1 remove, =1 unchanged). An editable plan is one white surface
+  framed by a hairline: a quiet count header ("4 proposed changes · 1 unchanged";
+  once the user has changed something, "4 changes included · 1 edited · 1
+  skipped · 1 added"), hairline-divided rows, and a footer pairing + Add a change
+  with the save line. The save line names the buttons that send the edits with
+  the response they belong to, as the item's response panel names them ("Saved ·
+  Sent with your next Approve or Reply"); it reads "Saving…" while saving and,
+  in critical ink, "Not saved · Try again", keeping the edits. On phones it has
+  its own line under + Add a change. Each row leads with the target; beneath it
+  one metadata line: the action word in neutral ink at 600 after its symbol in a
+  fixed-width slot (no fill, no frame), provenance, and the amber Edited.
+  Separators trail the item before them, so a wrapped line never begins with
+  one. Include is one labelled native checkbox, reading Skipped when cleared,
+  with the same framing in both states; Edit stands beside it at the row's top
+  right. Unchanged rows propose nothing and offer Edit alone. Rows the user
+  added stand before unchanged rows and offer one-tap Remove (with Undo in the
+  footer) beside Edit. Two states compare side by side across a vertical
+  hairline on desktop; single states, notes and effects hang on one label
+  column (100 px desktop, 60 px phone, so phone values start about 80 px in).
+  An edited row carries the 3 px ink edge, "Your proposal" over "Agent
+  proposed" with the agent's value struck through, and "Agent's effect". A
+  skipped row stays one compact line on the quiet surface (struck target,
+  action and provenance, Include cleared, Edit) with a Details control on its
+  metadata line that opens Current and Effect in place without changing
+  inclusion. On phones the title shares its first line with Include and Edit
+  (44 px targets centred on it) and the metadata line takes the full width.
+  Inline edit and add forms keep the row's action and provenance in their
+  heading, list reference values as plain definition rows above the fields
+  (side by side when both are short), and commit with one solid Done or Add
+  beside a text Cancel, with "Use agent's version" as quiet text on the same
+  line. Add stays a disabled outline until Target and Proposed both have words;
+  nothing is saved before it is pressed. The triage sheet shows a single count
+  line across all plans.
 - **Figures:** above the question on a one-column sheet they are a compact
   block between two hairlines, two per row, value first (20 px semibold over a
   13 px label) when every value is nine characters or fewer. In the desktop
@@ -458,6 +480,21 @@ animation.
 Preferences opens from the review header. Active instructions are editable in place. Proposed instructions show the applicable scope and condition, with supporting evidence and counterevidence in one disclosure. Accepting a proposal preserves its evidence. Wide screens place the active list beside proposals. Phones read active instructions first.
 
 ## Decision record
+
+- 2026-12-10: **Change plans stay one framed surface.** The editable plan is
+  one hairline-bordered surface with a quiet count header and a footer, because
+  three blind critics scored that design 7.9 against 6.0 for the flat list it
+  replaced, and a later version that flattened it into hairline rows on the page
+  scored 6.9 against 7.8 for the framed one: phone pages grew about 60% taller,
+  skipped rows lost their compact line, and placeholder cells ("Current None")
+  added rows of nothing. The framed surface is kept with narrow corrections: a
+  save line that always names the sending buttons, no Include on unchanged
+  rows, one framing for Include and Skipped, a Details control on compact
+  skipped rows, 44 px phone targets on the title line with a full-width
+  metadata line and a 60 px phone label column, symbol-led action words in
+  place of filled tags, and a disabled-outline Add that waits for a target and
+  a proposed state. The bordered surface and its quiet header are the plan
+  editor's exception to the rule against tinted panels on this page.
 
 - 2026-12-10: **Change plan review ledger (reference-rethink).** Frame interactive
   change plans as a white ledger with a plain-language count bar, a stable

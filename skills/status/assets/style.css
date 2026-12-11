@@ -407,27 +407,30 @@ button.primary:disabled { background: color-mix(in srgb, var(--action) var(--dis
 .plan-rows > li:first-child { border-top: 0; }
 
 /* Row header: stable two-column grid with target + action/provenance on the left and pinned controls at top-right. */
-.plan-target { display: grid; grid-template-columns: minmax(0, 1fr) auto; column-gap: var(--space-3); align-items: start; }
-.plan-title-group { min-width: 0; }
-.plan-title-line { display: flex; flex-wrap: wrap; align-items: baseline; gap: var(--text-gap) var(--space-2); }
+.plan-target { display: grid; grid-template-columns: minmax(0, 1fr) auto; grid-template-areas: "title controls" "subline controls"; column-gap: var(--space-3); align-items: start; }
+.plan-title-line { grid-area: title; min-width: 0; display: flex; flex-wrap: wrap; align-items: baseline; gap: var(--text-gap) var(--space-2); }
 .plan-target strong { font-size: var(--reading); line-height: var(--leading-22); font-weight: var(--weight-strong); color: var(--ink); }
 .plan-was { font-size: var(--meta); line-height: var(--leading-18); font-weight: var(--weight-regular); color: var(--ink-tertiary); }
-.plan-subline { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-1) var(--space-2); margin-top: var(--space-1); }
-.plan-action { display: inline-flex; align-items: center; padding: var(--plan-action-vpad) var(--plan-action-pad); border-radius: var(--radius-small); background: var(--surface-quiet); color: var(--ink-secondary); font-size: var(--keyboard-text); line-height: var(--leading-18); font-weight: var(--weight-strong); white-space: nowrap; }
+/* The metadata line: separators trail the item before them, so a wrapped line never begins with one. */
+.plan-subline { grid-area: subline; min-width: 0; display: flex; flex-wrap: wrap; align-items: baseline; gap: var(--space-1) var(--space-2); margin-top: var(--space-1); }
+.plan-subline > :not(:last-child)::after { content: "·"; margin-inline-start: var(--space-2); color: var(--ink-tertiary); font-weight: var(--weight-regular); }
+/* The action word: neutral ink at 600 after its symbol in a fixed-width slot. No fill and no frame. */
+.plan-action { display: inline-flex; align-items: baseline; color: var(--ink); font-size: var(--meta); line-height: var(--leading-18); font-weight: var(--weight-strong); white-space: nowrap; }
+.plan-action-symbol { display: inline-block; width: var(--plan-symbol-width); }
 .plan-context { font-size: var(--meta); line-height: var(--leading-18); color: var(--ink-tertiary); }
 .plan-mark { font-size: var(--meta); line-height: var(--leading-18); font-weight: var(--weight-strong); white-space: nowrap; }
 .plan-mark--edited { color: var(--attention); }
 .plan-mark--yours { color: var(--ink-secondary); font-weight: var(--weight-medium); }
 .plan-mark--skipped { color: var(--ink-tertiary); font-weight: var(--weight-medium); }
 
-/* Pinned row controls: explicit Include/Keep/Skipped checkbox toggle paired with Edit at a shared height. */
-.plan-controls { display: flex; align-items: center; gap: var(--space-1); margin-block: calc(-1 * var(--space-1)); margin-inline-end: calc(-1 * var(--space-2)); }
+/* Pinned row controls: one Include checkbox, labelled Skipped when cleared and framed the same way, beside Edit. */
+.plan-controls { grid-area: controls; display: flex; align-items: center; gap: var(--space-1); margin-block: calc(-1 * var(--space-1)); margin-inline-end: calc(-1 * var(--space-2)); }
 .plan-include { display: inline-flex; align-items: center; gap: var(--gap-6); min-height: var(--control-height); padding-inline: var(--space-2); border: var(--stroke) solid transparent; border-radius: var(--radius-control); color: var(--ink-secondary); font-size: var(--meta); font-weight: var(--weight-medium); white-space: nowrap; cursor: pointer; user-select: none; transition: background var(--quick), border-color var(--quick), color var(--quick); }
 .plan-include:hover { background: var(--surface-quiet); color: var(--ink); }
 .plan-include:has(input:focus-visible) { outline: var(--focus) solid var(--accent); outline-offset: calc(-1 * var(--focus)); }
 .plan-include input { width: var(--plan-check-size); height: var(--plan-check-size); min-height: 0; margin: 0; padding: 0; flex-shrink: 0; accent-color: var(--action); cursor: pointer; }
 .plan-include input:focus-visible { outline: none; }
-.plan-edit { min-height: var(--control-height); padding-inline: var(--space-2); font-size: var(--meta); }
+.plan-edit, .plan-remove { min-height: var(--control-height); padding-inline: var(--space-2); font-size: var(--meta); }
 
 /* Before/after comparison: side-by-side with a hairline divider when comparing two states on desktop; hanging-label rows for single states and phones. */
 .plan-states { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: var(--space-2) var(--space-4); margin-top: var(--space-3); }
@@ -458,14 +461,19 @@ button.primary:disabled { background: color-mix(in srgb, var(--action) var(--dis
 
 .plan-row[data-included="false"] { background: var(--surface-quiet); padding-block: var(--space-2); }
 .plan-row[data-included="false"] .plan-target strong { color: var(--ink-tertiary); font-weight: var(--weight-regular); text-decoration: line-through; }
-.plan-row[data-included="false"] .plan-action { background: transparent; padding: 0; color: var(--ink-tertiary); font-weight: var(--weight-medium); }
-.plan-row[data-included="false"] .plan-subline > * + *::before,
-.plan-row[data-action="unchanged"][data-edited="false"][data-included="true"] .plan-subline > * + *::before { content: "·"; margin-inline-end: var(--space-2); color: var(--ink-tertiary); font-weight: var(--weight-regular); }
-.plan-row[data-included="false"] .plan-include { background: var(--surface); border-color: var(--rule-strong); color: var(--ink-secondary); }
+.plan-row[data-included="false"] .plan-action { color: var(--ink-tertiary); font-weight: var(--weight-medium); }
+/* Details on a skipped row: one quiet control on its metadata line, opening Current and Effect in place. */
+.plan-details-toggle { position: relative; z-index: var(--layer-row-action); display: inline-flex; align-items: center; gap: var(--space-1); min-height: var(--control-height); margin-block: calc((var(--leading-18) - var(--control-height)) / 2); padding-inline: var(--space-1); color: var(--ink-secondary); font-size: var(--meta); font-weight: var(--weight-medium); }
+.plan-details-toggle .control-chevron { width: var(--phase-mark); height: var(--phase-mark); fill: none; stroke: currentColor; stroke-width: var(--glyph-stroke); transition: transform var(--quick); }
+.plan-details-toggle[aria-expanded="true"] .control-chevron { transform: rotate(180deg); }
+.plan-details { margin-top: var(--space-2); }
+.plan-details[hidden] { display: none; }
+.plan-details .plan-states { margin-top: 0; }
+.plan-details :is(dd, .plan-effect) { color: var(--ink-tertiary); }
 
 .plan-row[data-action="unchanged"][data-edited="false"][data-included="true"] { background: var(--surface-quiet); padding-block: var(--space-2); }
 .plan-row[data-action="unchanged"][data-edited="false"][data-included="true"] .plan-target strong { font-size: var(--table); color: var(--ink-secondary); font-weight: var(--weight-medium); }
-.plan-row[data-action="unchanged"][data-edited="false"][data-included="true"] .plan-action { background: transparent; padding: 0; color: var(--ink-tertiary); font-weight: var(--weight-medium); }
+.plan-row[data-action="unchanged"][data-edited="false"][data-included="true"] .plan-action { color: var(--ink-tertiary); font-weight: var(--weight-medium); }
 .plan-row[data-action="unchanged"][data-edited="false"][data-included="true"] .plan-states { margin-top: var(--space-1); }
 .plan-row[data-action="unchanged"][data-edited="false"][data-included="true"] .plan-states dd { font-size: var(--text-14); color: var(--ink-secondary); font-weight: var(--weight-regular); }
 
@@ -476,24 +484,30 @@ button.primary:disabled { background: color-mix(in srgb, var(--action) var(--dis
 .plan-add > span { color: var(--ink-tertiary); }
 .plan-save-status { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-1); margin-inline-start: auto; color: var(--ink-tertiary); font-size: var(--meta); line-height: var(--leading-18); }
 .plan-save-status button { min-height: var(--control-height); padding-inline: var(--space-2); font-size: var(--meta); }
+.plan-save-status.tone-critical { color: var(--critical); }
+.plan-save-status.tone-critical button { color: var(--critical); }
 
 /* Inline edit and add forms retain row action, current value, and agent proposal context above compact fields. */
 .plan-row[data-editing="true"], .plan-row--form { background: var(--surface-quiet); padding-block: var(--space-4); }
-.plan-row[data-editing="true"] .plan-action { background: var(--surface); border: var(--stroke) solid var(--rule); }
 .plan-form { display: grid; gap: var(--space-3); }
 .plan-form-head { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: var(--space-1) var(--space-3); }
 .plan-form-head .plan-subline { margin-top: 0; }
 .plan-form-heading { font-size: var(--table); line-height: var(--leading-20); font-weight: var(--weight-strong); color: var(--ink); }
-.plan-form-reference { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, var(--field-width)), 1fr)); gap: var(--space-2) var(--space-4); padding: var(--space-2) var(--space-3); background: var(--surface); border: var(--stroke) solid var(--rule); border-radius: var(--radius-control); }
-.plan-form-reference dt { font-size: var(--keyboard-text); line-height: var(--leading-18); color: var(--ink-tertiary); }
-.plan-form-reference dd { font-size: var(--text-14); line-height: var(--leading-20); color: var(--ink-secondary); }
+/* Reference values stand above the fields as plain definition rows, side by side when both are short. */
+.plan-form-reference { display: grid; gap: var(--space-2); margin: 0; padding-bottom: var(--space-3); border-bottom: var(--stroke) solid var(--rule-strong); }
+.plan-form-reference--paired { grid-template-columns: repeat(2, minmax(0, 1fr)); column-gap: var(--space-4); }
+.plan-form-reference > div { display: grid; align-content: start; gap: var(--text-gap); }
+.plan-form-reference--paired > div + div { padding-inline-start: var(--space-4); border-inline-start: var(--stroke) solid var(--rule-strong); }
+.plan-form-reference dt { font-size: var(--meta); line-height: var(--leading-18); color: var(--ink-tertiary); }
+.plan-form-reference dd { margin: 0; font-size: var(--text-14); line-height: var(--leading-20); color: var(--ink-secondary); }
 .plan-form-fields { display: grid; gap: var(--gap-10); }
 .plan-field { display: grid; gap: var(--space-1); }
 .plan-field-label { font-size: var(--meta); line-height: var(--leading-18); font-weight: var(--weight-medium); color: var(--ink-secondary); }
 .plan-field :is(input, textarea) { min-height: var(--control-height); font-size: var(--table); line-height: var(--leading-22); }
 .plan-form-buttons { display: flex; flex-wrap: wrap; gap: var(--space-2); align-items: center; }
-.plan-form-buttons .plan-restore, .plan-form-buttons .plan-delete { margin-inline-start: auto; }
-.plan-form-buttons .plan-delete { color: var(--critical); }
+.plan-form-buttons .plan-restore { margin-inline-start: auto; }
+/* A commit button that waits for words is a disabled outline, not a grey fill. */
+.plan-form-buttons .primary:disabled { background: transparent; border-color: var(--rule-strong); color: var(--ink-tertiary); }
 
 /* Keep the floating Feedback button clear of open plan forms and narrow-viewport row controls. */
 body:has(.plan-form) personal-app-feedback { display: none; }
@@ -506,11 +520,16 @@ body:has(.plan-form) personal-app-feedback { display: none; }
 
 @media (max-width: 640px) {
   .plan-target strong { font-size: var(--table); line-height: var(--leading-20); }
-  .plan-controls { margin-block: calc(-1 * var(--space-2)); }
-  .plan-edit { min-width: var(--touch-height); justify-content: center; }
-  .plan-include, .plan-edit, .plan-add, .plan-save-status button, .plan-form-buttons button { min-height: var(--touch-height); }
+  /* The title has the first line beside the 44 px controls, which stay centred on it; the metadata line below takes the full width. */
+  .plan-target { grid-template-areas: "title controls" "subline subline"; }
+  .plan-controls { margin-block: calc((var(--leading-20) - var(--touch-height)) / 2); }
+  .plan-edit, .plan-remove { min-width: var(--touch-height); justify-content: center; }
+  .plan-include, .plan-edit, .plan-remove, .plan-add, .plan-save-status button, .plan-form-buttons button { min-height: var(--touch-height); }
+  .plan-save-status { flex-basis: 100%; margin-inline-start: 0; }
+  .plan-form-buttons :is(.quiet, .plan-restore) { padding-inline: var(--space-2); }
+  .plan-form-buttons .plan-restore { font-size: var(--text-14); }
   .plan-states { grid-template-columns: minmax(0, 1fr); gap: var(--space-1); margin-top: var(--space-2); }
-  .plan-states > div { display: grid; grid-template-columns: var(--plan-label-width) minmax(0, 1fr); column-gap: var(--space-3); align-items: baseline; }
+  .plan-states > div, .plan-states > :only-child, .plan-effect, .plan-note { display: grid; grid-template-columns: var(--plan-label-width) minmax(0, 1fr); column-gap: var(--space-2); align-items: baseline; }
   .plan-states > div + div { padding-inline-start: 0; border-inline-start: 0; }
   .plan-states dd { margin-top: 0; }
 }

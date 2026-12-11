@@ -9,10 +9,14 @@
   if (!connection || !controls) return;
   const {make, request} = controls;
   const ACTIONS = {add: "Add", modify: "Modify", replace: "Replace", remove: "Remove", unchanged: "Unchanged"};
+  const SYMBOLS = {add: "+", modify: "~", replace: "−/+", remove: "−", unchanged: "="};
+  const PAIRED_LIMIT = 28;            // reference values this short stand side by side in an edit form
 
   let record = connection.record || {revision: 0, plans: {}};
   let edits = structuredClone(record.plans || {});
   let saving = null, queued = false, conflict = false, failed = "";
+  let removal = null;                  // {plan, change, position}: the added change last removed, until the next edit
+  const openDetails = new Set();       // skipped rows whose details the user opened, as "location:index"
 
   function stateText(row, label) {
     const term = [...row.querySelectorAll(".plan-states dt")].find(dt => dt.textContent === label);
@@ -30,7 +34,7 @@
   }
 
   // Read the server-rendered plans once and upgrade each into a framed review ledger.
-  const plans = [...document.querySelectorAll(".plan-diff[data-plan]")].map(element => {
+  const plans = [...document.querySelectorAll(".plan-diff[data-plan]")].map((element, position) => {
     const list = element.querySelector(":scope > .plan-rows");
     const rows = [...(list?.querySelectorAll(":scope > li[data-row]") || [])].map(row => ({
       element: row,
@@ -52,7 +56,7 @@
     list.before(ledger);
     ledger.append(bar, list, footer);
     footer.append(status);
-    return {element, location: element.dataset.plan, ledger, bar, list, footer, status, rows};
+    return {element, position, location: element.dataset.plan, ledger, bar, list, footer, status, rows};
   });
   if (!plans.length) return;
 
@@ -80,6 +84,26 @@
   const rowEdit = (location, index) => edits[location]?.rows?.[index] || {};
   const newIdentifier = () => Math.random().toString(36).slice(2, 10);
   const plural = (count, singular, pluralWord = singular + "s") => `${count} ${count === 1 ? singular : pluralWord}`;
+
+  // The response buttons of this item that carry the edits, named as its response panel names them. The edits are
+  // stored with that response whether or not a conversation is linked, so the names hold either way.
+  function sendingButtons() {
+    const item = configuration.delivery ? {...configuration.delivery, kind: "delivery"} : configuration.item;
+    if (!item || !controls.responseTarget) return "Approve, Done or Reply";
+    const target = controls.responseTarget(item);
+    const primary = item.asks ? (target.choices.length ? "Approve" : target.needs.length ? "Done" : null) : null;
+    return primary ? `${primary} or Reply` : "Reply";
+  }
+  const savedCaption = `Saved · Sent with your next ${sendingButtons()}`;
+
+  // The action word in neutral ink, its symbol in a fixed-width slot so the words line up from row to row.
+  function actionWord(action) {
+    const word = make("span", null, "plan-action");
+    const symbol = make("span", SYMBOLS[action] || "", "plan-action-symbol");
+    symbol.setAttribute("aria-hidden", "true");
+    word.append(symbol, ACTIONS[action] || action);
+    return word;
+  }
 
   function prune() {
     for (const [location, edit] of Object.entries(edits)) {
@@ -124,6 +148,7 @@
       connection.summary = result.summary;
       conflict = false;
       failed = "";
+      removal = null;
       drawAll();
     } catch (error) {
       failed = error.message;
@@ -208,13 +233,40 @@
     return effect;
   }
 
+  function buildStates(row, edit) {
+    const hasProposedEdit = "proposed" in edit;
+    const showCurrent = row.current !== null;
+    const showProposed = hasProposedEdit || row.proposed !== null;
+    if (!showCurrent && !showProposed) return null;
+    const states = make("dl", null, "plan-states");
+    if (showCurrent) {
+      const pair = make("div", null, "plan-state-current");
+      pair.append(make("dt", "Current"), make("dd", row.current));
+      states.append(pair);
+    }
+    if (showProposed) {
+      const pair = make("div", null, "plan-state-proposed");
+      pair.append(make("dt", hasProposedEdit ? "Your proposal" : "Proposed"));
+      const valueNode = make("dd");
+      const activeValue = (hasProposedEdit ? edit.proposed : row.proposed) || "—";
+      valueNode.append(make("span", activeValue, "plan-state-value"));
+      if (hasProposedEdit && row.proposed) {
+        const original = make("span", "Agent proposed ", "plan-original");
+        original.append(make("s", row.proposed));
+        valueNode.append(original);
+      }
+      pair.append(valueNode);
+      states.append(pair);
+    }
+    return states;
+  }
+
   function drawRow(plan, row) {
     const edit = rowEdit(plan.location, row.index);
     const included = edit.included !== false;
     const hasTargetEdit = "target" in edit;
-    const hasProposedEdit = "proposed" in edit;
-    const amended = hasTargetEdit || hasProposedEdit;
-    const quietUnchanged = row.action === "unchanged" && !amended;
+    const amended = hasTargetEdit || "proposed" in edit;
+    const key = `${plan.location}:${row.index}`;
 
     const element = make("li", null, "plan-row");
     element.dataset.row = row.index;
@@ -222,81 +274,82 @@
     element.dataset.included = String(included);
     element.dataset.edited = String(amended);
 
+    // The title line, the metadata line beneath it, and the controls at the right of the title line.
     const header = make("div", null, "plan-target");
-    const titleGroup = make("div", null, "plan-title-group");
     const titleLine = make("div", null, "plan-title-line");
     const currentTarget = edit.target ?? row.target;
     titleLine.append(make("strong", currentTarget));
     if (hasTargetEdit) titleLine.append(make("span", `Was ${row.target}`, "plan-was"));
 
     const subline = make("div", null, "plan-subline");
-    subline.append(make("span", ACTIONS[row.action] || row.action, "plan-action"));
+    subline.append(actionWord(row.action));
     if (row.context) subline.append(make("span", row.context, "plan-context"));
     if (amended) subline.append(make("span", "Edited", "plan-mark plan-mark--edited"));
     if (!included && !connection.editable) subline.append(make("span", "Skipped", "plan-mark plan-mark--skipped"));
-    titleGroup.append(titleLine, subline);
-    header.append(titleGroup);
+    header.append(titleLine, subline);
 
     if (connection.editable) {
       const controlStrip = make("div", null, "plan-controls");
-      const toggle = make("label", null, "plan-include");
-      const checkbox = make("input");
-      checkbox.type = "checkbox";
-      checkbox.checked = included;
-      const actionVerb = quietUnchanged ? "Keep" : "Include";
-      checkbox.setAttribute("aria-label", `${actionVerb} ${currentTarget}`);
-      checkbox.onchange = () => {
-        const next = planEdit(plan.location).rows[row.index] ||= {};
-        if (checkbox.checked) delete next.included;
-        else next.included = false;
-        redrawRow(plan, row);
-        save(plan);
-      };
-      const toggleText = !included ? "Skipped" : quietUnchanged ? "Keep" : "Include";
-      toggle.append(checkbox, make("span", toggleText, "plan-include-label"));
+      // An unchanged row proposes nothing to include. A skip that an earlier page saved on one stays reversible.
+      if (row.action !== "unchanged" || !included) {
+        const toggle = make("label", null, "plan-include");
+        const checkbox = make("input");
+        checkbox.type = "checkbox";
+        checkbox.checked = included;
+        checkbox.setAttribute("aria-label", `Include ${currentTarget}`);
+        checkbox.onchange = () => {
+          const next = planEdit(plan.location).rows[row.index] ||= {};
+          if (checkbox.checked) delete next.included;
+          else next.included = false;
+          removal = null;
+          redrawRow(plan, row);
+          save(plan);
+        };
+        toggle.append(checkbox, make("span", included ? "Include" : "Skipped", "plan-include-label"));
+        controlStrip.append(toggle);
+      }
 
       const editButton = make("button", "Edit", "quiet plan-edit");
       editButton.type = "button";
       editButton.setAttribute("aria-label", `Edit ${currentTarget}`);
       editButton.onclick = () => openRowForm(plan, row);
 
-      controlStrip.append(toggle, editButton);
+      controlStrip.append(editButton);
       header.append(controlStrip);
     }
 
     element.append(header);
 
-    // Skipped items collapse secondary diff details so active proposals hold visual priority; user notes remain visible.
+    const states = buildStates(row, edit);
+    const effect = row.effect ? buildEffectLine(row.effect, amended) : null;
     if (included) {
-      const showCurrent = row.current !== null;
-      const showProposed = hasProposedEdit || row.proposed !== null;
-      if (showCurrent || showProposed) {
-        const states = make("dl", null, "plan-states");
-        if (showCurrent) {
-          const pair = make("div", null, "plan-state-current");
-          pair.append(make("dt", "Current"), make("dd", row.current));
-          states.append(pair);
-        }
-        if (showProposed) {
-          const pair = make("div", null, "plan-state-proposed");
-          pair.append(make("dt", hasProposedEdit ? "Your proposal" : "Proposed"));
-          const valueNode = make("dd");
-          const activeValue = (hasProposedEdit ? edit.proposed : row.proposed) || "—";
-          valueNode.append(make("span", activeValue, "plan-state-value"));
-          if (hasProposedEdit && row.proposed) {
-            const original = make("span", "Agent proposed ", "plan-original");
-            original.append(make("s", row.proposed));
-            valueNode.append(original);
-          }
-          pair.append(valueNode);
-          states.append(pair);
-        }
-        element.append(states);
+      if (states) element.append(states);
+      if (edit.note) element.append(buildNoteLine(edit.note));
+      if (effect) element.append(effect);
+    } else {
+      // A skipped row stays one compact line. Details opens its Current and Effect in place without changing inclusion.
+      if (states || effect) {
+        const region = make("div", null, "plan-details");
+        region.id = `plan-details-${plan.position}-${row.index}`;
+        region.append(...[states, effect].filter(Boolean));
+        const open = openDetails.has(key);
+        region.hidden = !open;
+        const toggle = make("button", "Details", "quiet plan-details-toggle");
+        toggle.type = "button";
+        toggle.setAttribute("aria-expanded", String(open));
+        toggle.setAttribute("aria-controls", region.id);
+        toggle.append(controls.createChevron());
+        toggle.onclick = () => {
+          const opening = region.hidden;
+          region.hidden = !opening;
+          toggle.setAttribute("aria-expanded", String(opening));
+          if (opening) openDetails.add(key);
+          else openDetails.delete(key);
+        };
+        subline.append(toggle);
+        element.append(region);
       }
       if (edit.note) element.append(buildNoteLine(edit.note));
-      if (row.effect) element.append(buildEffectLine(row.effect, amended));
-    } else if (edit.note) {
-      element.append(buildNoteLine(edit.note));
     }
 
     row.element.replaceWith(element);
@@ -307,23 +360,37 @@
     const element = make("li", null, "plan-row plan-row--yours");
     element.dataset.included = "true";
     element.dataset.edited = "true";
+    element.dataset.added = change.id;
 
     const header = make("div", null, "plan-target");
-    const titleGroup = make("div", null, "plan-title-group");
     const titleLine = make("div", null, "plan-title-line");
     titleLine.append(make("strong", change.target));
     const subline = make("div", null, "plan-subline");
-    subline.append(make("span", ACTIONS.add, "plan-action"), make("span", "Added by you", "plan-mark plan-mark--yours"));
-    titleGroup.append(titleLine, subline);
-    header.append(titleGroup);
+    subline.append(actionWord("add"), make("span", "Added by you", "plan-mark plan-mark--yours"));
+    header.append(titleLine, subline);
 
     if (connection.editable) {
       const controlStrip = make("div", null, "plan-controls");
+      // One tap removes a change the user added; Undo in the footer brings it back.
+      const removeButton = make("button", "Remove", "quiet plan-remove");
+      removeButton.type = "button";
+      removeButton.setAttribute("aria-label", `Remove ${change.target}`);
+      removeButton.onclick = () => {
+        const edit = planEdit(plan.location);
+        const position = edit.added.findIndex(entry => entry.id === change.id);
+        if (position < 0) return;
+        edit.added.splice(position, 1);
+        removal = {plan, change, position};
+        drawPlan(plan);
+        drawStatus();
+        plan.footer.querySelector(".plan-add")?.focus();
+        save(plan);
+      };
       const editButton = make("button", "Edit", "quiet plan-edit");
       editButton.type = "button";
       editButton.setAttribute("aria-label", `Edit ${change.target}`);
       editButton.onclick = () => openAddedForm(plan, element, change);
-      controlStrip.append(editButton);
+      controlStrip.append(removeButton, editButton);
       header.append(controlStrip);
     }
 
@@ -370,13 +437,14 @@
   function redrawRow(plan, row) {
     const focused = document.activeElement?.closest?.(".plan-row") === row.element;
     drawPlan(plan);
-    if (focused) row.element.querySelector("input[type=checkbox]")?.focus();
+    if (focused) (row.element.querySelector("input[type=checkbox]") || row.element.querySelector(".plan-edit"))?.focus();
   }
 
   function drawStatus(working = "") {
     for (const plan of plans) {
       const statusNode = plan.status;
       statusNode.replaceChildren();
+      statusNode.classList.remove("tone-critical");
       const planHasEdits = Boolean(edits[plan.location]);
       const isTarget = plan === activePlan;
 
@@ -404,12 +472,15 @@
         continue;
       }
       if (isTarget && failed) {
+        // The edits stay on the page; Try again sends them once more.
         statusNode.hidden = false;
-        statusNode.append(make("span", `${failed} `, "tone-critical"));
+        statusNode.classList.add("tone-critical");
+        const words = make("span", "Not saved ·");
+        words.title = failed;
         const retryButton = make("button", "Try again", "quiet");
         retryButton.type = "button";
         retryButton.onclick = () => save(plan);
-        statusNode.append(retryButton);
+        statusNode.append(words, retryButton);
         continue;
       }
       if (isTarget && working) {
@@ -417,8 +488,26 @@
         statusNode.textContent = working;
         continue;
       }
+      if (removal?.plan === plan) {
+        statusNode.hidden = false;
+        statusNode.append(make("span", `Removed “${removal.change.target}” ·`));
+        const undoButton = make("button", "Undo", "quiet plan-undo");
+        undoButton.type = "button";
+        undoButton.onclick = () => {
+          const {change, position} = removal;
+          const edit = planEdit(plan.location);
+          edit.added.splice(Math.min(position, edit.added.length), 0, change);
+          removal = null;
+          drawPlan(plan);
+          drawStatus();
+          plan.list.querySelector(`[data-added="${change.id}"] .plan-edit`)?.focus();
+          save(plan);
+        };
+        statusNode.append(undoButton);
+        continue;
+      }
       statusNode.hidden = !planHasEdits;
-      statusNode.textContent = planHasEdits ? "Saved · Sent when you respond" : "";
+      statusNode.textContent = planHasEdits ? savedCaption : "";
     }
   }
 
@@ -471,6 +560,9 @@
 
     if (referencePairs.length) {
       const reference = make("dl", null, "plan-form-reference");
+      if (referencePairs.length === 2 && referencePairs.every(([, value]) => value.length <= PAIRED_LIMIT)) {
+        reference.classList.add("plan-form-reference--paired");
+      }
       for (const [term, definition] of referencePairs) {
         const cell = make("div");
         cell.append(make("dt", term), make("dd", definition));
@@ -513,7 +605,7 @@
     const note = createField("Note for the agent", edit.note, {multiline: true, placeholder: "Optional"});
     fields.push(note);
 
-    const metaNodes = [make("span", ACTIONS[row.action] || row.action, "plan-action")];
+    const metaNodes = [actionWord(row.action)];
     if (row.context) metaNodes.push(make("span", row.context, "plan-context"));
 
     const referencePairs = [];
@@ -539,6 +631,7 @@
           delete next.target;
           delete next.proposed;
           delete next.note;
+          removal = null;
           close();
           save(plan);
         },
@@ -574,6 +667,7 @@
       const words = note.input.value.trim();
       if (words) next.note = words;
       else delete next.note;
+      removal = null;
       close();
       save(plan);
     };
@@ -586,60 +680,49 @@
   function openAddedForm(plan, existingElement, change) {
     plan.list.querySelectorAll(":scope > .plan-row--form").forEach(node => node.remove());
     const target = createField("Target", change?.target, {required: true, placeholder: "What changes"});
-    const proposed = createField("Proposed", change?.proposed, {multiline: true, placeholder: "New value or rule"});
+    const proposed = createField("Proposed", change?.proposed, {multiline: true, required: true, placeholder: "New value or rule"});
     const note = createField("Note for the agent", change?.note, {multiline: true, placeholder: "Optional"});
     const holder = existingElement || make("li", null, "plan-row plan-row--form");
 
     const close = () => {
       drawPlan(plan);
       drawStatus();
-      (existingElement ? null : plan.footer.querySelector(".plan-add"))?.focus();
+      (change
+        ? plan.list.querySelector(`[data-added="${change.id}"] .plan-edit`)
+        : plan.footer.querySelector(".plan-add"))?.focus();
     };
-
-    const buttons = [
-      {label: change ? "Done" : "Add", className: "primary", submit: true},
-      {label: "Cancel", className: "quiet", handler: close},
-    ];
-    if (change) {
-      buttons.push({
-        label: "Remove",
-        className: "quiet plan-delete",
-        handler: () => {
-          const edit = planEdit(plan.location);
-          edit.added = edit.added.filter(entry => entry.id !== change.id);
-          close();
-          save(plan);
-        },
-      });
-    }
 
     const formElement = createForm({
       heading: change ? "Edit your change" : "Add a change",
       fields: [target, proposed, note],
-      buttons,
+      buttons: [
+        {label: change ? "Done" : "Add", className: "primary", submit: true},
+        {label: "Cancel", className: "quiet", handler: close},
+      ],
       onCancel: close,
     });
 
-    target.input.addEventListener("input", () => target.input.setCustomValidity(""));
+    // Nothing is saved until Add, and Add waits until the change has a target and a proposed state.
+    const commitButton = formElement.querySelector("button[type=submit]");
+    const complete = () => Boolean(target.input.value.trim() && proposed.input.value.trim());
+    const sync = () => { commitButton.disabled = !complete(); };
+    target.input.addEventListener("input", sync);
+    proposed.input.addEventListener("input", sync);
+    sync();
+
     formElement.onsubmit = event => {
       event.preventDefault();
-      const value = target.input.value.trim();
-      if (!value) {
-        target.input.setCustomValidity("Enter what changes.");
-        target.input.reportValidity();
-        return;
-      }
-      const entry = {id: change?.id || newIdentifier(), target: value};
-      if (proposed.input.value.trim()) entry.proposed = proposed.input.value.trim();
+      if (!complete()) return;
+      const entry = {id: change?.id || newIdentifier(), target: target.input.value.trim(), proposed: proposed.input.value.trim()};
       if (note.input.value.trim()) entry.note = note.input.value.trim();
       const edit = planEdit(plan.location);
       edit.added = change
         ? edit.added.map(existing => existing.id === change.id ? entry : existing)
         : [...edit.added, entry];
+      removal = null;
       drawPlan(plan);
       drawStatus();
-      const rows = plan.list.querySelectorAll(":scope > .plan-row--yours");
-      [...rows].find(row => row.querySelector("strong")?.textContent === entry.target)?.querySelector(".plan-edit")?.focus();
+      plan.list.querySelector(`[data-added="${entry.id}"] .plan-edit`)?.focus();
       save(plan);
     };
 

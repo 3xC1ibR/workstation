@@ -118,8 +118,8 @@
   --sheet-title: 26px; --sheet-title-leading: 32px; --ask-title: 22px; --ask-title-leading: 28px;
   --queue-select: 184px; --search-rest: 128px; --register-wide: 1.7; --phone-chrome: 112px; --desk-chrome: 132px;
   --ink-disabled: 45%;
-  --plan-label-width: 100px; --plan-check-size: 15px; --plan-row-inset: 16px; --plan-action-pad: 6px; --plan-action-vpad: 1px;
+  --plan-label-width: 100px; --plan-check-size: 15px; --plan-row-inset: 16px; --plan-symbol-width: 24px;
 }
 @media (max-width: 640px) {
-  :root { --sheet-inset: 20px; --sheet-inset-top: 20px; --sheet-radius: 16px; --control-frame: 36px; --sheet-title: 23px; --sheet-title-leading: 29px; --ask-title: 20px; --ask-title-leading: 26px; --icon-button: 44px; --tab-height: 44px; --plan-label-width: 88px; --plan-row-inset: 14px; }
+  :root { --sheet-inset: 20px; --sheet-inset-top: 20px; --sheet-radius: 16px; --control-frame: 36px; --sheet-title: 23px; --sheet-title-leading: 29px; --ask-title: 20px; --ask-title-leading: 26px; --icon-button: 44px; --tab-height: 44px; --plan-label-width: 60px; --plan-row-inset: 14px; }
 }
