@@ -140,6 +140,15 @@ Never use recurring `agent-coord schedule` (`schedule_prompt`) polling loops to 
 - clean up worktree directories when done; create them under the repository's own `.worktrees/`, never at the top level of `/opt/projects`. 
 - deploy your changes through CI/CD, generally github. If a ci/cd deployment path does not exist or otherwise does not work, fix it yourself or delegate to an app agent. 
 
+# Application failure logging
+
+Every application we build (web, desktop, mobile, CLI, or service) must record failures durably rather than leaving them only in transient UI banners or ephemeral console output:
+
+- Persist unhandled exceptions, failed requests or background jobs, and user-facing error states (banners, toasts, alerts) to an inspectable failure log or ledger, so an agent can diagnose and triage defects directly without the user having to notice, screenshot, or report them.
+- Include the timestamp, surface or route, operation, error message or status, and diagnostic context. Deduplicate repeated identical failures or bound retention so a fault loop cannot exhaust disk, and never log credentials or secret values.
+- Keep failure logs in durable runtime storage outside the repository (`~/.local/state/<name>/` for local and personal applications; durable server storage or structured application logs for deployed services).
+- Do not wire every application's failure log to wake an agent automatically unless requested; durable, queryable failure logging is the default requirement.
+
 # Personal applications
 
 A personal application is a tool the user keeps using, in `/opt/projects/apps/<name>/`.
