@@ -53,7 +53,7 @@ def main():
         body = arguments.document.read_text(encoding="utf-8") if arguments.document else None
     except (ValueError, KeyError, OSError) as error:
         parser.error(str(error))
-    blocking, advisory = check_delivery_gates(document, body=body)
+    blocking, advisory = check_delivery_gates(document, body=body, attachments=[path.name for path in arguments.attach])
     if arguments.check:
         _print_checks(blocking, advisory, forced=False)
         if not blocking and not advisory:

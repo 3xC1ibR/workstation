@@ -484,6 +484,9 @@ Preferences opens from the review header. Active instructions are editable in pl
 
 ## Decision record
 
+- 2026-12-11: **Brief posture (`posture: "brief"`), expandable interactive frames, and shared-thread ask isolation.**
+  Operation status reports put tasks, change plans and decisions above narrative for already-running efforts the owner knows; applying that layout to an unfamiliar subject (a fellowship application) produced controls without context, three competing ask surfaces on one page, three Triage cards, 24 unrelated closed asks inherited from a standing agent's thread, dead local `/opt/projects/...` paths on phones, and a 3D canvas collapsed to 120 px with no way to open or expand it. Reports and deliveries now accept `posture: "brief"` (`build_status.py --brief`), which renders overview and clickable `links` first, full unfolded written context and options next, any supplementary interactive view, and a single decision block at the end without folding prose behind **Written report**. Every embedded interactive document renders a quiet toolbar (`Expand` / `Collapse` to `--embedded-application-height` and `Open full screen ↗` in a sandboxed tab), and full-viewport fixed/canvas drawings no longer shrink the frame to 120 px. `link_asks()` and `for_operation()` exclude conversations shared across multiple distinct items unless the ask explicitly links the item or matches `decisions[].ask`, and open asks already named on a decision mount beside that decision instead of repeating under **Related asks**.
+
 - 2026-12-10: **A response reaches the agent before it is recorded.** On
   2026-12-10 an approval was recorded and its card closed, then the message
   failed and the agent never heard. Approve, Done and Reply are now sent first

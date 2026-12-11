@@ -566,7 +566,8 @@
     const titleLink = make("a", active.title);
     titleLink.href = itemHref(active);
     titleEl.append(titleLink);
-    const inspectBtn = make("button", triageSplitOpen ? "Hide full report" : (active.interactive ? "Interactive & full report" : "Full report"), "secondary inspect-toggle");
+    const fullLabel = active.posture === "brief" ? "Full brief" : "Full report";
+    const inspectBtn = make("button", triageSplitOpen ? `Hide ${fullLabel.toLowerCase()}` : (active.interactive ? `Interactive & ${fullLabel.toLowerCase()}` : fullLabel), "secondary inspect-toggle");
     inspectBtn.type = "button";
     if (!triageSplitOpen) {
       const arrow = make("span", "↗", "inspect-arrow"), key = make("kbd", "i");

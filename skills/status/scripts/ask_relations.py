@@ -3,7 +3,7 @@ from collections import defaultdict
 import re
 from urllib.parse import urlsplit
 
-from ribbon_field_asks import shared_workspaces
+from ribbon_field_asks import shared_threads, shared_workspaces
 
 # Consume the whole address, including an external hostname, before considering a local path.
 ADDRESS = re.compile(r"""(?:https?://|(?<![\w/])/)[^\s<>"'()\[\]]+""")
@@ -24,12 +24,16 @@ def item_route(address, addresses):
 
 
 def link_asks(asks, operations, deliveries, addresses):
-    """Index every retained version; return explicit references first, then related threads or workspace."""
+    """Index every retained version; return explicit references first, then dedicated threads or exclusive workspace."""
+    all_items = [*operations, *deliveries]
     aliases, titles, workspaces = {}, {}, {}
     threads = defaultdict(list)
+    explicit_by_ask = defaultdict(list)
     shared = shared_workspaces(operations)
-    for item in [*operations, *deliveries]:
-        if "series" in item:
+    shared_conversations = shared_threads(operations)
+    for item in all_items:
+        is_delivery = "series" in item
+        if is_delivery:
             route = "/deliveries/" + item["series"]
             versions_path = "/deliveries/"
         else:
@@ -40,10 +44,15 @@ def link_asks(asks, operations, deliveries, addresses):
                 workspaces[workspace] = route
         titles[route] = item["title"]
         aliases[route] = route
+        for ask_number in item.get("explicit_asks") or ():
+            cleaned = str(ask_number).strip().lstrip("#")
+            if cleaned:
+                explicit_by_ask[cleaned].append(route)
         for version in item["versions"]:
             aliases[versions_path + version["id"]] = route
         for thread in item["threads"]:
-            threads[thread].append(route)
+            if is_delivery or thread not in shared_conversations:
+                threads[thread].append(route)
 
     result = []
     for ask in asks:
@@ -55,6 +64,8 @@ def link_asks(asks, operations, deliveries, addresses):
                 if route:
                     references[address] = aliases.get(route)
         routes = dict.fromkeys(route for route in references.values() if route)
+        if ask.get("id") is not None:
+            routes.update(dict.fromkeys(explicit_by_ask.get(str(ask["id"]).strip().lstrip("#"), ())))
         for thread in (ask.get("session_id"), ask.get("thread_id")):
             routes.update(dict.fromkeys(threads.get(thread, ())))
         if not routes and not references and ask.get("cwd") in workspaces:

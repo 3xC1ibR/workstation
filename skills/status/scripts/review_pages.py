@@ -175,7 +175,12 @@ def interactive_section(interactive, source, title, public_item, noun):
     `public_item` is this item's page there, when a public address is configured.
     """
     if source:
-        content = embedded_frame(source, "Interactive document: " + title)
+        toolbar = (f'<div class="embedded-toolbar"><span class="embedded-label">Interactive view</span>'
+                   f'<span class="embedded-controls">'
+                   f'<button type="button" class="quiet embedded-expand" aria-expanded="false">Expand</button>'
+                   f'<a class="quiet-link embedded-open" href="{escape(source)}" target="_blank" rel="noreferrer noopener">Open full screen ↗</a>'
+                   f'</span></div>')
+        content = toolbar + embedded_frame(source, "Interactive document: " + title)
     else:
         link = f' <a href="{escape(public_item)}">Open this {noun} there</a>' if public_item else ""
         content = (f'<p class="note">This {noun} has an interactive document at <code>{escape(interactive["address"])}</code>, '
@@ -344,19 +349,21 @@ def delivery_page(addresses, delivery, body, embedded="", public_url=None, *, sh
         header_parts.append(f'<span><span class="tone-attention">Due {moment_tag(delivery["deadline"])}</span></span>')
     jump = '<a class="decision-jump" href="#delivery-decision">Decision ↓</a>' if (decision or delivery.get("recommended_default")) else ""
     written = f'<section class="document">{markdown_text.render(body, delivery_resolver(addresses, delivery))}</section>' if body else ""
+    response_panel = (f'<section id="delivery-decision" class="response-panel" aria-label="Your response">{question}{decision_meta}{recommendation}'
+                      f'<p class="response-version note" hidden></p>'
+                      f'<div id="delivery-response"><noscript><p class="note">Enable JavaScript to respond to this delivery.</p></noscript></div>'
+                      f'<div id="delivery-proposal"></div></section>')
+    is_brief = delivery.get("posture") == "brief"
+    body_flow = (surprisal_html + written + embedded + ask_links + response_panel) if is_brief else (
+        ask_links + response_panel + surprisal_html + embedded + (written_report(written) if embedded else written)
+    )
     content = (
         f'{navigation}'
-        f'<article class="sheet delivery"><header class="sheet-header"><h1>{escape(delivery["title"])}</h1>'
+        f'<article class="sheet delivery{" sheet-brief" if is_brief else ""}"><header class="sheet-header"><h1>{escape(delivery["title"])}</h1>'
         f'<p class="sheet-meta">{"".join(header_parts)}{jump}</p>'
         f'</header>'
-        f'{assessment_html}{ask_links}'
-        f'<section id="delivery-decision" class="response-panel" aria-label="Your response">{question}{decision_meta}{recommendation}'
-        f'<p class="response-version note" hidden></p>'
-        f'<div id="delivery-response"><noscript><p class="note">Enable JavaScript to respond to this delivery.</p></noscript></div>'
-        f'<div id="delivery-proposal"></div></section>'
-        + surprisal_html
-        + embedded
-        + (written_report(written) if embedded else written)
+        f'{assessment_html}'
+        + body_flow
         + (f'<section><h2 class="section-heading">{heading}</h2><ul class="link-list">{references}</ul></section>' if references else "")
         + '</article>')
     configuration = {"delivery": {key: value for key, value in delivery.items() if key not in {"document_state", "plan_diff", "plan_diffs"}}, "public_url": public_url}

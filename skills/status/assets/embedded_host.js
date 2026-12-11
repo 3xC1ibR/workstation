@@ -7,6 +7,19 @@
   const {request, measure, destination} = window.StatusControls;
   const frame = document.getElementById("embedded-document");
   if (!frame) return;
+  const container = frame.closest("section.embedded");
+  const expandButton = container?.querySelector(".embedded-expand");
+  let reportedHeight = null;
+  if (expandButton && container) {
+    expandButton.addEventListener("click", () => {
+      const expanded = container.dataset.expanded !== "true";
+      container.dataset.expanded = String(expanded);
+      expandButton.setAttribute("aria-expanded", String(expanded));
+      expandButton.textContent = expanded ? "Collapse" : "Expand";
+      if (expanded) frame.style.height = "";
+      else if (reportedHeight !== null) frame.style.height = reportedHeight + "px";
+    });
+  }
   const {kind, item, latest, public_url: publicUrl} = JSON.parse(document.getElementById("status-configuration").textContent).embedded;
   const HEIGHT_MINIMUM = 120, HEIGHT_MAXIMUM = 20000, STATE_LIMIT = 64 * 1024, CHOICE_LIMIT = 300, NOTE_LIMIT = 4000;
   const SAVE_INTERVAL = 1000, PROPOSAL_INTERVAL = 1000, OPEN_INTERVAL = 500;
@@ -43,8 +56,9 @@
 
   const handlers = {
     "status:resize": ({height}) => {
-      if (typeof height !== "number" || !Number.isFinite(height)) return;
-      frame.style.height = Math.min(HEIGHT_MAXIMUM, Math.max(HEIGHT_MINIMUM, Math.ceil(height))) + "px";
+      if (typeof height !== "number" || !Number.isFinite(height) || height <= 0) return;
+      reportedHeight = Math.min(HEIGHT_MAXIMUM, Math.max(HEIGHT_MINIMUM, Math.ceil(height)));
+      if (container?.dataset.expanded !== "true") frame.style.height = reportedHeight + "px";
     },
     "status:state:save": data => {
       if (!item || !("state" in data)) return;

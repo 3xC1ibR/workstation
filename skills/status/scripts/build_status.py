@@ -22,6 +22,7 @@ from triage_metadata import DOMAINS, IMPACT_LEVELS, METADATA_FIELDS, STRUCTURED_
 
 
 FIELDS = {
+    "links": ({"label", "location"}, set()),
     "notices": ({"title", "text"}, set()),
     "metrics": ({"label", "value"}, {"detail", "source", "observed_at", "freshness_minutes"} | METRIC_NUMBERS),
     "actions": ({"action", "owner"}, {"reason", "status", "source"}),
@@ -102,12 +103,13 @@ def escape(value):
     return html.escape("Unknown" if value is None else str(value), quote=True)
 
 
+MARKDOWN_ADDRESS = re.compile(r"\[([^\]\n]+)\]\((https?://[^\s<>\"')\]]+|agentcoord://[^\s<>\"')\]]+)\)")
 WEB_ADDRESS = re.compile(r"(https?://[^\s<>\"')\]]+)")
 NUMBERED_LINE = re.compile(r"\s*(\d{1,2}[.)])\s+(.*)\Z")
 
 
-def linked(value):
-    """Escaped text with its web addresses made into links."""
+def _linked_bare(value):
+    """Escaped text with its bare web addresses made into links."""
     parts = []
     for index, part in enumerate(WEB_ADDRESS.split(value)):
         if index % 2 == 0:
@@ -117,6 +119,20 @@ def linked(value):
         shown = escape(address).replace("/", "/<wbr>").replace(":/<wbr>/<wbr>", "://")     # a long address breaks after a slash
         parts.append(f'<a href="{escape(address)}" rel="noreferrer noopener">{shown}</a>{escape(part[len(address):])}')
     return "".join(parts)
+
+
+def linked(value):
+    """Escaped text with Markdown `[label](https://...)` and bare web addresses made into links."""
+    output = []
+    cursor = 0
+    for match in MARKDOWN_ADDRESS.finditer(value):
+        output.append(_linked_bare(value[cursor:match.start()]))
+        label, address = match.group(1), match.group(2)
+        attrs = "" if address.startswith("agentcoord://") else ' rel="noreferrer noopener"'
+        output.append(f'<a href="{escape(address)}"{attrs}>{escape(label)}</a>')
+        cursor = match.end()
+    output.append(_linked_bare(value[cursor:]))
+    return "".join(output)
 
 
 def prose(value):
@@ -210,7 +226,7 @@ def render(document, connection=None, *, page=None, previous=None):
         classes = ["" if pair or index == 0 or length <= 20 else ' class="text-column"' if length > 70 else ' class="phrase-column"'
                    for index, length in enumerate(longest)]
         heading = "".join(f'<th scope="col"{classes[index]}>{escape(column)}</th>' for index, column in enumerate(section["columns"]))
-        rows = "".join("<tr>" + "".join(f"<td{classes[index]}>{escape(cell)}</td>" for index, cell in enumerate(row)) + "</tr>" for row in section["rows"])
+        rows = "".join("<tr>" + "".join(f"<td{classes[index]}>{linked(cell)}</td>" for index, cell in enumerate(row)) + "</tr>" for row in section["rows"])
         if pair:
             return f'<div class="table-region table-region-narrow"><table class="table-pair"><thead><tr>{heading}</tr></thead><tbody>{rows}</tbody></table></div>'
         return (f'<div class="table-region" tabindex="0" role="region" aria-label="{escape(section["title"])}">'
@@ -228,6 +244,19 @@ def render(document, connection=None, *, page=None, previous=None):
         if location.startswith("agentcoord://"):
             return f'<a href="{escape(location)}">{escape(location)}</a>'
         return source_link(location)
+
+    def named_link(label, location):
+        address = urlsplit(location)
+        if location.startswith("agentcoord://"):
+            return f'<a href="{escape(location)}">{escape(label)}</a>'
+        if address.scheme in {"http", "https"} and address.netloc:
+            destination = page["resolve"](location) if page and page.get("resolve") else None
+            opening = "" if destination else ' target="_blank"'
+            return f'<a href="{escape(destination or location)}"{opening} rel="noreferrer noopener">{escape(label)}</a>'
+        destination = page["resolve"](location) if page and page.get("resolve") else None
+        if destination:
+            return f'<a href="{escape(destination)}" rel="noreferrer">{escape(label)}</a>'
+        return f'{escape(label)} <code>{escape(location)}</code>'
 
     blocks = Blocks(document, escape=escape, prose=prose, time_text=time_text, provenance=provenance, link=link,
                     generated=generated, zone=zone, previous=previous)
@@ -256,11 +285,14 @@ def render(document, connection=None, *, page=None, previous=None):
     if meta_source.get("domain") in DOMAINS:
         meta_parts.append(f'<span>{escape(DOMAINS[meta_source["domain"]])}</span>')
     meta_parts.append(f'<span>{assembled}</span>')
+    is_brief = document.get("posture") == "brief"
     if meta_source.get("deadline"):
         try:
             meta_parts.append(f'<span><span class="tone-attention">Due {escape(time_text(meta_source["deadline"], full=False))}</span></span>')
         except ValueError:
             pass
+    if is_brief and document.get("decisions"):
+        meta_parts.append('<a class="decision-jump" href="#operation-decisions">Decision ↓</a>')
     header_meta = f'<p class="sheet-meta">{"".join(meta_parts)}</p>'
     spine_doc = document.get("spine")
     stats_html = ""
@@ -283,30 +315,45 @@ def render(document, connection=None, *, page=None, previous=None):
         assessment_markup = f'<section class="spine-section assessment" aria-label="At a glance"><dl class="spine-card">{"".join(spine_rows)}</dl>{stats_html}</section>'
     else:
         assessment_markup = f'<p class="assessment text">{prose(document["summary"])}</p>{stats_html}'
+    primary_links = ""
+    if document.get("links"):
+        items = "".join(f'<li>{named_link(entry["label"], entry["location"])}</li>' for entry in document["links"])
+        primary_links = f'<nav class="primary-links" aria-label="Key links"><ul class="primary-link-list">{items}</ul></nav>'
     icon = '<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns=\'http://www.w3.org/2000/svg\' viewBox=\'0 0 32 32\'%3E%3Crect width=\'32\' height=\'32\' rx=\'7\' fill=\'%232c56c4\'/%3E%3Ccircle cx=\'16\' cy=\'16\' r=\'6\' fill=\'%23ffffff\'/%3E%3C/svg%3E">'
+    sheet_class = "sheet sheet-brief" if is_brief else "sheet"
     output = [f'<!doctype html><html lang="en"{root}><head><meta charset="utf-8">'
               f'<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">'
               f'<title>{escape(document["title"])}</title>{icon}{head}</head><body><main>',
               page["navigation"] if page else "",
-              f'<article class="sheet"><header class="sheet-header"><h1>{escape(document["title"])}</h1>{state_markup}{header_meta}</header>',
+              f'<article class="{sheet_class}"><header class="sheet-header"><h1>{escape(document["title"])}</h1>{state_markup}{header_meta}</header>',
               # The opening: what needs the reader and the assessment lead; on a wide page the measures stand beside them.
               '<div class="sheet-opening"><div class="sheet-lead">']
-    # At-a-glance Spine leads first, then actionable tasks/decisions and recent changes.
-    output.append(assessment_markup)
-    output.append(render_plan_diffs(document))
-    output.append(blocks.needs_you())
-    output.append(blocks.decisions())
-    # The served page draws the response here when the report asks something; a report with a decision draws it
-    # beside that decision instead. A report that asks nothing is read first, so its response follows the report.
     response_mount = '<section id="item-response" class="response-panel{}" aria-label="Your response" hidden></section>'
     asks_here = report_ask(document) is not None
-    output.append(response_mount.format("") if page and asks_here else "")
-    output.append(blocks.changes())
-    for notice in document.get("notices", []):
-        output.append(f'<aside class="notice"><h2>{escape(notice["title"])}</h2><p class="text">{prose(notice["text"])}</p></aside>')
-    # The operation's asks follow the current work: open asks stand as rows, closed asks fold behind one control.
-    output.append(page.get("after_current_work", "") if page else "")
-    output.append(f'<footer class="report-context">{confidence_markup}{subject}</footer>')
+    if is_brief:
+        # A brief introduces an unfamiliar subject: overview and primary links lead, then full written context and
+        # options, with the single decision placed after the reader has the facts.
+        output.append(assessment_markup)
+        output.append(primary_links)
+        output.append(blocks.changes())
+        for notice in document.get("notices", []):
+            output.append(f'<aside class="notice"><h2>{escape(notice["title"])}</h2><p class="text">{prose(notice["text"])}</p></aside>')
+    else:
+        # At-a-glance Spine leads first, then actionable tasks/decisions and recent changes.
+        output.append(assessment_markup)
+        output.append(primary_links)
+        output.append(render_plan_diffs(document))
+        output.append(blocks.needs_you())
+        output.append(blocks.decisions())
+        # The served page draws the response here when the report asks something; a report with a decision draws it
+        # beside that decision instead. A report that asks nothing is read first, so its response follows the report.
+        output.append(response_mount.format("") if page and asks_here else "")
+        output.append(blocks.changes())
+        for notice in document.get("notices", []):
+            output.append(f'<aside class="notice"><h2>{escape(notice["title"])}</h2><p class="text">{prose(notice["text"])}</p></aside>')
+        # The operation's asks follow the current work: open asks stand as rows, closed asks fold behind one control.
+        output.append(page.get("after_current_work", "") if page else "")
+        output.append(f'<footer class="report-context">{confidence_markup}{subject}</footer>')
     output.append('</div>')
     metric_details = []
     if document.get("metrics"):
@@ -359,12 +406,34 @@ def render(document, connection=None, *, page=None, previous=None):
         written.append(f'{text}{table(section)}{render_plan_diffs(section, nested=True, prefix=f"sections[{section_index}].")}{provenance(section)}')
         written.append('</details>' if section.get("collapsed") else '</section>')
     if document.get("sources"):
-        written.append('<details><summary>Sources</summary>')
-        for source in document["sources"]:
-            written.append(f'<div class="source"><p>{escape(source["label"])}</p>{source_link(source["location"])}{provenance(source)}</div>')
-        written.append('</details>')
+        if is_brief and len(document["sources"]) <= 8:
+            items = "".join(f'<li>{named_link(source["label"], source["location"])}{provenance(source)}</li>'
+                            for source in document["sources"])
+            sources_html = f'<section class="brief-sources"><h2 class="section-heading">References</h2><ul class="link-list">{items}</ul></section>'
+        else:
+            rows = "".join(f'<div class="source"><p>{escape(source["label"])}</p>{source_link(source["location"])}{provenance(source)}</div>'
+                           for source in document["sources"])
+            sources_html = f'<details><summary>Sources</summary>{rows}</details>'
+        if not is_brief:
+            written.append(sources_html)
+    else:
+        sources_html = ""
     embedded = page.get("after_responses") if page else ""
-    if embedded:
+    if is_brief:
+        # Context and options come first (never hidden behind a disclosure), then any supplementary interactive view,
+        # then the single decision/response block, then references and provenance.
+        output.extend(written + evidence + fields)
+        if embedded:
+            output.append(embedded)
+        output.append(render_plan_diffs(document))
+        output.append(blocks.needs_you())
+        output.append(blocks.decisions())
+        output.append(response_mount.format("") if page and asks_here else "")
+        output.append(page.get("after_current_work", "") if page else "")
+        if sources_html:
+            output.append(sources_html)
+        output.append(f'<footer class="report-context">{confidence_markup}{subject}</footer>')
+    elif embedded:
         folded = "\n".join(part for part in evidence + written if part)
         output.extend(fields)
         output.append(embedded)
@@ -432,6 +501,7 @@ def main():
     parser.add_argument("--thread-id", default=os.environ.get("AGENT_COORD_SESSION_ID") or os.environ.get("CODEX_THREAD_ID"))
     parser.add_argument("--operation", help="Stable operation key; later reports with the same key become new versions of one living report. "
                         "Defaults to the workspace with the agent name, then the conversation.")
+    parser.add_argument("--brief", action="store_true", help="Render and validate as a context-first Brief (explanation and options precede the single decision)")
     parser.add_argument("--no-register", action="store_true", help="Build a preview or test fixture without adding it to the inbox")
     parser.add_argument("--check", action="store_true", help="Validate and run report checks without writing HTML or registering")
     parser.add_argument("--force", action="store_true", help="Build and publish despite blocking report checks (explain why in the conversation)")
@@ -445,6 +515,8 @@ def main():
         parser.error("--interactive and --embed belong to the registered report; they have no effect with --no-register.")
     try:
         document = json.loads(args.document.read_text(encoding="utf-8"))
+        if args.brief:
+            document["posture"] = "brief"
         validate(document)
         previous = [] if args.no_register else previous_versions(
             document, workspace=args.workspace, agent=args.agent, thread_id=args.thread_id, operation=args.operation)

@@ -6,6 +6,7 @@ Editorial and structural guidance is returned as *advisory* warnings.
 """
 from __future__ import annotations
 
+from pathlib import Path
 import re
 
 from report_blocks import PLAN_SYMBOLS, document_plans
@@ -50,6 +51,22 @@ EXPLAIN_HEADING = re.compile(
 OPAQUE_SEED_REF = re.compile(r"\bSeed\s+#?\d+\b", re.IGNORECASE)
 DRAFT_DIFF_NOISE = re.compile(
     r"\b(?:from\s+(?:draft\s+)?v\d+\s+to\s+v\d+|draft\s+v\d+\s+(?:to|->|→|vs\.?)\s+v\d+|what\s+\w+\s+changed\s+from\s+(?:draft\s+)?v\d+)\b",
+    re.IGNORECASE,
+)
+SELF_AUDIT_NOTICE = re.compile(
+    r"\b(?:blind\s+refutation|cold[- ]reader|critic\s+pass|self[- ]audit"
+    r"|authoring\s+boundary|public[- ]surface\s+safety"
+    r"|0\s+(?:hits|changes)\s+(?:across\s+\d+\s+files|by\s+this\s+run)"
+    r"|safety\s+verified\s*\(0\b)",
+    re.IGNORECASE,
+)
+SUB_CENT_STAT = re.compile(r"\$0\.00\d")
+HOST_FILESYSTEM_PATH = re.compile(
+    r"^(?:~(?:/|$)|/(?:opt|Users|home|var|tmp|private|etc|Volumes)/|\.\.?/|[A-Za-z]:\\)",
+    re.IGNORECASE,
+)
+FILE_SUFFIX_PATH = re.compile(
+    r"\.(?:md|markdown|py|json|jsonl|yaml|yml|toml|txt|sh|csv|tsv|sql|sqlite3?|pdf|docx|pptx|xlsx)$",
     re.IGNORECASE,
 )
 TITLE_CASE_PHRASE = re.compile(
@@ -196,6 +213,89 @@ def _premature_options_heading(body):
     return None
 
 
+def _classify_local_path(target):
+    """Return 'host' for machine paths (/opt, /Users, ~), 'file' for bare file suffixes, or None."""
+    if not isinstance(target, str):
+        return None
+    cleaned = target.strip()
+    if not cleaned or cleaned.startswith(("http://", "https://", "agentcoord://")):
+        return None
+    base = cleaned.split("#", 1)[0].split("?", 1)[0]
+    if HOST_FILESYSTEM_PATH.search(base):
+        return "host"
+    if FILE_SUFFIX_PATH.search(base):
+        return "file"
+    return None
+
+
+def _check_report_phone_links(document, blocking, advisory, *, is_brief=False):
+    hard, soft = [], []
+    entries = (
+        [(f"links[{i}] ('{e.get('label')}')", e.get("location")) for i, e in enumerate(document.get("links", []))]
+        + [(f"sources[{i}] ('{e.get('label')}')", e.get("location")) for i, e in enumerate(document.get("sources", []))]
+        + [(f"{col}[{i}].link", e.get("link")) for col in ("decisions", "needs_you", "workstreams") for i, e in enumerate(document.get(col, []))]
+    )
+    for where, loc in entries:
+        kind = _classify_local_path(loc)
+        if kind == "host" or (kind == "file" and is_brief):
+            hard.append(f"{where} -> '{loc}'")
+        elif kind == "file":
+            soft.append(f"{where} -> '{loc}'")
+    if hard:
+        blocking.append(
+            f"unclickable local filesystem path(s) ({'; '.join(hard[:3])}{'…' if len(hard) > 3 else ''}): "
+            "local machine paths cannot open on a phone. Publish reader-worthy Markdown documents with "
+            "`publish-document` (private Tailscale `/reader` HTTPS URL) and use `https://` URLs for external pages."
+        )
+    if soft:
+        advisory.append(
+            f"non-web file path(s) ({'; '.join(soft[:3])}{'…' if len(soft) > 3 else ''}) cannot open on a phone; "
+            "prefer `publish-document` (`/reader` HTTPS URL) or an `https://` link."
+        )
+
+
+def _check_delivery_phone_links(document, blocking, advisory, *, attachments=(), is_brief=False):
+    attached = {Path(str(name)).name for name in attachments}
+    hard, soft = [], []
+    for index, entry in enumerate(document.get("links", [])):
+        target = (entry.get("target") or "").strip()
+        if not target or target.startswith(("http://", "https://", "agentcoord://")):
+            continue
+        name = Path(target.split("#", 1)[0]).name
+        if name and (name in attached or ("/" not in target and not attachments)):
+            continue
+        kind = _classify_local_path(target)
+        if kind == "host" or (kind == "file" and is_brief):
+            hard.append(f"links[{index}] ('{entry.get('label')}') -> '{target}'")
+        elif kind == "file":
+            soft.append(f"links[{index}] ('{entry.get('label')}') -> '{target}'")
+    if hard:
+        blocking.append(
+            f"unclickable local filesystem path(s) ({'; '.join(hard[:3])}{'…' if len(hard) > 3 else ''}): "
+            "attach supporting text files with `--attach`, publish Markdown via `publish-document` (`/reader` HTTPS URL), "
+            "or use `https://` URLs."
+        )
+    if soft:
+        advisory.append(
+            f"non-web file path(s) ({'; '.join(soft[:3])}{'…' if len(soft) > 3 else ''}) cannot open on a phone unless attached with `--attach`."
+        )
+
+
+def _check_editorial_discipline(document, blocking, advisory, *, is_brief=False):
+    for notice in document.get("notices", []):
+        combined = f"{notice.get('title', '')} {notice.get('text', '')}"
+        if SELF_AUDIT_NOTICE.search(combined):
+            blocking.append(
+                f"notice '{notice.get('title')}' reports internal agent verification or critic process ('no sausage-making'); "
+                "notices are reserved for real-world exceptions affecting the user."
+            )
+    for stat in document.get("stats") or []:
+        if isinstance(stat, dict) and SUB_CENT_STAT.search(str(stat.get("value") or "")):
+            msg = (f"stats '{stat.get('label')}' ('{stat.get('value')}') puts a sub-cent cost in headline figures; "
+                   "reserve headline stats for decision-shaping magnitudes.")
+            (blocking if is_brief else advisory).append(msg)
+
+
 def _report_text_fields(document):
     fields = [("summary", document["summary"])]
     spine = document.get("spine")
@@ -222,10 +322,34 @@ def _report_text_fields(document):
 
 
 def check_report_gates(document, *, operation=False):
-    """Return `(blocking, advisory)` check messages for an operation status report."""
+    """Return `(blocking, advisory)` check messages for an operation status report or brief."""
     blocking, advisory = [], []
+    is_brief = document.get("posture") == "brief"
     _check_plan_diffs(document, blocking)
     _check_title_and_spine(document, blocking, advisory)
+    _check_report_phone_links(document, blocking, advisory, is_brief=is_brief)
+    _check_editorial_discipline(document, blocking, advisory, is_brief=is_brief)
+    has_top_plans = bool(document.get("plan_diff") or document.get("plan_diffs"))
+    decisions = document.get("decisions") or []
+    needs_you = document.get("needs_you") or []
+    if is_brief:
+        if has_top_plans:
+            blocking.append("a brief introduces an unfamiliar subject and options; omit top-level plan_diffs "
+                            "(explain approaches in plain sections and ask at most one decision at the end).")
+        if decisions and needs_you:
+            blocking.append("a brief must use at most one ask block (decisions OR needs_you, never both); "
+                            "move post-decision execution steps into sections or timeline.")
+        if len(decisions) > 1:
+            blocking.append(f"a brief has {len(decisions)} decisions; ask one clear question first (such as choosing the approach) "
+                            "rather than stacking multiple decisions.")
+    elif has_top_plans and decisions and needs_you:
+        blocking.append("report combines plan_diffs, needs_you, and decisions (three competing ask surfaces on one page); "
+                        "consolidate into one decision or move future unblocked milestones from needs_you to timeline.")
+    unlinked_needs = [n for n in needs_you if isinstance(n, dict) and not n.get("ask")]
+    if any(isinstance(d, dict) and d.get("ask") for d in decisions) and len(unlinked_needs) >= 2:
+        advisory.append("decisions link Ribbon Field ask IDs while needs_you lists multiple unlinked tasks; this splits one report into "
+                        "separate Triage cards for the asks and for needs_you. Ask once on the report itself (omit redundant Ribbon Field asks) "
+                        "or move future non-blocking steps to timeline.")
     summary = document["summary"]
     summary_words = words(summary)
     if summary_words > SUMMARY_HARD_WORDS:
@@ -234,7 +358,7 @@ def check_report_gates(document, *, operation=False):
     elif summary_words > SUMMARY_WORDS:
         advisory.append(f"summary has {summary_words} words; keep it to {SUMMARY_WORDS} or fewer: where things stand, in one or two "
                         "sentences. Move the rest into blocks.")
-    if "state" not in document:
+    if "state" not in document and not is_brief:
         advisory.append("no state: add state.level (on_track, at_risk, off_track, blocked, paused, done) and a short label so the "
                         "review list shows how the operation stands.")
     prose_blocks = [("summary", summary)] + [(f"notice '{n['title']}'", n["text"]) for n in document.get("notices", [])] + \
@@ -283,15 +407,15 @@ def check_report_gates(document, *, operation=False):
         if columns and any(word in lowered for word in ("state", "status")) and any(word in lowered for word in ("owner", "agent", "lane")):
             advisory.append(f"section '{section['title']}' is a table of lanes with owners and states; use workstreams so each "
                             "state is marked.")
-    if operation and not document.get("changes"):
+    if operation and not is_brief and not document.get("changes"):
         advisory.append("no changes: say what moved since the last version, so a returning reader starts there.")
-    if not document.get("decisions") and not document.get("needs_you") and not document.get("actions"):
+    if not is_brief and not document.get("decisions") and not document.get("needs_you") and not document.get("actions"):
         advisory.append("neither decisions, needs_you, nor actions: state what happens next and who does it, or say plainly that "
                         "nothing is needed from the reader.")
     is_disk_topic = bool(DISK_MEMORY_TOPIC.search(document.get("title") or ""))
     for section in document.get("sections", []):
         stitle = (section.get("title") or "").strip()
-        if document.get("spine") and re.fullmatch(r"(?:status|why this exists|executive summary|overview|summary)", stitle, re.IGNORECASE):
+        if not is_brief and document.get("spine") and re.fullmatch(r"(?:status|why this exists|executive summary|overview|summary)", stitle, re.IGNORECASE):
             advisory.append(f"section '{stitle}' repeats the top Spine card; start sections directly with evidence, artifacts, or verification.")
         stext = _plain(section.get("text") or "")
         if not is_disk_topic and FILE_SIZE_NOISE.search(stext):
@@ -308,11 +432,14 @@ def check(document, *, operation=False):
     return blocking + advisory
 
 
-def check_delivery_gates(document, body=None):
+def check_delivery_gates(document, body=None, *, attachments=()):
     """Return `(blocking, advisory)` check messages for a proactive delivery and its Markdown document."""
     blocking, advisory = [], []
+    is_brief = document.get("posture") == "brief"
     _check_plan_diffs(document, blocking)
     _check_title_and_spine(document, blocking, advisory)
+    _check_delivery_phone_links(document, blocking, advisory, attachments=attachments, is_brief=is_brief)
+    _check_editorial_discipline(document, blocking, advisory, is_brief=is_brief)
     summary = document.get("summary", "")
     summary_words = words(summary)
     if summary_words > DELIVERY_SUMMARY_HARD_WORDS:
@@ -391,8 +518,8 @@ def check_delivery_gates(document, body=None):
     return blocking, advisory
 
 
-def check_delivery(document, body=None):
+def check_delivery(document, body=None, *, attachments=()):
     """Return all check messages (blocking + advisory) for a proactive delivery and its Markdown document."""
-    blocking, advisory = check_delivery_gates(document, body=body)
+    blocking, advisory = check_delivery_gates(document, body=body, attachments=attachments)
     return blocking + advisory
 

@@ -35,8 +35,21 @@
   }
 
   // Keep the frame as tall as the document. The root element's own box is the content height, whatever the frame's height.
+  // Full-viewport fixed/canvas drawings report zero or locked height; keep the host's default frame height for those.
   function resize(height) {
-    height = Math.ceil(typeof height === "number" ? height : document.documentElement.getBoundingClientRect().height);
+    if (typeof height !== "number") {
+      const rect = Math.ceil(document.documentElement.getBoundingClientRect().height);
+      const rootStyle = getComputedStyle(document.documentElement);
+      const bodyStyle = document.body ? getComputedStyle(document.body) : null;
+      const viewportLocked = (rootStyle.overflow === "hidden" || bodyStyle?.overflow === "hidden")
+        && Boolean(document.querySelector("canvas, svg"))
+        && rect <= window.innerHeight;
+      if (rect <= 0 || viewportLocked) return;
+      height = rect;
+    } else {
+      height = Math.ceil(height);
+      if (height <= 0) return;
+    }
     if (height !== reported) { reported = height; send({type: "status:resize", height}); }
   }
   if (window.ResizeObserver) new ResizeObserver(() => resize()).observe(document.documentElement);

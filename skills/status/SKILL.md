@@ -21,11 +21,12 @@ Publish only what the review page is for. Most work publishes nothing.
 | Work | Publish | How |
 | --- | --- | --- |
 | A small one-off task: a fix, a feature, a request | Nothing. Answer in the conversation. | - |
-| An operation: a long-running effort you own, or one with a `.status/` profile | One living operation report; each build is a new version | `build_status.py --operation <key>` |
-| The user asks for status or a report | A report for that subject | `build_status.py` |
-| Finished work nobody requested (a proactive agent's result) | One delivery in the proactive feed | `publish_delivery.py` |
+| A new external opportunity, grant/application plan, research synthesis, or pre-start proposal where the user does not yet have shared context | One context-first **Brief** (what it is + primary links → requirements & options → at most one decision) | `build_status.py --brief --operation <key>` |
+| An ongoing operation: a running effort the user already knows, or one with a `.status/` profile | One living operation report; each build is a new version | `build_status.py --operation <key>` |
+| The user asks for status or a report | A Brief (if new/unfamiliar subject) or Operation report (if active running effort) | `build_status.py` |
+| Finished work nobody requested (a proactive agent's result) | One delivery in the proactive feed (add `"posture": "brief"` when explanation must precede the decision) | `publish_delivery.py` |
 | A revision of a delivery you already published | A new version of that delivery, not a second delivery | `publish_delivery.py --key <key>` or `--replaces <id>` |
-| Something only the user can decide, do, approve, or provide | An ask in Ribbon Field, not a report; he can answer it from the review page | `agent-coord ask` |
+| Something only the user can decide, do, approve, or provide *without* a Status brief/report | An ask in Ribbon Field; he can answer it from the review page | `agent-coord ask` |
 
 When an Ask depends on a report or delivery, include its Status receipt URL in
 `agent-coord ask --link "$report_url" "Your question"`. If the user acts at a
@@ -140,16 +141,36 @@ deliveries (each row 1 crisp sentence, ≤ 20–25 words):
   the full report or `--document` with `## Status`, `## Overview`, `## Executive
   Summary`, or `## Why this exists`. Start directly at evidence, tradeoffs, or
   the interactive explorer (`--interactive`).
-- **No plumbing residue in prose**: Never cite git commit SHAs (`commit c8c8132`),
-  file byte/KB sizes (`, 166 KB)`), or bare unlinked relative paths
-  (`out/proactive-.../`). Link every artifact in `links`, `sources`, or clickable
-  Markdown links `[Label](url)`.
-- **No internal draft or reviewer narration ("no sausage-making")**: Internal
-  critic passes, cold-reader loops, and unpublished `draft v1 → v2` revisions
-  exist to improve the proposal *before* the user sees it. Show only what you
-  are proposing now, the verified facts, and the real tradeoffs—never add blocks
-  or tables explaining what an internal reviewer changed in an unpublished first
-  draft.
+- **No plumbing residue or dead local paths on phones**: Never cite git commit
+  SHAs (`commit c8c8132`), file byte/KB sizes (`, 166 KB)`), or local machine
+  filesystem paths (`/opt/projects/out/...`, `/Users/...`). Local paths cannot
+  open on a phone and are blocked by `report_checks.py`. Put primary external
+  `https://` pages in top-level `links`, and publish only the 1–3 supporting
+  Markdown files genuinely worth reading on a phone with `publish-document`
+  (private Tailscale `/reader` HTTPS URLs).
+- **No internal draft, reviewer, or prompt-grading narration ("no sausage-making")**:
+  Internal critic passes, blind refutations, cold-reader loops, PII/secret grep
+  scans, public-surface safety checks, and unpublished `draft v1 → v2` revisions
+  exist to verify the work *before* the user sees it. Never add `notices`,
+  headline `stats` (such as sub-cent `$0.0015` API run costs), or `needs_you`
+  parentheticals (`1,390-word combined cap across 13 required fields`) proving
+  you obeyed your prompt. Show only what the user needs to understand and decide.
+- **Choose Brief (`--brief` / `"posture": "brief"`) when introducing an unfamiliar subject**:
+  An ongoing operation report puts tasks and decisions at the top because the
+  user already knows the project. When the subject is new or external (e.g., a
+  fellowship, grant, vendor evaluation, or pre-start plan), use `--brief` so the
+  page reads in **context-before-commitments** order:
+  1. **Overview & primary links (`links`)**: 2–3 plain-English sentences saying
+     what the thing is, what is at stake, and clickable official URLs right under
+     the summary.
+  2. **Requirements & options (`sections`)**: Plain-English requirements and
+     2–4 concrete approaches with honest pros and cons—always unfolded, never
+     hidden behind a collapsed disclosure.
+  3. **At most one decision (`decisions`)** at the end. Never combine
+     `plan_diffs`, `needs_you`, and `decisions` on one page, and do **not** file
+     duplicate Ribbon Field asks when your Brief/Report already carries the
+     decision (answering on the Status card already delivers straight to your
+     Ribbon Field conversation and keeps Triage to a single unified card).
 
 For a proposed or completed change to a schedule, standing rule, service, architecture or budget, use a structured change plan. Give each target its own row and describe what the change means for the user. A report accepts top-level `plan_diffs`. A report section or delivery accepts `plan_diff` or `plan_diffs`. Counts are calculated from the rows. See the [report schema and example](references/report-format.md#operational-change-plans) and [delivery example](references/deliveries.md#operational-change-plans). The user can skip, edit, annotate and add rows on the latest version; his edits arrive with his next Approve, Done or Reply and as `plan_edits` in `read_responses.py` output. Follow the plan as he left it. Every `plan_diffs` row renders with interactive `Include` and `Edit` controls, so put **only** real-world execution or state changes there—never internal `v1 → v2` draft changelogs, critic notes, or informational comparisons where unchecking `Include` has no execution meaning.
 

@@ -400,9 +400,10 @@ class Blocks:
             unblocks = (f'<p class="decision-detail"><span class="decision-key">Unblocks:</span> {self.escape(item["unblocks"])}</p>'
                         if item.get("unblocks") else "")
             link = f'<p class="decision-link">{self.link(item["link"])}</p>' if item.get("link") else ""
+            ask_attr = f' data-ask-id="{self.escape(str(item["ask"]).strip().lstrip("#"))}"' if item.get("ask") else ' data-decision-item="true"'
             rows.append(
                 # A decision that names a Ribbon Field ask is answered in that ask; the page's response stands beside the others.
-                f'<li{"" if item.get("ask") else ' data-decision-item="true"'}><p class="decision-title">{self.escape(item["question"])}</p>'
+                f'<li{ask_attr}><p class="decision-title">{self.escape(item["question"])}</p>'
                 f'{meta_html}{recommendation}{why}{options_html}{assumptions_html}{if_wrong}{unblocks}{link}'
                 f'<div class="operation-decision-controls"></div></li>')
         count = f' <span class="count">{len(items)}</span>' if len(items) > 1 else ""

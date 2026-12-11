@@ -29,6 +29,12 @@ code, pre { font: .92em/var(--line) var(--mono); overflow-wrap: anywhere; }
 .subject-details summary { display: block; min-height: 0; padding: 0; color: var(--ink-tertiary); font-size: var(--meta); font-weight: 400; letter-spacing: 0; }
 .subject-details summary::after { content: none; }
 .assessment { line-height: var(--line-reading); padding: var(--space-5) 0; max-width: var(--measure); }
+.primary-links { margin: 0 0 var(--space-4); max-width: var(--measure); }
+.primary-link-list { display: flex; flex-wrap: wrap; gap: var(--space-2) var(--space-4); margin: 0; padding: var(--space-2) 0; list-style: none; border-block: var(--stroke) solid var(--rule); font-size: var(--table); font-weight: var(--weight-medium); }
+.primary-link-list a { display: inline-flex; align-items: center; min-height: var(--control-height); }
+.sheet-brief > section:first-of-type { margin-top: var(--space-5); }
+.sheet-brief .block-decisions { max-width: var(--measure); margin-top: var(--space-7); padding-top: var(--space-5); border-top: var(--stroke) solid var(--rule); }
+.sheet-brief .response-panel { max-width: var(--measure); }
 /* A notice is a paragraph with a strong first line; its place under the assessment is its emphasis. */
 .notice { margin-top: var(--space-4); max-width: var(--measure); line-height: var(--line-reading); }
 .notice h2 { font-size: var(--reading); line-height: inherit; font-weight: var(--weight-strong); letter-spacing: 0; }

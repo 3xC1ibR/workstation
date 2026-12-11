@@ -13,6 +13,7 @@ Optional `timezone` defaults to `UTC` and accepts an IANA name.
 
 | Field | Contents |
 | --- | --- |
+| `posture` | `operation` (default: controls/tasks above narrative for running efforts) or `brief` (`build_status.py --brief`: overview and `links` first, unfolded written context & options next, single decision at the end). |
 | `work_type` | `staff_work` (finished, verified, ready for yes/no or merge/deploy), `prototype` (branch/playground/demo to try), `exploratory` (audit/research/findings, optional read), or `standing` (recurring health/ops monitor; default for living operation pulses). |
 | `domain` | Fixed set: `income` (HoldCo/consulting), `infra` (Ribbon Field/Stoic/workstation), `research` (math/empirical labs), `learning` (Mandarin/study), `life` (Chicago/personal), `meta` (proactive/workflow). |
 | `impact` | `high`, `medium`, or `low`. |
@@ -24,11 +25,12 @@ Collections:
 
 | Field | Contents |
 | --- | --- |
-| `notices` | Visible, priority-ordered `{title, text}` records for material exceptions. |
+| `links` | Primary `{label, location}` records rendered as a clickable link bar directly beneath the opening summary (external `https://` URLs or `/reader` document links; local filesystem paths are rejected by `report_checks.py`). |
+| `notices` | Visible, priority-ordered `{title, text}` records for material real-world exceptions (never internal agent self-audit receipts). |
 | `metrics` | `{label, value, detail?, source?, observed_at?, freshness_minutes?, current?, target?, better?, series?}`. `value` is display text or null (Unknown). `current` and `target` are numbers: with both, a bar toward the target is drawn. `better` is `higher` or `lower` and colours the change since the last version. `series` is `[[timestamp, number], ...]` for a small trend line; without it, `current` values from earlier versions with the same `label` draw the trend. |
 | `actions` | `{action, owner, reason?, status?, source?}`. Distinguish planned, recommended, blocked, etc. in `status`. |
-| `sections` | `{title, text?, columns?, rows?, plan_diff?, plan_diffs?, source?, observed_at?, freshness_minutes?, collapsed?}`. Arbitrary narrative and optional tables; rows are lists of text cells matching columns. |
-| `sources` | `{label, location, observed_at?}`. HTTP(S) links are clickable; local paths remain readable text. |
+| `sections` | `{title, text?, columns?, rows?, plan_diff?, plan_diffs?, source?, observed_at?, freshness_minutes?, collapsed?}`. Arbitrary narrative and optional tables; rows are lists of text cells matching columns. Markdown `[label](https://...)` links in `text` and `rows` render as clickable links. |
+| `sources` | `{label, location, observed_at?}`. Use `https://` URLs (including `publish-document` `/reader` links) so every source opens on a phone; local filesystem paths are blocked by `report_checks.py`. |
 | `response_fields` | Agent-defined user questions: `{id, label, type, help?, required?, options?}`. See [responses.md](responses.md) for field types, saving, and agent retrieval. |
 
 

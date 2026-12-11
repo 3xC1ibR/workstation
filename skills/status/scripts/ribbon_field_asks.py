@@ -144,15 +144,30 @@ def shared_workspaces(operations):
     return shared
 
 
-def for_operation(asks, operation, shared=frozenset()):
-    """Asks filed from the operation's conversations, or from its workspace when no other operation shares it.
+def shared_threads(items):
+    """Conversations that published more than one distinct operation or delivery series (such as a standing agent)."""
+    seen, shared = set(), set()
+    for item in items:
+        for thread in set(item.get("threads") or ()):
+            if thread:
+                (shared if thread in seen else seen).add(thread)
+    return shared
 
-    A workspace shared by several operations (for example a common projects root) says nothing about
-    which operation an ask belongs to, so only the conversation match applies there.
+
+def for_operation(asks, operation, shared=frozenset(), shared_conversations=frozenset()):
+    """Asks explicitly named by the operation, filed from its dedicated conversations, or from its exclusive workspace.
+
+    A workspace or standing-agent conversation shared by several operations says nothing about which operation
+    an ask belongs to, so shared conversations require an explicit ask reference.
     """
-    threads, workspace = set(operation["threads"]), operation["origin"].get("workspace")
+    explicit = {str(value).strip().lstrip("#") for value in (operation.get("explicit_asks") or ()) if str(value).strip()}
+    threads = set(operation["threads"]) - set(shared_conversations)
+    workspace = operation["origin"].get("workspace")
     by_workspace = bool(workspace) and workspace not in shared
-    return [ask for ask in asks if ask["session_id"] in threads or (by_workspace and ask.get("cwd") == workspace)]
+    return [ask for ask in asks
+            if str(ask.get("id")) in explicit
+            or ask["session_id"] in threads
+            or (by_workspace and ask.get("cwd") == workspace)]
 
 RESOLUTION_FIELDS = {"resolution", "option", "answer", "note", "values"}
 

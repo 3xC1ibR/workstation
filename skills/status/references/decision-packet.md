@@ -16,9 +16,10 @@ judge whether the packet is ready to publish.
 Do not force every report into the same shape. Pick the posture that matches
 what the principal actually needs from this update:
 
-| Posture | `work_type` | When to use | Lead with |
+| Posture | `posture` / `work_type` | When to use | Lead with |
 | --- | --- | --- | --- |
-| **Decision packet** | `staff_work` | The principal must choose among alternatives, approve spend/risk, or authorize an irreversible step (e.g., AWS cost cuts, choosing a vendor/entity, launching a paid test) | Verdict + BLUF, then `decisions` (or `recommended_default` + `decision`), contrastive options, reversibility, confidence, key assumptions |
+| **Opportunity / application brief** | `"posture": "brief"`, `work_type: "staff_work"` or `"exploratory"` | Introducing an external opportunity, grant/fellowship/job application, vendor comparison, or pre-start plan where the principal does *not* yet have shared context | 2–3 sentence plain-English overview + clickable primary `links`, then unfolded requirements & approaches (`sections`), then **at most one** `decisions` block at the bottom |
+| **Decision packet** | `work_type: "staff_work"` | The principal already shares context on an active operation and must choose among alternatives, approve spend/risk, or authorize an irreversible step (e.g., AWS cost cuts, choosing a vendor/entity, launching a paid test) | Verdict + BLUF, then `decisions` (or `recommended_default` + `decision`), contrastive options, reversibility, confidence, key assumptions |
 | **Operation pulse** | `standing` | Routine material change on an active operation with no strategic decision needed | `state` + BLUF, `changes`, `needs_you` (pure tasks, if any), key `metrics` with targets/trends, `workstreams` or `timeline` |
 | **Blocker / escalation** | `staff_work` or `standing` | An operation is `blocked`, `off_track`, or a core assumption broke | `state` (`blocked`/`off_track`), what broke and what it costs, `decisions` with pivot/stop/fix options and a clear recommendation |
 | **Research / exploratory showcase** | `prototype` or `exploratory` | Proactive research, exploratory lab sprint, unsolicited prototype, or synthesis with no urgent decision gate | Plain-English hook + what the 1–2 strongest results physically do, concrete demo/evidence/links; move extra prototypes or brainstorms to attachments/appendix and **omit `decision` ceremony** |
@@ -136,12 +137,16 @@ by inviting eyeballing and hiding unverified gaps.
 - **Name things cleanly:** No raw internal IDs (`acct_...`, `i-...`, hex thread
   IDs) in prose; verify dollar figures survive shell quoting; remove stale chat
   reply instructions (`Reply "bundle" to approve`).
-- **Proposal and verified facts only—zero internal draft or critic narration:**
+- **Proposal and verified facts only—zero internal draft, critic, or prompt-grading narration:**
   Do not recount unpublished first drafts (`v1 → v2`), internal model critiques,
-  or intermediate prompt iterations. Internal review happens before publication;
+  blind refutations, PII/secret grep counts, public-surface safety checks, or
+  intermediate prompt iterations. Internal review happens before publication;
   the principal sees only the finished proposal and real-world state changes.
   Never put unpublished draft diffs or informational comparisons inside
-  `plan_diffs`, whose rows carry live `Include` / `Edit` execution controls.
+  `plan_diffs`, whose rows carry live `Include` / `Edit` execution controls, and
+  never pass unclickable local filesystem paths (`/opt/projects/...`) in `links`,
+  `sources`, or `decisions[].link` (use external `https://` URLs or
+  `publish-document` private Tailscale `/reader` links).
 
 ## 3. Verification before publishing
 

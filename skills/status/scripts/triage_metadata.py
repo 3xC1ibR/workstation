@@ -20,6 +20,10 @@ WORK_TYPES = {
     "exploratory": "Exploratory",
     "standing": "Standing",
 }
+POSTURES = {
+    "operation": "Operation",
+    "brief": "Brief",
+}
 DOMAINS = {
     "income": "Income",
     "infra": "Infra",
@@ -48,7 +52,7 @@ ONGOING_STATES = {"on_track", "at_risk", "off_track", "blocked", "paused"}
 LATER_RETURNS_AFTER = timedelta(days=7)
 OPERATION_TRIAGE_ACTIONS = {"accept", "answer", "absorb", "later", "snooze", "dismiss", "hold", "reopen"}
 DELIVERY_ACTIONS = {"read", "accept", "answer", "absorb", "later", "snooze", "dismiss", "discuss", "hold", "reopen"}
-METADATA_FIELDS = {"work_type", "domain", "impact", "impact_note", "effort_minutes", "deadline"}
+METADATA_FIELDS = {"posture", "work_type", "domain", "impact", "impact_note", "effort_minutes", "deadline"}
 STRUCTURED_BRIEF_FIELDS = {"spine", "stats"}
 
 WORDS_PER_MINUTE = 220
@@ -84,6 +88,8 @@ def parse_timestamp(value, location="timestamp"):
 
 def validate_metadata(document, *, allow_effort_text=False):
     """Validate optional triage/classification metadata on a report or delivery."""
+    if "posture" in document and document["posture"] not in POSTURES:
+        raise ValueError(f"posture must be one of {sorted(POSTURES)}")
     if "work_type" in document and document["work_type"] not in WORK_TYPES:
         raise ValueError(f"work_type must be one of {sorted(WORK_TYPES)}")
     if "domain" in document and document["domain"] not in DOMAINS:

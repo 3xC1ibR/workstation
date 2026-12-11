@@ -35,8 +35,27 @@
       const related = [...asks.asks, ...(asks.history || [])];
       section.hidden = !asks.available || !related.length;
       if (section.hidden) return;
-      // Open asks are current work and stand as rows; closed asks are history and fold behind one control.
-      const open = related.filter(ask => !ask.status || ask.status === "open"), closed = related.filter(ask => !open.includes(ask));
+      // Open asks are current work: one already named on a decision mounts beside that decision so the question is
+      // never asked twice on the same page; remaining open asks stand under Related asks, and closed asks fold below.
+      const allOpen = related.filter(ask => !ask.status || ask.status === "open"), closed = related.filter(ask => !allOpen.includes(ask));
+      for (const host of document.querySelectorAll("#operation-decisions li[data-ask-id] .operation-decision-controls")) host.replaceChildren();
+      const open = [];
+      for (const ask of allOpen) {
+        const inlineHost = ask.id != null
+          ? document.querySelector(`#operation-decisions li[data-ask-id="${CSS.escape(String(ask.id))}"] .operation-decision-controls`)
+          : null;
+        if (inlineHost) {
+          const list = make("ol", null, "rows");
+          list.append(window.StatusAsks.createAskRow(ask, {changed: () => showAsks(true), publicUrl: public_url, within: "operation",
+                                                           currentPath: "/operations/" + configuration.operation, defaultOpen: true}));
+          inlineHost.replaceChildren(list);
+          window.StatusControls.fitTitles(inlineHost);
+        } else {
+          open.push(ask);
+        }
+      }
+      section.hidden = !asks.available || (!open.length && !closed.length);
+      if (section.hidden) { section.replaceChildren(); return; }
       const parts = [];
       if (open.length) {
         const heading = make("h2", "Related asks "), list = make("ol", null, "rows");

@@ -276,6 +276,15 @@ class StatusReports:
             if field in latest:
                 base_op[field] = latest[field]
         doc = self._raw_document(latest["id"])
+        explicit_asks = []
+        if isinstance(doc, dict):
+            explicit_asks = sorted({
+                str(entry["ask"]).strip().lstrip("#")
+                for key in ("decisions", "needs_you")
+                for entry in (doc.get(key) or ())
+                if isinstance(entry, dict) and entry.get("ask") and str(entry["ask"]).strip().lstrip("#")
+            })
+        base_op["explicit_asks"] = explicit_asks
         prev_doc = self._raw_document(versions[1]["id"]) if len(versions) > 1 else None
         base_op["surprisal_diff"] = extract_surprisal_diff(doc, prev_doc) if len(versions) > 1 else None
         probe_path = self.root / "probes" / (identifier + ".json")
