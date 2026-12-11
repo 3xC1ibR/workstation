@@ -10,3 +10,8 @@ local directory pointers, verified archival, and restoration procedures.
 
 See [Disk capacity on Walle](docs/disk-capacity.md) for the daily measurement,
 retention rules, Docker pruning, and monthly session log archival.
+
+## Spotlight indexing
+
+See [Spotlight indexing on Walle](docs/spotlight-indexing.md) for Search Privacy
+exclusions across repositories, agent state, toolchains, and caches.
