@@ -492,10 +492,11 @@ Preferences opens from the review header. Active instructions are editable in pl
   disables them up front across deliveries, reports and asks alike. Blanket
   tailnet-wide forwarding was rejected because the page token and Origin checks
   stop browsers rather than headless servers and VMs on the tailnet; instead,
-  the Status service forwards for this Mac plus the two user-approved
+  the Status service forwards for this Mac plus the four user-approved
   same-tailnet, same-owner (`DNSName` suffix and `UserID` matching `Self`,
-  non-sharee) personal client devices (`iphone-15-pro` and `ipad-air-gen-4`,
-  ask #161), keeping any additional peer expansion gated on ask #162 while
+  non-sharee) personal client devices (`iphone-15-pro`, `ipad-air-gen-4`,
+  `palma-2`, and `ronnie-quinonez---fh3yxl504m`, asks #161 and #162) so
+  isolated iOS/Android/macOS containers work without per-browser pairing while
   headless tailnet hosts gain zero forwarding authority.
 - 2026-12-10: **Change plans stay one framed surface.** The editable plan is
   one hairline-bordered surface with a quiet count header and a footer, because

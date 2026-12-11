@@ -73,7 +73,7 @@ class TailscaleDiscoveryTests(unittest.TestCase):
         with patch("status_server.shutil.which", return_value="/test/tailscale"), \
              patch("status_server.subprocess.run", return_value=self.result(Self=self_node, Peer=peers)):
             allowed = read_tailscale_self_addresses()
-        expected = frozenset(map(ipaddress.ip_address, (*SELF_IPS, "100.95.6.101", "fd7a:115c:a1e0::f01:6b6", "100.118.52.49")))
+        expected = frozenset(map(ipaddress.ip_address, (*SELF_IPS, "100.95.6.101", "fd7a:115c:a1e0::f01:6b6", "100.118.52.49", "100.121.101.79", "100.100.100.5")))
         self.assertEqual(allowed, expected)
 
     def test_cache_normalizes_serializes_and_keeps_good_addresses_through_failures(self):
