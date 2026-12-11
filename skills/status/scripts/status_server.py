@@ -137,7 +137,7 @@ TRUSTED_TAILSCALE_PEERS = frozenset({
 
 
 def read_tailscale_self_addresses(trusted_peers=TRUSTED_TAILSCALE_PEERS):
-    """Read this running Tailscale node's addresses plus named personal client peers; discovery failures grant nothing."""
+    """Read this running Tailscale node's addresses plus named same-owner personal client peers on the same tailnet."""
     candidates = [shutil.which("tailscale"), "/Applications/Tailscale.app/Contents/MacOS/Tailscale",
                   str(Path.home() / "Applications/Tailscale.app/Contents/MacOS/Tailscale")]
     for executable in dict.fromkeys(candidate for candidate in candidates if candidate):
@@ -147,21 +147,30 @@ def read_tailscale_self_addresses(trusted_peers=TRUSTED_TAILSCALE_PEERS):
             status = json.loads(result.stdout)
             if status.get("BackendState") != "Running":
                 return frozenset()
-            values = status["Self"]["TailscaleIPs"]
+            self_node = status["Self"]
+            values = self_node["TailscaleIPs"]
             if not isinstance(values, list) or not all(isinstance(value, str) for value in values):
                 return frozenset()
             addresses = {ipaddress.ip_address(value) for value in values}
+            self_dns = self_node.get("DNSName")
+            self_user = self_node.get("UserID")
+            _, self_sep, self_suffix = self_dns.strip().lower().partition(".") if isinstance(self_dns, str) else ("", "", "")
+            valid_owner = isinstance(self_user, int) and not isinstance(self_user, bool)
             peers = status.get("Peer")
-            if trusted_peers and isinstance(peers, dict):
+            if trusted_peers and self_sep and self_suffix and valid_owner and isinstance(peers, dict):
                 for peer in peers.values():
-                    if not isinstance(peer, dict):
+                    if not isinstance(peer, dict) or peer.get("ShareeNode"):
+                        continue
+                    if peer.get("UserID") != self_user:
                         continue
                     dns_name = peer.get("DNSName")
                     peer_ips = peer.get("TailscaleIPs")
                     if not isinstance(dns_name, str) or not isinstance(peer_ips, list):
                         continue
-                    label = dns_name.split(".", 1)[0].strip().lower()
-                    if label not in trusted_peers or not all(isinstance(value, str) for value in peer_ips):
+                    label, sep, suffix = dns_name.strip().lower().partition(".")
+                    if not sep or suffix != self_suffix or label not in trusted_peers:
+                        continue
+                    if not all(isinstance(value, str) for value in peer_ips):
                         continue
                     try:
                         addresses.update(ipaddress.ip_address(value) for value in peer_ips)

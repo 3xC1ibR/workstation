@@ -488,10 +488,15 @@ Preferences opens from the review header. Active instructions are editable in pl
   2026-12-10 an approval was recorded and its card closed, then the message
   failed and the agent never heard. Approve, Done and Reply are now sent first
   and written with `notified_at` in one step; a failure records nothing and
-  keeps the card open, and Ribbon Field's reachability disables them up front.
-  The Status service still forwards only for this Mac's own address: forwarding
-  for every tailnet device was proposed and not adopted, because the page token
-  and Origin checks stop browsers, not other machines on the tailnet.
+  keeps the card open, and Ribbon Field's reachability or an unpaired browser
+  disables them up front across deliveries, reports and asks alike. Blanket
+  tailnet-wide forwarding was rejected because the page token and Origin checks
+  stop browsers rather than headless servers and VMs on the tailnet; instead,
+  the Status service forwards for this Mac plus an explicit allowlist of
+  same-tailnet, same-owner (`DNSName` suffix and `UserID` matching `Self`,
+  non-sharee) personal client devices so isolated iOS/macOS PWA containers work
+  without per-browser pairing while headless tailnet hosts gain zero forwarding
+  authority (asks #161 and #162).
 - 2026-12-10: **Change plans stay one framed surface.** The editable plan is
   one hairline-bordered surface with a quiet count header and a footer, because
   three blind critics scored that design 7.9 against 6.0 for the flat list it
