@@ -13,17 +13,18 @@ import asyncio
 import fcntl
 import hashlib
 import json
-import logging
+import math
 import os
 import sys
 import tempfile
-from collections.abc import Mapping
+from contextlib import contextmanager
 from dataclasses import dataclass
 from getpass import getpass
 from pathlib import Path
 from urllib.parse import quote, urlsplit
 
 import pyatv
+from pyatv.auth.hap_pairing import AuthenticationType, parse_credentials
 from pyatv.const import PairingRequirement, Protocol
 from pyatv.interface import BaseConfig, BaseService
 from pyatv.protocols.airplay.auth import hap
@@ -33,6 +34,7 @@ from pyatv.support.http import StaticFileWebServer
 STATE_DIRECTORY = Path.home() / ".local" / "state" / "projector-cast"
 RECEIVER_FILE = "receiver"
 SOCKET_FILE = "playback.sock"
+RECEIPT_FILE = "last-playback.json"
 VIDEO_V1 = 1
 VIDEO_V2 = 1 << 49
 
@@ -48,6 +50,13 @@ class Receiver:
     identifier: str
 
 
+@dataclass(frozen=True)
+class MediaItem:
+    source: str
+    title: str | None = None
+    seconds: float | None = None
+
+
 def report(state, **fields):
     print(json.dumps({"state": state, **fields}, ensure_ascii=False), flush=True)
 
@@ -57,6 +66,8 @@ def save_private(directory, name, value):
     try:
         with temporary:
             temporary.write(value + "\n")
+            temporary.flush()
+            os.fsync(temporary.fileno())
         Path(temporary.name).replace(directory / name)
     finally:
         Path(temporary.name).unlink(missing_ok=True)
@@ -117,7 +128,38 @@ def pairing_file(receiver):
     return f"pairing-{fingerprint}"
 
 
-async def pair(directory, receiver):
+def pairing_credentials(directory, receiver):
+    credentials = read_private(directory, pairing_file(receiver))
+    if credentials is None:
+        return None
+    try:
+        identity = parse_credentials(credentials)
+    except (ValueError, pyatv.exceptions.InvalidCredentialsError):
+        raise CastError("The saved AirPlay pairing record is invalid.") from None
+    if identity.type != AuthenticationType.HAP:
+        raise CastError("The saved record lacks a durable AirPlay 2 sender identity.")
+    return credentials
+
+
+@contextmanager
+def exclusive_operation(directory, name, busy_message):
+    with (directory / name).open("a") as lock:
+        try:
+            fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError:
+            raise CastError(busy_message) from None
+        yield
+
+
+async def pair(directory, receiver, repair=False):
+    with exclusive_operation(directory, "playback.lock", "A projector operation is already active."):
+        if not repair and pairing_credentials(directory, receiver):
+            report("pairing_saved", receiver=receiver.device.name)
+            return
+        await register_pairing(directory, receiver)
+
+
+async def register_pairing(directory, receiver):
     if not sys.stdin.isatty():
         raise CastError("Pairing needs a terminal so you can enter the Roku's on-screen code.")
     # The receiver expects the sender name on all HAP pairing requests.
@@ -135,6 +177,8 @@ async def pair(directory, receiver):
         await asyncio.wait_for(pairing.finish(), 15)
         if not pairing.has_paired or not receiver.service.credentials:
             raise CastError("The Roku did not confirm pairing.")
+        if parse_credentials(receiver.service.credentials).type != AuthenticationType.HAP:
+            raise CastError("Pairing did not provide a durable AirPlay 2 sender identity.")
         save_private(directory, pairing_file(receiver), receiver.service.credentials)
         report("paired", receiver=receiver.device.name)
     finally:
@@ -151,23 +195,65 @@ def media_source(source):
     raise CastError("Supply a readable video file or a direct HTTP(S) video URL.")
 
 
-class PlaybackObserver(logging.Handler):
+def read_queue(path):
+    try:
+        payload = json.loads(Path(path).read_text())
+    except (OSError, ValueError):
+        raise CastError("Could not read the queue manifest as JSON.") from None
+    if not isinstance(payload, list) or not payload:
+        raise CastError("The queue manifest must contain an ordered list of videos.")
+
+    items = []
+    for number, item in enumerate(payload, 1):
+        if not isinstance(item, dict):
+            raise CastError(f"Queue item {number} must be an object.")
+        title, source, seconds = (item.get(field) for field in ("title", "source", "seconds"))
+        if not isinstance(title, str) or not title.strip() or not isinstance(source, str):
+            raise CastError(f"Queue item {number} needs a title and video source.")
+        try:
+            if type(seconds) not in (int, float) or not math.isfinite(seconds) or seconds <= 0:
+                raise ValueError
+        except (ValueError, OverflowError):
+            raise CastError(f"Queue item {number} needs a finite, positive runtime in seconds.") from None
+        try:
+            items.append(MediaItem(media_source(source), title, float(seconds)))
+        except (CastError, ValueError):
+            raise CastError(f"Queue item {number} needs a readable file or direct video URL.") from None
+    return items
+
+
+class PlaybackObserver:
     """Record the latest receiver event without printing its media metadata."""
 
-    def __init__(self, receiver):
-        super().__init__()
-        self.receipt = {"state": "starting", "receiver": receiver, "verified_playing": False}
+    def __init__(self, directory, receiver, items):
+        self.directory = directory
+        self.receipt = {
+            "state": "queued", "receiver": receiver, "item_count": len(items),
+            "total_seconds": math.fsum(item.seconds or 0 for item in items) or None,
+            "completed_items": 0, "verified_playing": False,
+        }
+        self.item_finished = False
+
+    def publish(self):
+        save_private(self.directory, RECEIPT_FILE, json.dumps(self.receipt))
+        report(**self.receipt)
+
+    def begin_item(self, number, item):
+        self.item_finished = False
+        self.receipt.update(
+            state="starting", item_number=number, title=item.title, verified_playing=False,
+        )
+        self.publish()
 
     def update(self, state):
         if state != self.receipt["state"]:
             self.receipt["state"] = state
-            report(**self.receipt)
+            self.publish()
 
-    def emit(self, record):
-        if record.msg != "Received command from receiver: %s":
-            return
-        event = record.args if isinstance(record.args, Mapping) else record.args[0]
-        if not isinstance(event, Mapping) or event.get("type") != "playbackState":
+    def observe(self, event):
+        if event.get("type") == "notification" and event.get("name") == "itemPlayedToEnd":
+            self.item_finished = True
+        if event.get("type") != "playbackState":
             return
         state = event.get("name")
         if state in ("loading", "playing", "paused", "stopped"):
@@ -180,43 +266,72 @@ async def stream(receiver, source, observer):
     connection = await asyncio.wait_for(
         pyatv.connect(receiver.device, asyncio.get_running_loop(), protocol=Protocol.AirPlay), 15
     )
-    logger = logging.getLogger(AirPlayVideoV2Player.__module__)
-    original_send = AirPlayVideoV2Player._send
+    original_play = AirPlayVideoV2Player.play_url
     original_address = StaticFileWebServer.file_address
 
-    async def send_with_receipt(player, command):
-        await original_send(player, command)
-        if command["type"] == "setRate" and observer.receipt["state"] == "starting":
-            observer.update("play_requested")
+    async def tracked_play(player, url, position=0):
+        handle_event = player._handle_command
+        send = player._send
+
+        def observe_event(event):
+            handle_event(event)
+            observer.observe(event)
+
+        async def send_with_receipt(command):
+            await send(command)
+            if command["type"] == "setRate" and observer.receipt["state"] == "starting":
+                observer.update("play_requested")
+
+        player._handle_command = observe_event
+        player._send = send_with_receipt
+        try:
+            await original_play(player, url, position)
+        finally:
+            # Each item has its own event channel. Close it before opening the
+            # next item so stale receiver events cannot advance its queue.
+            player.stream_protocol.teardown()
 
     @property
     def quoted_file_address(server):
         base = original_address.fget(server).rsplit("/", 1)[0]
         return f"{base}/{quote(server.path.name, safe='')}"
 
-    AirPlayVideoV2Player._send = send_with_receipt
+    AirPlayVideoV2Player.play_url = tracked_play
     StaticFileWebServer.file_address = quoted_file_address
-    logger.addHandler(observer)
-    logger.setLevel(logging.DEBUG)
-    logger.propagate = False
     try:
         await connection.stream.play_url(source)
     finally:
-        AirPlayVideoV2Player._send = original_send
+        AirPlayVideoV2Player.play_url = original_play
         StaticFileWebServer.file_address = original_address
-        logger.removeHandler(observer)
         await asyncio.gather(*connection.close(), return_exceptions=True)
 
 
-async def playback_session(directory, receiver, source):
-    socket_path = directory / SOCKET_FILE
-    with (directory / "playback.lock").open("a") as lock:
+async def play_items(receiver, items, observer):
+    for number, item in enumerate(items, 1):
+        observer.begin_item(number, item)
         try:
-            fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
-        except BlockingIOError:
-            raise CastError("A cast is already active. Check status or stop it first.") from None
+            timeout = item.seconds + 120 if item.seconds else None
+            async with asyncio.timeout(timeout):
+                await stream(receiver, item.source, observer)
+        except Exception as error:
+            observer.receipt["failure"] = type(error).__name__
+            observer.update("failed")
+            raise
 
-        observer = PlaybackObserver(receiver.device.name)
+        if not observer.item_finished:
+            observer.update("interrupted" if observer.receipt["verified_playing"] else "ended_unverified")
+            if number < len(items):
+                raise CastError("AirPlay did not confirm the item finished. The remaining queue is stopped.")
+            return
+        observer.receipt["completed_items"] = number
+        observer.update("item_finished")
+    observer.update("ended")
+
+
+async def playback_session(directory, receiver, items):
+    socket_path = directory / SOCKET_FILE
+    with exclusive_operation(directory, "playback.lock", "A projector operation is already active."):
+        observer = PlaybackObserver(directory, receiver.device.name, items)
 
         async def respond(reader, writer):
             try:
@@ -225,9 +340,9 @@ async def playback_session(directory, receiver, source):
                 if command == b"stop\n":
                     receipt["state"] = "stop_requested"
                 writer.write((json.dumps(receipt) + "\n").encode())
-                await writer.drain()
                 if command == b"stop\n":
                     task.cancel()
+                await writer.drain()
             finally:
                 writer.close()
                 await writer.wait_closed()
@@ -236,15 +351,14 @@ async def playback_session(directory, receiver, source):
         try:
             server = await asyncio.start_unix_server(respond, path=socket_path)
             async with server:
-                task = asyncio.create_task(stream(receiver, source, observer))
+                observer.publish()
+                task = asyncio.create_task(play_items(receiver, items, observer))
                 try:
                     await task
                 except asyncio.CancelledError:
+                    observer.update("stopped")
                     if asyncio.current_task().cancelling():
                         raise
-                    observer.update("stopped")
-                else:
-                    observer.update("ended" if observer.receipt["verified_playing"] else "ended_unverified")
         finally:
             socket_path.unlink(missing_ok=True)
 
@@ -253,7 +367,11 @@ async def inspect_session(directory, command):
     try:
         reader, writer = await asyncio.open_unix_connection(directory / SOCKET_FILE)
     except (FileNotFoundError, ConnectionRefusedError):
-        report("idle")
+        previous = read_private(directory, RECEIPT_FILE) if command == "status" else None
+        if previous:
+            report("idle", last_playback=json.loads(previous))
+        else:
+            report("idle")
         return
     try:
         writer.write((command + "\n").encode())
@@ -279,13 +397,18 @@ async def run(args, directory):
         save_private(directory, RECEIVER_FILE, receiver.identifier)
         report("default_saved", receiver=receiver.device.name)
     elif args.command == "pair":
-        await pair(directory, receiver)
+        await pair(directory, receiver, repair=args.repair)
     else:
-        source = sys.stdin.readline().strip() if args.stdin else args.source
-        receiver.service.credentials = read_private(directory, pairing_file(receiver))
+        receiver.service.credentials = pairing_credentials(directory, receiver)
         if not receiver.service.credentials and receiver.service.pairing == PairingRequirement.Mandatory:
-            raise CastError("Pair with the selected Roku before starting a cast.")
-        await playback_session(directory, receiver, media_source(source))
+            report("pairing_required", receiver=receiver.device.name)
+            raise CastError("The selected Roku has no saved pairing.")
+        if args.command == "queue":
+            items = read_queue(args.manifest)
+        else:
+            source = sys.stdin.readline().strip() if args.stdin else args.source
+            items = [MediaItem(media_source(source))]
+        await playback_session(directory, receiver, items)
 
 
 def main():
@@ -294,7 +417,12 @@ def main():
     for operation in ("discover", "status", "stop"):
         operations.add_parser(operation)
     operations.add_parser("remember").add_argument("receiver")
-    operations.add_parser("pair").add_argument("--receiver")
+    pairing = operations.add_parser("pair")
+    pairing.add_argument("--receiver")
+    pairing.add_argument("--repair", action="store_true", help="Replace a saved pairing the Roku rejected.")
+    queue = operations.add_parser("queue", help="Play a finite ordered list of videos.")
+    queue.add_argument("--receiver")
+    queue.add_argument("manifest")
     play = operations.add_parser("play")
     play.add_argument("--receiver")
     media = play.add_mutually_exclusive_group(required=True)
@@ -307,6 +435,9 @@ def main():
         asyncio.run(run(args, STATE_DIRECTORY))
     except CastError as error:
         report("error", message=str(error))
+        return 1
+    except pyatv.exceptions.HttpError as error:
+        report("error", reason=type(error).__name__, status_code=error.status_code)
         return 1
     except Exception as error:
         report("error", reason=type(error).__name__)
