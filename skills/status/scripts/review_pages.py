@@ -365,7 +365,7 @@ def delivery_page(addresses, delivery, body, embedded="", public_url=None, *, sh
     if plan_edits:
         configuration["plan_edits"] = plan_edits
     return document(delivery["title"], base, content,
-                    ("controls.js", "delivery.js", "asks.js", "selection_messages.js") + (("embedded_host.js",) if delivery["interactive"] else ())
+                    ("controls.js", "reading.js", "delivery.js", "asks.js", "selection_messages.js") + (("embedded_host.js",) if delivery["interactive"] else ())
                     + (("plan_edits.js",) if plan_edits else ()),
                     configuration, sheet=sheet)
 

@@ -94,9 +94,11 @@ window.createStatusResponses = (report, {make, request, createPicker, pickers, t
       }
       values[field.id] = field.type === "number" ? Number(value) : field.type === "boolean" ? value === "true" : value;
     }
+    const recordReading = window.StatusReading?.stage("report", report.id);
     loading = true; fields.disabled = true; showError(""); status.textContent = "Saving responses…";
     try {
       const next = await request("/api/responses", {id: report.id, revision: state.revision, values});
+      recordReading?.();
       savedState(next);
     } catch (error) { showError(error.message); status.textContent = "Responses were not saved. Your input is still here."; }
     finally { loading = false; fields.disabled = false; }

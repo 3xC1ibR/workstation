@@ -246,11 +246,11 @@
   // Requests to the Status service that served this page. Portable reports do not use these.
   const base = document.documentElement.dataset.base || "";
   let token;
-  async function request(path, body) {
+  async function request(path, body, {keepalive = false} = {}) {
     let response;
     try {
       if (body !== undefined && !token) token = (await request("/api/config")).token;
-      response = await fetch(base + path, {cache: "no-store", ...(body === undefined ? {} : {
+      response = await fetch(base + path, {cache: "no-store", keepalive, ...(body === undefined ? {} : {
         method: "POST", headers: {"Content-Type": "application/json", "X-Status-Token": token}, body: JSON.stringify(body)
       })});
     } catch (failure) {
@@ -399,7 +399,14 @@
   // nothing is recorded, and the item stays open with his choice and note.
   // Resolves {record, told}: `told` is true when the agent's conversation has the message, null when the response is
   // not one that is sent (or no conversation is linked; then `reason` says so).
-  async function respondToItem(target, action, {choice, note, until, reason, tell = false} = {}) {
+  async function respondToItem(target, action, options) {
+    const recordReading = action === "reopen" ? null : window.StatusReading?.stage(target.kind, target.id);
+    const result = await submitItemResponse(target, action, options);
+    recordReading?.();
+    return result;
+  }
+
+  async function submitItemResponse(target, action, {choice, note, until, reason, tell = false} = {}) {
     const fields = {
       id: target.id, action,
       ...(choice ? {choice} : {}), ...(note ? {note} : {}), ...(until ? {snooze_until: until} : {}), ...(reason ? {reason} : {}),

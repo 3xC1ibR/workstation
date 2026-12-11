@@ -3,6 +3,7 @@
 (() => {
   const {make, request, measure, localizeTimes, mountItemResponse} = window.StatusControls;
   const configuration = JSON.parse(document.getElementById("status-configuration").textContent);
+  window.StatusReading?.show("report", configuration.report);
   localizeTimes();
   measure({type: "item_open", view: "operation", item_kind: "operation", item: configuration.report});
 

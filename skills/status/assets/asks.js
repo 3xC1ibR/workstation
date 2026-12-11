@@ -354,6 +354,7 @@
   function createAskRow(ask, {changed, publicUrl, within, currentPath, defaultOpen = false}) {
     const state = draft(ask.id), item = make("li", null, "row ask");
     if (defaultOpen && !state.open) state.open = true;
+    item.dataset.readingKind = "ask"; item.dataset.readingId = ask.id;
     item.dataset.key = "ask-" + ask.id; item.dataset.kind = "ask"; item.dataset.state = ask.blocking ? "blocking" : "waiting";
     const marker = make("span", null, "marker"); marker.setAttribute("aria-hidden", "true"); marker.append(createChevron());
     const main = make("div", null, "row-main"), toggle = make("button", null, "ask-toggle"), heading = make("h3", null, "ask-heading");
@@ -382,6 +383,7 @@
 
     async function resolve(payload, action) {
       if (state.busy) return;
+      const recordReading = window.StatusReading?.stage("ask", ask.id);
       state.busy = true; state.error = ""; draw();
       try {
         if (connection && connection.state === "local") {
@@ -391,6 +393,7 @@
             {attention: "now", quiet: false}, {Prefer: "return=minimal"});
           await ribbonRequest(payload.until === undefined ? `/api/browser/asks/${ask.id}` : `/api/browser/asks/${ask.id}/snooze`, payload);
         }
+        recordReading?.();
         drafts.delete(ask.id);
         measure({type: "ask_resolution", view: "review", item_kind: "ask", item: String(ask.id), action});
         changed(`${OUTCOMES[action] || "Resolved"}. Ribbon Field ${action === "snoozed" ? "will show it again later" : "has told the agent"}.`, ask.id);
@@ -458,11 +461,13 @@
         const text = state.text.trim();
         if (!text) { field.focus(); return; }
         if (state.busy) return;
+        const recordReading = window.StatusReading?.stage("ask", ask.id);
         state.busy = true; state.error = ""; draw();
         try {
           if (connection && connection.state === "local") await request("/api/ask-reply", {id: ask.id, text});
           else await queueMessage(ask.session_id,
             {message: replyMessage(ask, text), requestId: "review-page-reply-" + crypto.randomUUID()});
+          recordReading?.();
           state.text = ""; state.option = undefined; state.busy = false;
           await measure({type: "ask_resolution", view: "review", item_kind: "ask", item: String(ask.id), action: "replied"});
           ask.replied_at = new Date().toISOString();

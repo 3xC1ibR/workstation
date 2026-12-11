@@ -81,6 +81,64 @@ class ReviewPageBrowserTests(unittest.TestCase):
     def fits(self):
         self.assertTrue(self.page.evaluate("document.documentElement.scrollWidth <= innerWidth"))
 
+    def test_reading_clock_stops_when_hidden_and_attributes_the_sheet_and_decision(self):
+        self.asks.clear()
+        report = document()
+        report_id = register(report, render(report), workspace="/project", root=self.root)
+        delivery_id = publish_delivery(
+            {"title": "Measurement receipt", "summary": "The verification passed.",
+             "recommended_default": "Accept the measurement."}, workspace="/project", root=self.root,
+            body="The observed interval met the stated limit.")
+        page = self.page
+        page.set_viewport_size({"width": 1360, "height": 900})
+        page.emulate_media(reduced_motion="reduce")
+        page.route("**/*:8447/**", lambda route: route.abort())
+        page.clock.install()
+        page.goto(self.origin + "/", wait_until="domcontentloaded", timeout=60_000)
+        expect(page.locator("#triage-card-host")).to_contain_text("Measurement receipt")
+        page.locator(".inspect-toggle").click()
+        frame = page.frame_locator(".split-sheet-frame")
+        paragraph = frame.get_by_text("The observed interval met the stated limit.")
+        expect(paragraph).to_be_visible()
+        paragraph.click()
+        page.clock.fast_forward(4500)
+        page.evaluate("""() => {
+            Object.defineProperty(document, "visibilityState", {configurable: true, value: "hidden"});
+            document.dispatchEvent(new Event("visibilitychange"));
+        }""")
+        wait_for_reading = """async path => {
+            const reading = await fetch(path).then(response => response.json());
+            return reading.active_dwell_ms >= 4000;
+        }"""
+        endpoint = self.origin + f"/api/reading/delivery/{delivery_id}"
+        page.wait_for_function(wait_for_reading, arg=endpoint)
+        before = page.request.get(endpoint).json()
+        self.assertEqual(before["view_count"], 1)
+        page.clock.fast_forward(8 * 60 * 60 * 1000)
+        self.assertEqual(page.request.get(endpoint).json(), before)
+        page.evaluate("""() => {
+            delete document.visibilityState;
+            document.dispatchEvent(new Event("visibilitychange"));
+        }""")
+        page.locator(".split-close-btn").click()
+        page.get_by_role("button", name="Approve", exact=True).click()
+        page.wait_for_function("""async path => {
+            const reading = await fetch(path).then(response => response.json());
+            return reading.dwell_before_decision_ms !== null;
+        }""", arg=endpoint)
+        decided = page.request.get(endpoint).json()
+        self.assertEqual(decided["view_count"], 1)
+        self.assertGreaterEqual(decided["dwell_before_decision_ms"], before["active_dwell_ms"])
+        self.assertLess(decided["dwell_before_decision_ms"], 30_000)
+        page.goto(self.origin + f"/reports/{report_id}", wait_until="domcontentloaded", timeout=60_000)
+        page.clock.fast_forward(65_000)
+        endpoint = self.origin + f"/api/reading/report/{report_id}"
+        page.wait_for_function(wait_for_reading, arg=endpoint)
+        self.assertLessEqual(page.request.get(endpoint).json()["active_dwell_ms"], 30_000)
+        page.goto(self.origin + "/preferences", wait_until="domcontentloaded", timeout=60_000)
+        self.assertEqual(page.request.get(endpoint).json()["active_dwell_ms"], 30_000)
+        self.assertEqual(self.failures, [])
+
     def test_close_reasons_keep_distinct_wire_outcomes_and_send_nothing(self):
         item = publish_delivery({"title": "Payout audit", "summary": "Payouts reconciled.", "recommended_default": "File the reconciliation."},
                                 workspace="/project", thread_id="thread-a", root=self.root)
@@ -379,6 +437,7 @@ class ReviewPageBrowserTests(unittest.TestCase):
 
     def test_ask_is_read_in_full_and_resolved_through_ribbon_field(self):
         page, row = self.page, self.page.locator("#asks .row")
+        page.route("**/*:8447/**", lambda route: route.abort())
         page.goto(self.origin + "/?mode=all")
         expect(row.locator(".ask-detail")).to_be_hidden()
         row.locator(".ask-toggle").click()
@@ -396,6 +455,10 @@ class ReviewPageBrowserTests(unittest.TestCase):
         self.assertEqual(self.resolutions, [(7, {"resolution": "approved", "note": "Only after Tuesday"}, False)])
         self.assertEqual([(event["type"], event["item"], event["action"]) for event in UsageEvents(self.root).read() if event["type"] == "ask_resolution"],
                          [("ask_resolution", "7", "approved")])
+        page.wait_for_function("""async () => {
+            const reading = await fetch("/api/reading/ask/7").then(response => response.json());
+            return reading.dwell_before_decision_ms !== null && reading.view_count > 0;
+        }""")
         self.assertFalse((self.root / "asks").exists())
         self.fits()
         self.assertEqual(self.failures, [])

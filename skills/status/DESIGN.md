@@ -1005,3 +1005,26 @@ version.
 - Measured in `status_metrics.py`: the share of responses made from the card
   alone, items answered on more than one version, the age of the oldest item
   waiting for a response, and ratings.
+
+## Foreground reading measurements
+
+Status records estimated active reading for each report version, delivery
+version, and Ribbon Field ask. A Triage card and its full-report sheet share
+one foreground clock. Selecting a visible item or returning focus starts a
+30-second reading window. Pointer, keyboard, and scrolling interactions can
+extend it. Hiding the page, leaving focus, or switching items stops the
+interval. Passive reading past the window requires another interaction.
+
+The Review API and `read_responses.py` return a nested `reading` record with
+`active_dwell_ms`, `view_count`, `first_viewed_at`, `last_viewed_at`, and
+`dwell_before_decision_ms`. First and last times are receipt timestamps.
+The decision field captures cumulative measured reading at the latest
+successful Status submission. Earlier versions have their own totals. An
+item with no recorded view has zero views and no timestamps. An individually
+addressed measurement is available from `/api/reading/{kind}/{id}` or, for
+an ask, `read_responses.py --ask NUMBER`.
+
+The inbox stores the measurements in `usage/reading.sqlite3`. Each view
+carries an anonymous identifier and an increasing elapsed counter, so repeat
+requests cannot add the same interval twice. The data contains no input
+contents, pointer positions, titles, notes, or answers.

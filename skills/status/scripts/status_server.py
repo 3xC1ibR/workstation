@@ -11,6 +11,7 @@ import json
 import os
 from pathlib import Path
 import secrets
+import sqlite3
 import shutil
 import subprocess
 import sys
@@ -39,6 +40,7 @@ from directory_store import default_state_home
 from notification_runtime import install_runtime
 from ribbon_field_asks import AskReader, queue_message, reply_to_ask, resolve_ask, ribbon_field_address
 from status_store import REPORT_CSP, ResponseConflict, StatusError, StatusReports
+from reading_store import EMPTY as EMPTY_READING, ReadingStore
 from usage_events import INTERACTIVE_OPEN, UsageEvents
 
 ASSETS = Path(__file__).resolve().parents[1] / "assets"
@@ -57,7 +59,7 @@ FILES = {"/preferences.js": "text/javascript", "/preferences.css": "text/css",
          "/responses.js": "text/javascript", "/report.js": "text/javascript", "/review.js": "text/javascript",
          "/report_page.js": "text/javascript", "/delivery.js": "text/javascript", "/asks.js": "text/javascript",
          "/embedded_host.js": "text/javascript", "/document_bridge.js": "text/javascript", "/selection_messages.js": "text/javascript",
-         "/review_prefetch.js": "text/javascript", "/plan_edits.js": "text/javascript"}
+         "/review_prefetch.js": "text/javascript", "/reading.js": "text/javascript", "/plan_edits.js": "text/javascript"}
 # The review list is ~700 KB of JSON and the page's scripts and styles ~250 KB; compressed they are a tenth of that.
 COMPRESSIBLE = ("application/json", "text/html", "text/javascript", "text/css", "application/manifest+json", "image/svg+xml")
 COMPRESSION_MINIMUM = 1024
@@ -70,6 +72,7 @@ POSTS = {"/api/preferences": ({"action", "revision"}, {"id", "fields"}, 24 * 102
          "/api/response-receipt": ({"kind", "id"}, set(), 4096),
          "/api/item-mark": ({"kind", "id"}, {"rating", "saved", "note"}, 8192),
          "/api/document-state": ({"kind", "id", "state"}, set(), 80 * 1024),
+         "/api/reading": ({"kind", "id", "view", "active_ms"}, {"decision"}, 4096),
          "/api/events": ({"type"}, {"view", "item_kind", "item", "action", "narrow"}, 4096),
          "/api/ask-resolution": ({"id", "body"}, {"snooze"}, 512 * 1024),
          "/api/ask-reply": ({"id", "text"}, set(), 32 * 1024),
@@ -287,6 +290,7 @@ def make_server(root, port=DEFAULT_PORT, *, public_url=None, ask_reader=None, as
     root = Path(root).resolve()
     reports, deliveries, usage, states = StatusReports(root), Deliveries(root), UsageEvents(root), DocumentStates(root)
     plan_store = PlanEdits(root)
+    reading = ReadingStore(root)
     preference_file = Path(preferences_file) if preferences_file else read_preferences.preferences_path(root)
     asks = ask_reader or AskReader()
     live_coord_db = coord_db if coord_db is not None else (
@@ -518,6 +522,18 @@ def make_server(root, port=DEFAULT_PORT, *, public_url=None, ask_reader=None, as
                 if operation["ask_count"] and operation.get("impact") == "medium":
                     operation["impact"] = "high"
                 operation["version_count"] = len(operation.pop("versions"))
+            try:
+                summaries = reading.summaries()
+            except sqlite3.Error:
+                summaries = None
+            if summaries is not None:
+                for kind, entries, key in (
+                    ("report", operations["operations"], "latest"),
+                    ("delivery", delivered["deliveries"], "id"),
+                    ("ask", listing["asks"] + listing.get("history", []), "id"),
+                ):
+                    for item in entries:
+                        item["reading"] = summaries.get((kind, str(item[key])), EMPTY_READING)
             return {"operations": operations["operations"], "deliveries": delivered["deliveries"], "asks": listing,
                     "unreadable": operations["unreadable"] + delivered["unreadable"], "public_url": self.public_url()}
 
@@ -597,7 +613,7 @@ def make_server(root, port=DEFAULT_PORT, *, public_url=None, ask_reader=None, as
                 embedded = review_pages.interactive_section(
                     interactive, self.frame_source(interactive, "/reports/" + identifier), manifest["title"],
                     f"{self.public_url()}/reports/{identifier}" if public else None, "report")
-            scripts = (("controls.js",) + (("responses.js", "report.js") if fields else ()) + ("asks.js", "report_page.js", "selection_messages.js")
+            scripts = (("controls.js", "reading.js") + (("responses.js", "report.js") if fields else ()) + ("asks.js", "report_page.js", "selection_messages.js")
                        + (("embedded_host.js",) if interactive else ()) + (("plan_edits.js",) if plans else ()))
             # Earlier versions, newest first, give the measures their trend and their value last time.
             later = [version["id"] for version in operation["versions"]]
@@ -761,8 +777,12 @@ def make_server(root, port=DEFAULT_PORT, *, public_url=None, ask_reader=None, as
                 elif path.startswith("/api/document-state/"):
                     kind, _, identifier = path.removeprefix("/api/document-state/").partition("/")
                     self.send(200, states.read(self.document_state_item(kind, identifier)[0]))
+                elif path.startswith("/api/reading/"):
+                    kind, _, item = path.removeprefix("/api/reading/").partition("/")
+                    self.send(200, reading.summary(kind, item))
                 elif path.startswith("/api/responses/"):
-                    self.send(200, reports.responses(path.removeprefix("/api/responses/")))
+                    identifier = path.removeprefix("/api/responses/")
+                    self.send(200, {**reports.responses(identifier), "reading": reading.summary("report", identifier)})
                 elif cors:
                     identifier = path.removeprefix("/api/report-responses/")
                     if not self.report_access(identifier):
@@ -811,7 +831,7 @@ def make_server(root, port=DEFAULT_PORT, *, public_url=None, ask_reader=None, as
                     self.send(404, {"error": "This page does not exist."})
             except StatusError as error:
                 self.send(404, {"error": str(error)}, cors=cors)
-            except OSError:
+            except (OSError, sqlite3.Error):
                 self.send(503, {"error": "Status storage is unavailable. Try Refresh."}, cors=cors)
 
         def do_POST(self):
@@ -836,6 +856,9 @@ def make_server(root, port=DEFAULT_PORT, *, public_url=None, ask_reader=None, as
                     raise ValueError("Provide the expected action fields.")
                 if cors or path == "/api/responses":
                     self.send(200, reports.save_responses(identifier if cors else body["id"], body["values"], body["revision"]), cors=cors)
+                elif path == "/api/reading":
+                    reading.record(body["kind"], body["id"], body["view"], body["active_ms"], body.get("decision"))
+                    self.send(200, {"recorded": True})
                 elif path == "/api/preferences":
                     self.send(200, read_preferences.change_preference(preference_file, body))
                 elif path == "/api/dismiss":
@@ -936,7 +959,7 @@ def make_server(root, port=DEFAULT_PORT, *, public_url=None, ask_reader=None, as
                 self.send(400, {"error": "The request is nested too deeply."}, cors=cors)
             except (ValueError, UnicodeError) as error:
                 self.send(400, {"error": str(error)}, cors=cors)
-            except OSError:
+            except (OSError, sqlite3.Error):
                 self.send(503, {"error": "The change could not be saved. Try again."}, cors=cors)
 
     server = ThreadingHTTPServer(("127.0.0.1", port), Handler)

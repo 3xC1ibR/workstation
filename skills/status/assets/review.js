@@ -3,6 +3,7 @@
   const {make, reviewButton, time, elapsed, shortDate, listTitle, fitTitles, conversationLink, createChevron, createReviewMetadata, reviewAge, inlineText, appendReviewContext, pathTitle,
          base, request, measure, DOMAINS, RECOMMENDED, closeAction, choicesFor, responseTarget, respondToItem, markItem,
          responseStatus, createNotNow, createClose, createResponsePanel} = window.StatusControls;
+  const reading = window.StatusReading;
   const element = id => document.getElementById(id);
   const root = element("review-root");
   let review = null, signature = "", undo = null, noticeTimer = null, revision = 0, searched = "";
@@ -300,6 +301,8 @@
       key, kind: item.kind, state: isUnread ? "unread" : "read", closed, href, title: item.title,
       flags, excerptNode, at: item.received_at, actionNodes: buildActions(item)
     });
+    node.dataset.readingKind = item.kind === "operation" ? "report" : item.kind;
+    node.dataset.readingId = item.kind === "operation" ? item.latest : item.id;
     if (item.kind === "operation") {
       node.dataset.operationState = item.state || "unknown";
       const link = node.querySelector(".row-open"), stateWord = STATE_WORDS[item.state] || "State not reported";
@@ -466,6 +469,7 @@
     const queue = triageScope === "reports" ? reportQueue : needsQueue;
 
     if (!queue.length) {
+      reading?.show();
       drawToolbar(queue, 0);
       element("triage-rail").replaceChildren();
       element("triage-split-pane").hidden = true;
@@ -484,6 +488,7 @@
     triageActiveIndex = currentIdx;
     const active = queue[currentIdx];
     const activeKey = itemKey(active);
+    reading?.show(active.kind === "operation" ? "report" : active.kind, active.kind === "operation" ? active.latest : active.id);
     drawToolbar(queue, currentIdx);
 
     // Queue (desktop): whole titles, one quiet line, the current item marked by an ink edge.
@@ -964,6 +969,7 @@
 
     // Render active mode
     if (currentMode === "triage") renderTriageMode(allItems, matchingAsks, query);
+    else reading?.show();
     if (currentMode === "brief") {
       renderBriefMode(allItems, matchingAsks, query);
     }
@@ -1052,7 +1058,7 @@
       failure("");
       element("review-coverage").hidden = !result.unreadable;
       element("review-coverage").textContent = `${plural(result.unreadable, "record")} could not be read. Everything else remains available.`;
-      const next = JSON.stringify(result);
+      const next = JSON.stringify(result, (key, value) => key === "reading" ? undefined : value);
       if (next !== signature) { signature = next; review = result; render(); }
     } catch (error) { if (current === revision) failure(error.message); }
   }

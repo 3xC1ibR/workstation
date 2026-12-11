@@ -1,8 +1,8 @@
 "use strict";
 importScripts("./notification-worker.js");
 const scope = self.registration.scope;
-const cacheName = "status-review-v1-" + new URL(scope).pathname;
-const shell = ["", "tokens.css","style.css","review.css","controls.js","asks.js","review.js","selection_messages.js",
+const cacheName = "status-review-v2-" + new URL(scope).pathname;
+const shell = ["", "tokens.css","style.css","review.css","controls.js","reading.js","asks.js","review.js","selection_messages.js",
   "notifications.js","status-notifications.js","icon-180.png","icon-512.png"];
 const addresses = shell.map(name => new URL(name, scope).href);
 self.addEventListener("install", event => {

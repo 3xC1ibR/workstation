@@ -11,6 +11,7 @@
   document.addEventListener("click", event => { if (history?.open && !history.contains(event.target)) history.open = false; });
   document.addEventListener("keydown", event => { if (event.key === "Escape" && history?.open) { history.open = false; history.querySelector("summary").focus(); } });
   if (!configuration.delivery) return;
+  window.StatusReading?.show("delivery", configuration.delivery.id);
 
   // `delivery` is the version this page shows. A response belongs to the whole delivery and names the version it was given on.
   let delivery = {...configuration.delivery, kind: "delivery"};
