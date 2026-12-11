@@ -136,6 +136,12 @@ by inviting eyeballing and hiding unverified gaps.
 - **Name things cleanly:** No raw internal IDs (`acct_...`, `i-...`, hex thread
   IDs) in prose; verify dollar figures survive shell quoting; remove stale chat
   reply instructions (`Reply "bundle" to approve`).
+- **Proposal and verified facts only—zero internal draft or critic narration:**
+  Do not recount unpublished first drafts (`v1 → v2`), internal model critiques,
+  or intermediate prompt iterations. Internal review happens before publication;
+  the principal sees only the finished proposal and real-world state changes.
+  Never put unpublished draft diffs or informational comparisons inside
+  `plan_diffs`, whose rows carry live `Include` / `Edit` execution controls.
 
 ## 3. Verification before publishing
 

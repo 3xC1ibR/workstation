@@ -8,7 +8,7 @@ import unittest
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts"))
 from build_status import render, validate as validate_report
-from card_text import card, draft_delivery, draft_report
+from card_text import card, draft_delivery, draft_report, plan_text
 from delivery_store import MANIFEST_LIMIT, publish, validate as validate_delivery
 from report_blocks import render_plan_diffs
 from report_checks import check_delivery_gates, check_report_gates
@@ -133,3 +133,26 @@ class PlanDiffTests(unittest.TestCase):
                 with self.subTest(field=key, gates=gates):
                     blocking, _ = gates(document)
                     self.assertTrue(any("raw identifiers" in issue for issue in blocking))
+
+    def test_internal_draft_version_changelogs_are_blocked_from_plan_diffs(self):
+        for bad_header in (
+            {"title": "What Fable changed from draft v1 to v2"},
+            {"title": "Prompt revisions", "summary": "Key fixes from v1 to v2 before launch."},
+            {"title": "Draft v1 -> v2 diff"},
+        ):
+            plan = {**bad_header, "changes": [ROWS[2]]}
+            for gates, document in (
+                (check_report_gates, {**REPORT, "plan_diffs": [plan]}),
+                (check_delivery_gates, {**DELIVERY, "plan_diff": plan}),
+            ):
+                with self.subTest(header=bad_header, gates=gates):
+                    blocking, _ = gates(document)
+                    self.assertTrue(any("internal draft/version edits" in issue for issue in blocking))
+
+    def test_plan_text_exposes_editable_rows_for_fresh_reader_audit(self):
+        plan = {"title": "Overnight workstreams", "summary": "Toggle any row before approving.", "changes": ROWS[:3]}
+        rendered = plan_text({**REPORT, "plan_diffs": [plan]})
+        for expected in ("Editable change plan", "Overnight workstreams", "Fallback check: Daily",
+                         "Review start: 02:00 -> 02:15", "Wake trigger: Timer -> Completion event"):
+            self.assertIn(expected, rendered)
+        self.assertEqual(plan_text(REPORT), "")

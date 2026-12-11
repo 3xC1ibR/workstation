@@ -107,7 +107,7 @@ Illustrative example, not operational data:
 
 ## Operational change plans
 
-Use top-level `plan_diffs` for operational or configuration changes the user should see before responding. Inside a section, use a single `plan_diff` object or a `plan_diffs` list. A plan can be the entire content of a section. Use `changes` at the report root for developments since the previous version.
+Use top-level `plan_diffs` for operational, configuration, or execution-plan changes the user should see and be able to toggle (`Include`) or `Edit` before responding. Inside a section, use a single `plan_diff` object or a `plan_diffs` list. A plan can be the entire content of a section. Use `changes` at the report root for developments since the previous published version. Never put unpublished internal draft diffs (`draft v1 to v2`, what a reviewer changed before publication) or non-executable informational tables inside `plan_diffs`: if unchecking `Include` on a row does not skip a real-world change or workstream, it does not belong in `plan_diffs`.
 
 ```json
 {

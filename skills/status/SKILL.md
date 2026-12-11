@@ -144,8 +144,14 @@ deliveries (each row 1 crisp sentence, ≤ 20–25 words):
   file byte/KB sizes (`, 166 KB)`), or bare unlinked relative paths
   (`out/proactive-.../`). Link every artifact in `links`, `sources`, or clickable
   Markdown links `[Label](url)`.
+- **No internal draft or reviewer narration ("no sausage-making")**: Internal
+  critic passes, cold-reader loops, and unpublished `draft v1 → v2` revisions
+  exist to improve the proposal *before* the user sees it. Show only what you
+  are proposing now, the verified facts, and the real tradeoffs—never add blocks
+  or tables explaining what an internal reviewer changed in an unpublished first
+  draft.
 
-For a proposed or completed change to a schedule, standing rule, service, architecture or budget, use a structured change plan. Give each target its own row and describe what the change means for the user. A report accepts top-level `plan_diffs`. A report section or delivery accepts `plan_diff` or `plan_diffs`. Counts are calculated from the rows. See the [report schema and example](references/report-format.md#operational-change-plans) and [delivery example](references/deliveries.md#operational-change-plans). The user can skip, edit, annotate and add rows on the latest version; his edits arrive with his next Approve, Done or Reply and as `plan_edits` in `read_responses.py` output. Follow the plan as he left it.
+For a proposed or completed change to a schedule, standing rule, service, architecture or budget, use a structured change plan. Give each target its own row and describe what the change means for the user. A report accepts top-level `plan_diffs`. A report section or delivery accepts `plan_diff` or `plan_diffs`. Counts are calculated from the rows. See the [report schema and example](references/report-format.md#operational-change-plans) and [delivery example](references/deliveries.md#operational-change-plans). The user can skip, edit, annotate and add rows on the latest version; his edits arrive with his next Approve, Done or Reply and as `plan_edits` in `read_responses.py` output. Follow the plan as he left it. Every `plan_diffs` row renders with interactive `Include` and `Edit` controls, so put **only** real-world execution or state changes there—never internal `v1 → v2` draft changelogs, critic notes, or informational comparisons where unchecking `Include` has no execution meaning.
 
 ### 4. Decisions he can make from the card
 Every decision-bearing report or delivery must satisfy the seven criteria in
@@ -223,10 +229,12 @@ python3 -B <skill-directory>/scripts/card_text.py --document /absolute/path/stat
 python3 -B <skill-directory>/scripts/card_text.py --delivery-document /absolute/path/delivery.json
 ```
 
-Ask the reader four things: what is being asked, what exactly happens if he
+Ask the reader five things: what is being asked, what exactly happens if he
 approves (which agent changes what), whether approving would start two or more
-things he might want to decide separately, and what it could not tell from the
-card. Publish when its answers match what you meant and nothing is bundled.
+things he might want to decide separately, whether every editable `plan_diffs`
+row is a real-world action he can include/skip/edit (rather than internal draft
+history or process commentary), and what it could not tell from the card.
+Publish when its answers match what you meant and nothing is bundled.
 When they do not, fix the card, not the reader: you write the item yourself, because you know the work, and
 the reader only tells you what a person without your context sees. Include a
 few cards he liked and disliked as examples of his taste

@@ -19,6 +19,7 @@ from pathlib import Path
 
 from delivery_store import Deliveries
 from register_status import inbox_directory
+from report_blocks import PLAN_SYMBOLS, document_plans
 from status_store import StatusReports
 from triage_metadata import delivery_ask, enrich_delivery, enrich_operation, report_ask
 
@@ -82,6 +83,31 @@ def card(item, kind):
     return "\n".join(lines)
 
 
+def plan_text(document):
+    """Render editable plan_diffs blocks so a fresh reader sees every row that renders with Include/Edit controls."""
+    plans = list(document_plans(document or {}))
+    if not plans:
+        return ""
+    lines = ["", "Editable change plan (each row has [x] Include / Edit on the page):"]
+    for location, plan in plans:
+        heading = plan.get("title") or location
+        lines.append(f"  {heading}")
+        if plan.get("summary"):
+            lines.append(f"    {plan['summary']}")
+        for row in plan.get("changes") or []:
+            symbol = PLAN_SYMBOLS.get(row.get("action"), row.get("action", "?"))
+            action = row.get("action", "")
+            detail = ""
+            if "current" in row and "proposed" in row:
+                detail = f": {row['current']} -> {row['proposed']}"
+            elif "proposed" in row:
+                detail = f": {row['proposed']}"
+            elif "current" in row:
+                detail = f": {row['current']}"
+            lines.append(f"    - [x] {symbol} ({action}) {row.get('target', '')}{detail}")
+    return "\n".join(lines)
+
+
 def draft_report(document):
     """The review-list record a report document would have once published."""
     record = enrich_operation({"title": document["title"], "subject": document.get("subject"), "summary": document.get("summary"),
@@ -135,16 +161,20 @@ def main():
             from build_status import validate
             document = json.loads(arguments.document.read_text(encoding="utf-8"))
             validate(document)
-            text = card(draft_report(document), "operation")
+            text = card(draft_report(document), "operation") + plan_text(document)
         elif arguments.delivery_document:
             from delivery_store import validate
             document = json.loads(arguments.delivery_document.read_text(encoding="utf-8"))
             validate(document)
-            text = card(draft_delivery(document, arguments.body.read_text(encoding="utf-8") if arguments.body else None), "delivery")
+            text = card(draft_delivery(document, arguments.body.read_text(encoding="utf-8") if arguments.body else None), "delivery") + plan_text(document)
         elif arguments.report:
-            text = card(StatusReports(root)._named_operation(arguments.report), "operation")
+            reports = StatusReports(root)
+            op = reports._named_operation(arguments.report)
+            doc = reports.document(op["latest"]) if op.get("latest") else {}
+            text = card(op, "operation") + plan_text(doc)
         else:
-            text = card(Deliveries(root).record(arguments.delivery), "delivery")
+            record = Deliveries(root).record(arguments.delivery)
+            text = card(record, "delivery") + plan_text(record)
     except (ValueError, KeyError, OSError) as error:
         parser.error(str(error))
     print(text)

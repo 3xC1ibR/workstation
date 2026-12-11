@@ -48,6 +48,10 @@ EXPLAIN_HEADING = re.compile(
     re.IGNORECASE,
 )
 OPAQUE_SEED_REF = re.compile(r"\bSeed\s+#?\d+\b", re.IGNORECASE)
+DRAFT_DIFF_NOISE = re.compile(
+    r"\b(?:from\s+(?:draft\s+)?v\d+\s+to\s+v\d+|draft\s+v\d+\s+(?:to|->|→|vs\.?)\s+v\d+|what\s+\w+\s+changed\s+from\s+(?:draft\s+)?v\d+)\b",
+    re.IGNORECASE,
+)
 TITLE_CASE_PHRASE = re.compile(
     r"\b(?:[A-Z][a-z]+(?:-[a-z]+-[A-Z][a-z]+|-[A-Z][a-z]+)?)"
     r"(?:\s+(?:[A-Z][a-z]+(?:-[a-z]+-[A-Z][a-z]+|-[A-Z][a-z]+)?)){2,}\b"
@@ -93,7 +97,14 @@ def _check_plan_diffs(document, blocking):
         blocking.append(str(error))
         return
     for location, plan in document_plans(document):
-        texts = [plan.get("title", ""), plan.get("summary", "")]
+        header_texts = [plan.get("title", ""), plan.get("summary", "")]
+        if any(DRAFT_DIFF_NOISE.search(value) for value in header_texts):
+            blocking.append(
+                f"{location} describes internal draft/version edits rather than real-world changes. "
+                "Every plan_diff row renders with Include/Edit execution controls; omit unpublished v1-to-v2 draft history "
+                "and show only the current proposed actions."
+            )
+        texts = list(header_texts)
         texts.extend(value for row in plan["changes"] for value in row.values())
         if any(IDENTIFIER.search(value) for value in texts):
             blocking.append(f"{location} contains raw identifiers. Use readable names and put identifiers in sources or links.")
