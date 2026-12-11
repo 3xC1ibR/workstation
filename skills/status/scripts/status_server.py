@@ -128,8 +128,16 @@ def public_address(value):
     return f"https://{address.netloc}", address.netloc, address.path.rstrip("/")
 
 
-def read_tailscale_self_addresses():
-    """Read only this running Tailscale node's addresses; discovery failures grant no authority."""
+TRUSTED_TAILSCALE_PEERS = frozenset({
+    "iphone-15-pro",
+    "ipad-air-gen-4",
+    "palma-2",
+    "ronnie-quinonez---fh3yxl504m",
+})
+
+
+def read_tailscale_self_addresses(trusted_peers=TRUSTED_TAILSCALE_PEERS):
+    """Read this running Tailscale node's addresses plus named personal client peers; discovery failures grant nothing."""
     candidates = [shutil.which("tailscale"), "/Applications/Tailscale.app/Contents/MacOS/Tailscale",
                   str(Path.home() / "Applications/Tailscale.app/Contents/MacOS/Tailscale")]
     for executable in dict.fromkeys(candidate for candidate in candidates if candidate):
@@ -142,7 +150,24 @@ def read_tailscale_self_addresses():
             values = status["Self"]["TailscaleIPs"]
             if not isinstance(values, list) or not all(isinstance(value, str) for value in values):
                 return frozenset()
-            return frozenset(ipaddress.ip_address(value) for value in values)
+            addresses = {ipaddress.ip_address(value) for value in values}
+            peers = status.get("Peer")
+            if trusted_peers and isinstance(peers, dict):
+                for peer in peers.values():
+                    if not isinstance(peer, dict):
+                        continue
+                    dns_name = peer.get("DNSName")
+                    peer_ips = peer.get("TailscaleIPs")
+                    if not isinstance(dns_name, str) or not isinstance(peer_ips, list):
+                        continue
+                    label = dns_name.split(".", 1)[0].strip().lower()
+                    if label not in trusted_peers or not all(isinstance(value, str) for value in peer_ips):
+                        continue
+                    try:
+                        addresses.update(ipaddress.ip_address(value) for value in peer_ips)
+                    except ValueError:
+                        continue
+            return frozenset(addresses)
         except (OSError, subprocess.SubprocessError, ValueError, KeyError, TypeError, AttributeError):
             continue
     return frozenset()

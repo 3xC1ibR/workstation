@@ -55,6 +55,22 @@ class TailscaleDiscoveryTests(unittest.TestCase):
                  patch("status_server.subprocess.run", **({"side_effect": result} if isinstance(result, Exception) else {"return_value": result})):
                 self.assertEqual(read_tailscale_self_addresses(), frozenset())
 
+    def test_named_personal_client_peers_qualify_while_server_peers_do_not(self):
+        peers = {
+            "iphone": {"HostName": "localhost", "DNSName": "iphone-15-pro.tailffa31c.ts.net.", "TailscaleIPs": ["100.95.6.101", "fd7a:115c:a1e0::f01:6b6"]},
+            "ipad": {"HostName": "localhost", "DNSName": "ipad-air-gen-4.tailffa31c.ts.net.", "TailscaleIPs": ["100.118.52.49"]},
+            "palma": {"HostName": "Palma 2", "DNSName": "palma-2.tailffa31c.ts.net.", "TailscaleIPs": ["100.121.101.79"]},
+            "printer": {"HostName": "bedside-printer", "DNSName": "bedside-printer.tailffa31c.ts.net.", "TailscaleIPs": ["100.80.49.46"]},
+            "stoic": {"HostName": "stoic", "DNSName": "stoic.tailffa31c.ts.net.", "TailscaleIPs": ["100.64.23.86"]},
+            "vm": {"HostName": "ribbon-field", "DNSName": "ribbon-field.tailffa31c.ts.net.", "TailscaleIPs": ["100.90.151.92"]},
+            "devbox": {"HostName": "devbox", "DNSName": "devbox.tailffa31c.ts.net.", "TailscaleIPs": ["100.87.15.45"]},
+        }
+        with patch("status_server.shutil.which", return_value="/test/tailscale"), \
+             patch("status_server.subprocess.run", return_value=self.result(Peer=peers)):
+            allowed = read_tailscale_self_addresses()
+        expected = frozenset(map(ipaddress.ip_address, (*SELF_IPS, "100.95.6.101", "fd7a:115c:a1e0::f01:6b6", "100.118.52.49", "100.121.101.79")))
+        self.assertEqual(allowed, expected)
+
     def test_cache_normalizes_serializes_and_keeps_good_addresses_through_failures(self):
         now, calls, values = [0], [], [list(SELF_IPS)]
         def read():

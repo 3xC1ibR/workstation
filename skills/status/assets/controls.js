@@ -587,10 +587,15 @@
     let approve = null, reply = null;
     const draft = () => (state.note || "").trim();
     // Known before he presses anything: a response that cannot reach the agent is not offered as if it could.
-    const unreachable = Boolean(target.session && window.StatusAsks?.ribbonField?.unreachable);
+    const rf = window.StatusAsks?.ribbonField;
+    const rfState = rf?.state;
+    const unreachable = Boolean(target.session && rf?.unreachable);
+    const unpaired = Boolean(target.session && rfState === "unpaired");
+    const elsewhere = Boolean(target.session && rfState === "elsewhere");
+    const blocked = unreachable || unpaired || elsewhere;
     const sync = () => {
-      if (approve) approve.disabled = disabled || unreachable || (choices.length > 0 && !state.chosen);
-      if (reply) reply.disabled = disabled || unreachable;            // with nothing written, Reply moves to the field
+      if (approve) approve.disabled = disabled || blocked || (choices.length > 0 && !state.chosen);
+      if (reply) reply.disabled = disabled || blocked;            // with nothing written, Reply moves to the field
     };
     if (choices.length) {
       panel.append(createChoices(`response-choice-${target.id.slice(0, 12)}`, "Decision options", choices, state.chosen, disabled, value => { state.chosen = value; sync(); }));
@@ -617,6 +622,13 @@
     if (unreachable) {
       const words = choices.length ? "Approve and Reply" : needs.length ? "Done and Reply" : "Reply";
       const notice = make("p", `Ribbon Field isn't answering on this Mac, so ${words} can't reach ${target.agent || "the agent"}. Open Ribbon Field, then reload this page.${asks ? " Not now and Close still work." : ""}`, "failure");
+      notice.setAttribute("role", "status");
+      panel.append(notice);
+    } else if (unpaired && rf?.createPairingForm) {
+      panel.append(rf.createPairingForm(() => window.dispatchEvent(new CustomEvent("status:ribbon-field"))));
+    } else if (elsewhere) {
+      const words = choices.length ? "Approve and Reply" : needs.length ? "Done and Reply" : "Reply";
+      const notice = make("p", `Ribbon Field can't be reached from this address, so ${words} are unavailable here.${asks ? " Not now and Close still work." : ""}`, "failure");
       notice.setAttribute("role", "status");
       panel.append(notice);
     }

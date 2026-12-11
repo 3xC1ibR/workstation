@@ -136,11 +136,11 @@
 
   // Whether this page sends through the Status service on this Mac or through its own Ribbon Field pairing.
   // Pages redraw on "status:ribbon-field" once it is known, so a response that cannot arrive is never offered.
-  let announcedUnreachable = false;
+  let announcedState = "";
   const announce = value => {
-    const unreachable = value?.state === "local" && value.reachable === false;
-    if (unreachable !== announcedUnreachable) {
-      announcedUnreachable = unreachable;
+    const next = value ? `${value.state}:${value.reachable !== false}` : "";
+    if (next !== announcedState) {
+      announcedState = next;
       window.dispatchEvent(new CustomEvent("status:ribbon-field"));
     }
     return value;
@@ -569,6 +569,7 @@
   const editing = () => pairingBusy || [...drafts.values()].some(state => state.busy) || Boolean(document.activeElement?.closest?.(".ask-detail"));
   // The same way to Ribbon Field serves messages about a selection (selection_messages.js).
   window.StatusAsks = {appendRelatedLinks, createAskRow, editing, ribbonField: {connect, queueMessage, createPairingForm,
+    get state() { return LOCAL ? "local" : connection?.state || null; },
     get local() { return LOCAL || connection?.state === "local"; },
     get unreachable() { return connection?.state === "local" && connection.reachable === false; }}};
   connect().catch(() => {});              // known before he reaches a response, not when he presses one
