@@ -1,0 +1,22 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+  <key>Label</key><string>com.rquinonez.disk-capacity</string>
+  <key>ProgramArguments</key>
+  <array>
+    <string>/Users/walle/.pyenv/versions/3.12.7/bin/python3</string>
+    <string>/opt/projects/workstation/scripts/maintain_disk_capacity.py</string>
+    <string>--apply</string>
+  </array>
+  <key>StartCalendarInterval</key>
+  <dict><key>Hour</key><integer>4</integer><key>Minute</key><integer>10</integer></dict>
+  <key>ProcessType</key><string>Background</string>
+  <key>Nice</key><integer>10</integer>
+  <key>LowPriorityIO</key><true/>
+  <key>EnvironmentVariables</key>
+  <dict><key>PATH</key><string>/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin</string></dict>
+  <key>StandardOutPath</key><string>/Users/walle/.local/state/disk-capacity/logs/stdout.log</string>
+  <key>StandardErrorPath</key><string>/Users/walle/.local/state/disk-capacity/logs/stderr.log</string>
+</dict>
+</plist>
