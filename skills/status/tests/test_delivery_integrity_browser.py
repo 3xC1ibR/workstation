@@ -92,7 +92,7 @@ class DeliveryIntegrityBrowserTests(unittest.TestCase):
     def test_report_recommended_choice_rationale_spans_full_text_column(self):
         from build_status import render
         from register_status import register
-        report = fixtures.test_responses.document(decisions=[{
+        report = {**fixtures.document(), "decisions": [{
             "question": "Launch the overnight evaluation?",
             "recommendation": "Launch full run",
             "why": "Settles the open benchmark question.",
@@ -106,10 +106,11 @@ class DeliveryIntegrityBrowserTests(unittest.TestCase):
                 {"label": "Hold until morning", "summary": "Keeps background quota untouched tonight.",
                  "upside": "Saves overnight quota.", "downside": "Delays the benchmark."}
             ]
-        }])
+        }]}
         report_id = register(report, render(report), workspace="/project", operation="fellowship-eval",
                              thread_id="thread-review", root=self.root)
         self.page.set_viewport_size({"width": 1280, "height": 900})
+        self.page.route("**/*:8447/**", lambda route: route.abort())
         self.page.goto(f"{self.origin}/reports/{report_id}")
         detail = self.page.locator(".choice-detail").first
         detail.wait_for(timeout=5000)
