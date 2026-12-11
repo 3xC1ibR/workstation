@@ -9,6 +9,7 @@ import subprocess
 import sys
 import tempfile
 import threading
+import time
 import unittest
 from unittest.mock import patch
 
@@ -39,7 +40,7 @@ class TailscaleDiscoveryTests(unittest.TestCase):
         ])
         for call in run.call_args_list:
             self.assertEqual(call.kwargs["env"], {**os.environ, "TAILSCALE_BE_CLI": "1"})
-            self.assertEqual(call.kwargs["timeout"], 3)
+            self.assertEqual(call.kwargs["timeout"], 6)
             self.assertTrue(call.kwargs["check"])
 
     def test_inactive_malformed_and_unavailable_discovery_grant_no_authority(self):
@@ -54,7 +55,7 @@ class TailscaleDiscoveryTests(unittest.TestCase):
                  patch("status_server.subprocess.run", **({"side_effect": result} if isinstance(result, Exception) else {"return_value": result})):
                 self.assertEqual(read_tailscale_self_addresses(), frozenset())
 
-    def test_cache_normalizes_serializes_and_expires_successes_and_failures(self):
+    def test_cache_normalizes_serializes_and_keeps_good_addresses_through_failures(self):
         now, calls, values = [0], [], [list(SELF_IPS)]
         def read():
             calls.append(True)
@@ -62,21 +63,53 @@ class TailscaleDiscoveryTests(unittest.TestCase):
             if isinstance(value, Exception):
                 raise value
             return value
-        cache = TailscaleAddressCache(read, ttl=10, clock=lambda: now[0])
+        cache = TailscaleAddressCache(read, ttl=10, clock=lambda: now[0], retry=2, retain=100)
         with ThreadPoolExecutor(max_workers=4) as workers:
             results = list(workers.map(lambda _: cache.current(), range(12)))
-        self.assertTrue(all(result == frozenset(map(ipaddress.ip_address, SELF_IPS)) for result in results))
+        both = frozenset(map(ipaddress.ip_address, SELF_IPS))
+        self.assertTrue(all(result == both for result in results))
         self.assertEqual(len(calls), 1)
-        values[0], now[0] = OSError("Unavailable"), 10
-        self.assertEqual(cache.current(), frozenset())
-        values[0], now[0] = [SELF_IPS[0]], 19
-        self.assertEqual(cache.current(), frozenset())
-        now[0] = 20
+        # A failed or empty read (the live failure: a timed-out command) keeps the last good addresses and retries soon.
+        for failure in (OSError("Unavailable"), []):
+            values[0], now[0] = failure, now[0] + 10
+            self.assertEqual(cache.current(), both)
+        reads = len(calls)
+        now[0] += 1
+        self.assertEqual(cache.current(), both)
+        self.assertEqual(len(calls), reads)                  # within the retry interval, no new read
+        now[0] += 1
+        values[0] = [SELF_IPS[0]]
         self.assertEqual(cache.current(), frozenset([ipaddress.ip_address(SELF_IPS[0])]))
-        self.assertEqual(len(calls), 3)
+        # Retention is bounded: once the last good read is older than `retain`, failures grant nothing.
+        values[0] = OSError("Unavailable")
+        now[0] += 101
+        self.assertEqual(cache.current(), frozenset())
         for ttl in (0, -1, 61, float("inf"), float("nan")):
             with self.subTest(ttl=ttl), self.assertRaises(ValueError):
                 TailscaleAddressCache(read, ttl=ttl)
+
+    def test_cache_that_never_read_successfully_grants_nothing(self):
+        cache = TailscaleAddressCache(lambda: [], ttl=10, clock=lambda: 0)
+        self.assertEqual(cache.current(), frozenset())
+        cache = TailscaleAddressCache(lambda: (_ for _ in ()).throw(OSError("Unavailable")), ttl=10, clock=lambda: 0)
+        self.assertEqual(cache.current(), frozenset())
+
+    def test_background_refresh_never_blocks_a_request(self):
+        now, release, started = [0], threading.Event(), threading.Event()
+        def read():
+            if now[0]:
+                started.set()
+                release.wait(5)                              # a slow Tailscale command
+            return list(SELF_IPS)
+        cache = TailscaleAddressCache(read, ttl=10, clock=lambda: now[0], background=True)
+        both = frozenset(map(ipaddress.ip_address, SELF_IPS))
+        self.assertEqual(cache.current(), both)
+        now[0] = 10
+        began = time.monotonic()
+        self.assertEqual(cache.current(), both)
+        self.assertLess(time.monotonic() - began, 0.5)
+        self.assertTrue(started.wait(2))
+        release.set()
 
 
 class LocalForwardingTests(unittest.TestCase):
@@ -166,14 +199,14 @@ class LocalForwardingTests(unittest.TestCase):
                     self.assertEqual(self.request(path, body, forwarded=(SELF_IPS[0],), headers=headers)[0], 403)
         self.assertEqual(self.forwarded, [])
 
-    def test_expired_addresses_lose_forwarding_authority(self):
+    def test_failed_address_reads_keep_forwarding_for_this_mac(self):
+        """The 2026-12-10 failure: a timed-out Tailscale read made this Mac's own browser a stranger for a minute."""
         self.assertTrue(self.request("/api/config", forwarded=(SELF_IPS[0],))[1]["local_forwarding"])
         self.addresses, self.now[0] = [], 5
-        self.assertFalse(self.request("/api/config", forwarded=(SELF_IPS[0],))[1]["local_forwarding"])
+        self.assertTrue(self.request("/api/config", forwarded=(SELF_IPS[0],))[1]["local_forwarding"])
         for path, body in self.posts():
-            self.assertEqual(self.request(path, body, forwarded=(SELF_IPS[0],))[0], 403)
-        self.assertEqual(len(self.reads), 2)
-        self.assertEqual(self.forwarded, [])
+            self.assertEqual(self.request(path, body, forwarded=(SELF_IPS[0],))[0], 200)
+        self.assertFalse(self.request("/api/config", forwarded=("100.64.0.99",))[1]["local_forwarding"])
 
 
 if __name__ == "__main__":

@@ -133,7 +133,7 @@ def read_tailscale_self_addresses():
     for executable in dict.fromkeys(candidate for candidate in candidates if candidate):
         try:
             result = subprocess.run([executable, "status", "--json"], capture_output=True, text=True, check=True,
-                                    timeout=3, env={**os.environ, "TAILSCALE_BE_CLI": "1"})
+                                    timeout=6, env={**os.environ, "TAILSCALE_BE_CLI": "1"})
             status = json.loads(result.stdout)
             if status.get("BackendState") != "Running":
                 return frozenset()
@@ -147,22 +147,61 @@ def read_tailscale_self_addresses():
 
 
 class TailscaleAddressCache:
-    """Bound discovery to one read per interval, including failures, without retaining expired addresses."""
-    def __init__(self, reader, ttl=60, clock=time.monotonic):
+    """This Mac's Tailscale addresses, read at most once per interval and kept through failed reads.
+
+    A failed, empty or slow read does not mean this Mac's addresses changed, so the last good addresses stay in force
+    for up to `retain` seconds while reads are retried every `retry` seconds. A cache that has never read successfully,
+    or whose last good read is older than `retain`, grants nothing. With `background`, a known cache refreshes in a
+    separate thread, so a waiting request never runs the Tailscale command.
+    """
+    def __init__(self, reader, ttl=60, clock=time.monotonic, *, retry=5, retain=3600, background=False):
         if not 0 < ttl <= 60:
             raise ValueError("The Tailscale address cache interval must be greater than zero and at most 60 seconds.")
         self.reader, self.ttl, self.clock = reader, ttl, clock
-        self.addresses, self.expires = frozenset(), 0
+        self.retry, self.retain, self.background = min(retry, ttl), retain, background
+        self.addresses, self.read_at, self.expires, self.refreshing = frozenset(), None, 0, False
         self.lock = threading.Lock()
+
+    def _read(self):
+        try:
+            return frozenset(ipaddress.ip_address(value) for value in self.reader())
+        except (OSError, ValueError, TypeError):
+            return frozenset()
+
+    def _store(self, addresses):
+        now = self.clock()
+        if addresses:
+            self.addresses, self.read_at, self.expires = addresses, now, now + self.ttl
+        else:
+            self.expires = now + self.retry
+            if self.read_at is not None:
+                print(f"Tailscale address read failed; keeping the addresses read {now - self.read_at:.0f}s ago.",
+                      file=sys.stderr, flush=True)
+        self.refreshing = False
+
+    def _refresh(self):
+        addresses = self._read()
+        with self.lock:
+            self._store(addresses)
+
+    def warm(self):
+        """Read once in the background, so the first request after a start does not wait for the command."""
+        with self.lock:
+            if self.refreshing:
+                return
+            self.refreshing = True
+        threading.Thread(target=self._refresh, name="tailscale-addresses", daemon=True).start()
 
     def current(self):
         with self.lock:
-            if self.clock() >= self.expires:
-                try:
-                    self.addresses = frozenset(ipaddress.ip_address(value) for value in self.reader())
-                except (OSError, ValueError, TypeError):
-                    self.addresses = frozenset()
-                self.expires = self.clock() + self.ttl
+            if self.clock() >= self.expires and not self.refreshing:
+                if self.background and self.read_at is not None:
+                    self.refreshing = True
+                    threading.Thread(target=self._refresh, name="tailscale-addresses", daemon=True).start()
+                else:
+                    self._store(self._read())
+            if self.read_at is None or self.clock() - self.read_at > self.retain:
+                return frozenset()
             return self.addresses
 
 
@@ -179,7 +218,7 @@ def make_server(root, port=DEFAULT_PORT, *, public_url=None, ask_reader=None, as
     token = secrets.token_urlsafe(32)
     public = public_address(public_url)
     policy = page_policy(public)
-    tailscale_addresses = TailscaleAddressCache(tailscale_ip_reader, tailscale_ip_ttl, tailscale_ip_clock)
+    tailscale_addresses = TailscaleAddressCache(tailscale_ip_reader, tailscale_ip_ttl, tailscale_ip_clock, background=warm)
     assets = StaticAssets(ASSETS)
 
     class Handler(BaseHTTPRequestHandler):
@@ -755,6 +794,8 @@ def make_server(root, port=DEFAULT_PORT, *, public_url=None, ask_reader=None, as
     server = ThreadingHTTPServer(("127.0.0.1", port), Handler)
     server.ask_reader = asks
     if warm:
+        tailscale_addresses.warm()
+
         def warm_caches():
             """Read every version and the asks once at start, so the first page load after a restart is not the slow one."""
             try:
