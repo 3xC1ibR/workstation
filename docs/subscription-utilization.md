@@ -67,7 +67,7 @@ optional provenance. The example dates and fee are illustrative.
 }
 ```
 
-Additional keys are `claude` and `antigravity`. Update the window when the
+Additional keys are `claude`, `antigravity`, `muse`, and `kimi`. Update the window when the
 provider renews. An absent entry leaves the provider's billing interval unknown.
 Change the stated bundle denominator with `--monthly-cost`. The trailing
 30-day comparison uses that denominator. To verify separate monthly API credit
@@ -138,3 +138,25 @@ with other serializations of that provider response. Antigravity's normal and
 full transcript exports share trajectory steps. Treat historical quota peaks as
 observed lower bounds and any limit rejection as a provider event with its own
 timestamp.
+
+## Kimi and Muse coverage
+
+Kimi Code wire 1.5 journals contribute timestamped request counters from
+`~/.kimi-code/sessions`, including native children and session-scoped
+compaction. Legacy Kimi CLI journals contribute recorded per-step usage from
+`~/.kimi/sessions`. Use `--kimi-code` and `--kimi` to select other roots.
+Ribbon Field maps native session IDs to project and turn evidence. Its
+lifetime Kimi snapshots are excluded from period token counts. The scanner
+excludes copied history before a native fork boundary and keeps absent
+counters unknown. Legacy records without a model stay unpriced.
+
+K2.7 Code HighSpeed uses Moonshot's published API rate. K2.8 Preview has a
+K2.7 Code standard API replacement estimate, identified by `api_rate_basis`
+in the event records. The estimate applies the published comparison rate to
+the retained counters across all observed context lengths. It is an estimate
+of replacement value, and K2.7 Code has a smaller context window.
+
+Muse covers the timestamped completion deltas retained by Ribbon Field.
+Cumulative snapshots and child observations do not contribute token counts.
+Requests with unpublished or ambiguous model rates remain unpriced. Verified
+billing-cycle keys include `codex`, `claude`, `antigravity`, `muse`, and `kimi`.

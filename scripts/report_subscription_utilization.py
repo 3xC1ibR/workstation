@@ -21,8 +21,9 @@ import subprocess
 import tempfile
 from zoneinfo import ZoneInfo
 
-PROVIDERS = ("codex", "claude", "antigravity")
-PROVIDER_NAMES = dict(zip(PROVIDERS, ("OpenAI Codex", "Anthropic Claude", "Google Antigravity")))
+PROVIDER_NAMES = {"codex": "OpenAI Codex", "claude": "Anthropic Claude", "antigravity": "Google Antigravity",
+                  "muse": "Meta Muse", "kimi": "Kimi"}
+PROVIDERS = tuple(PROVIDER_NAMES)
 DAY = 86400
 TOKEN_FIELDS = ("uncached_input", "cache_read", "cache_write", "output", "reasoning")
 TIME_ZONE = "America/Chicago"
@@ -571,6 +572,134 @@ def scan_antigravity(sources, begin, end, audit):
     return list(meters.values())
 
 
+KIMI_WIRE_COUNTERS = ("inputOther", "inputCacheRead", "inputCacheCreation", "output")
+KIMI_LEGACY_COUNTERS = ("input_other", "input_cache_read", "input_cache_creation", "output")
+
+
+def kimi_model(value):
+    name = label(value).casefold().removeprefix("kimi-code/")
+    return {"k2.8 preview": "kimi-for-coding", "kimi-k2.8-preview": "kimi-for-coding",
+            "k2.7 code highspeed": "kimi-for-coding-highspeed"}.get(name, name if name != "unknown" else "Unknown")
+
+
+def kimi_journal(path, begin, end, audit):
+    modern = path.parent.parent.name == "agents"
+    session = path.parents[2] if modern else path.parent
+    agent = path.parent.name if modern else "main"
+    try:
+        state = object_value(json.loads((session / "state.json").read_text()))
+    except (OSError, ValueError):
+        state = {}
+    native = session.name
+    workspace = state.get("cwd") if isinstance(state.get("cwd"), str) else ""
+    measurements = []
+    fork_boundary = False
+    with path.open("rb") as stream:
+        if modern:
+            header = object_value(json.loads(next(stream, b"")))
+            if header.get("type") != "metadata" or header.get("protocol_version") != "1.5":
+                audit["unsupported wire version"] += 1
+                return []
+        for position, row in records(stream, audit, (b'"usage.record"', b'"forked"') if modern else (b'"StatusUpdate"',)):
+            if modern:
+                if row.get("type") == "forked" and row.get("agentId") == agent:
+                    fork_boundary = True
+                    measurements.clear()
+                    continue
+                if (row.get("type") != "usage.record" or row.get("agentId") != agent
+                        or row.get("usageScope") not in {"turn", "session"}):
+                    continue
+                stamp = row.get("time")
+                observed = epoch(stamp / 1000) if type(stamp) in (int, float) else None
+                model = row.get("model")
+                usage, keys = object_value(row.get("usage")), KIMI_WIRE_COUNTERS
+                identity = f"{native}:{agent}:{position}:{stamp}"
+                source = "Kimi Code wire 1.5"
+            else:
+                message = object_value(row.get("message"))
+                if message.get("type") != "StatusUpdate":
+                    continue
+                detail = object_value(message.get("payload"))
+                if not detail.get("token_usage"):
+                    continue
+                observed = epoch(row.get("timestamp"))
+                model = detail.get("model") or row.get("model")
+                usage, keys = object_value(detail.get("token_usage")), KIMI_LEGACY_COUNTERS
+                message_id = detail.get("message_id")
+                identity = (f"legacy:{message_id}" if isinstance(message_id, str) and message_id
+                            else f"{native}:{position}:{observed}")
+                source = "Kimi CLI legacy wire"
+            if observed is None:
+                audit["requests missing valid timestamps"] += 1
+                continue
+            if not begin <= observed < end:
+                continue
+            counters = tuple(number(usage.get(key)) for key in keys)
+            if not any(counters):
+                audit["requests without measured usage"] += 1
+                continue
+            measurements.append(Meter("kimi", source, native, identity, observed, kimi_model(model),
+                                      workspace, *counters))
+    if state.get("forkedFrom") and not fork_boundary and modern:
+        audit["fork journals missing their boundary"] += 1
+        return []
+    return measurements
+
+
+def scan_kimi(paths, begin, end, audit):
+    measured = {}
+    for path in sorted(paths):
+        try:
+            for meter in kimi_journal(path, begin, end, audit):
+                prior = measured.get(meter.record)
+                if prior is not None:
+                    audit["duplicate requests"] += 1
+                    if prior.workspace or not meter.workspace:
+                        continue
+                measured[meter.record] = meter
+        except (OSError, ValueError):
+            audit["unreadable journals"] += 1
+    audit["metered requests"] = len(measured)
+    return list(measured.values())
+
+
+def scan_muse(path, begin, end, audit):
+    """Use timestamped Ribbon Field completions and exclude cumulative observations."""
+    if not path.is_file():
+        audit["missing database"] += 1
+        return []
+    meters = {}
+    with database(path) as db:
+        if not table_exists(db, "thread_usage_samples"):
+            audit["missing usage table"] += 1
+            return []
+        for row in db.execute("""
+            SELECT thread_id,native_id,event_id,model,observed_at,totals_json
+            FROM thread_usage_samples
+            WHERE provider='muse' AND kind='delta' AND scope='direct' AND source_key='muse:completions'
+              AND observed_at>=? AND observed_at<?
+            ORDER BY observed_at,thread_id
+        """, (begin, end)):
+            try:
+                usage = object_value(json.loads(row["totals_json"]))
+            except ValueError:
+                audit["invalid completion counters"] += 1
+                continue
+            cache, write, incoming = (number(usage.get(key)) for key in
+                                      ("cached_input_tokens", "cache_write_input_tokens", "input_tokens"))
+            uncached = incoming - cache - write if None not in (cache, write, incoming) else None
+            identity = f"{row['native_id']}:{row['event_id']}"
+            if identity in meters:
+                audit["duplicate requests"] += 1
+                continue
+            meters[identity] = Meter("muse", "Ribbon Field Muse completion", row["native_id"], identity,
+                                     row["observed_at"], label(row["model"]), "", number(uncached), cache, write,
+                                     number(usage.get("output_tokens")), number(usage.get("reasoning_output_tokens")),
+                                     parent=row["thread_id"])
+    audit["metered requests"] = len(meters)
+    return list(meters.values())
+
+
 def quota_packet(packet, source):
     packet = object_value(packet)
     provider = packet.get("provider")
@@ -670,7 +799,9 @@ def load_ribbon(path, begin, end, source_audit):
                     LEFT JOIN thread_organization o USING(thread_id)
                     LEFT JOIN named_projects n ON n.id=o.project_id"""):
             threads[row["thread_id"]] = dict(row)
-        for provider in ("claude", "antigravity"):
+        for provider in ("claude", "antigravity", "kimi", "muse"):
+            if not table_exists(db, provider + "_sessions"):
+                continue
             columns = "native_id" if provider == "claude" else "native_id,native_session_id"
             for row in db.execute(f"SELECT thread_id,{columns} FROM {provider}_sessions"):
                 for identifier in tuple(row)[1:]:
@@ -837,7 +968,7 @@ def currency_rates(path):
 def api_value(meter, rates):
     if any(getattr(meter, key) is None for key in TOKEN_FIELDS[:4]):
         return None, None
-    model = meter.model
+    model = kimi_model(meter.model) if meter.provider == "kimi" else meter.model
     if meter.provider == "antigravity":
         model = re.sub(r"-(?:xhigh|high|medium|low|minimal)$", "", model)
     schedule = rates["models"].get(model)
@@ -1003,6 +1134,10 @@ def aggregate(meters, rates, periods, threads, native_threads, turns, root):
                       native_session=digest(meter.native), record=digest(meter.record))
         values = api_value(meter, rates)
         record.update(api_value_low=values[0], api_value_high=values[1])
+        if values[0] is not None:
+            basis = rates["models"].get(meter.model, {}).get("basis")
+            if basis:
+                record["api_rate_basis"] = basis
         records.append(record)
         for period in periods:
             if not period["start"] <= meter.observed < period["end"]:
@@ -1140,7 +1275,8 @@ def report_markdown(data, zone):
              + (f" That is **{week[0] / (price * 7 / 30):.2f}×** the seven-day share of a 30-day fee."
                 if week[0] is not None and week[0] == week[1] else ""),
              "The comparison includes locally observed usage whose funding source is unverified. It measures replacement value at published rates. "
-             "Actual spend, incremental savings, and the share funded by each allowance require billing records.", "",
+             "Actual spend, incremental savings, and the share funded by each allowance require billing records.",
+             "K2.8 Preview uses the published K2.7 Code standard API rate as a replacement estimate.", "",
              pressure,
              "## Current provider quota", "",
              "Remaining is 100% minus the recorded percentage. It describes the observation time. Blank or elapsed reset data cannot establish final headroom."]
@@ -1311,11 +1447,11 @@ def make_status(data, zone):
     return {"title": "Subscription utilization", "subject": "Local AI subscriptions",
             "generated_at": iso(data["as_of"]), "timezone": zone.key, "work_type": "standing",
             "domain": "infra", "impact": "medium",
-            "summary": f"Thirty days of priced local activity total {format_value(*comparison)} at published API rates. "
+            "summary": f"Thirty days of priced local activity total {format_value(*comparison)} at published API rates, with a K2.7 Code replacement estimate for K2.8 Preview. "
                        "Live quota shows which pools have room today. Invoice-cycle utilization needs account billing evidence.",
             "state": {"level": "done", "label": "Local workload and provider quotas measured", "confidence": level,
                       "confidence_basis": "Native event counters and provider quota responses with incomplete billing attribution"},
-            "spine": {"what": "The report measures tokens, standard API value, and live quotas for three AI subscriptions.",
+            "spine": {"what": "The report measures tokens, standard API value, and live quotas for five AI providers.",
                       "why": "Past resets and current headroom show where paid capacity is being used.",
                       "call": "Use the live pools for near-term allocation. Verify invoice dates before comparing full billing cycles."},
             "stats": [{"label": "30-day value / monthly fee", "value": multiple}],
@@ -1375,6 +1511,9 @@ def main(argv=None):
     parser.add_argument("--auxiliary-state", type=Path, default=home / ".local/state")
     parser.add_argument("--codex", type=Path, default=home / ".codex")
     parser.add_argument("--claude", type=Path, default=home / ".claude")
+    parser.add_argument("--kimi-code", type=Path,
+                        default=Path(os.environ.get("KIMI_CODE_HOME") or home / ".kimi-code").expanduser())
+    parser.add_argument("--kimi", type=Path, default=home / ".kimi", help="Legacy Kimi CLI directory")
     parser.add_argument("--antigravity-ribbon", type=Path, default=ribbon_dir / "providers/antigravity")
     parser.add_argument("--antigravity-native", type=Path, default=home / ".gemini/antigravity-cli")
     parser.add_argument("--refresh-quota", action="store_true", help="Read signed-in provider quota through Ribbon Field and Antigravity CLI")
@@ -1429,11 +1568,15 @@ def main(argv=None):
                            "Antigravity CLI": source_files(args.antigravity_native, ("transcript.jsonl",), gate,
                                                           audit["Antigravity CLI"])}
     antigravity = scan_antigravity(antigravity_sources, usage_begin, end, audit["Antigravity native"])
+    kimi_paths = source_files(args.kimi_code / "sessions", ("wire.jsonl",), gate, audit["Kimi Code"])
+    kimi_paths += source_files(args.kimi / "sessions", ("wire.jsonl",), gate, audit["Kimi legacy"])
+    kimi = scan_kimi(set(kimi_paths), usage_begin, end, audit["Kimi requests"])
+    muse = scan_muse(args.ribbon, usage_begin, end, audit["Muse completions"])
     windows = {row for row in (*codex_limits, *claude_limits, *receipts, *recent) if usage_begin <= row.observed <= end}
     current, past = summarize_windows(windows, end, usage_begin)
     periods = make_periods(end, zone, current, billing)
     rates = currency_rates(args.rates)
-    meters = codex + ramble + claude + antigravity
+    meters = codex + ramble + claude + antigravity + kimi + muse
     records = aggregate(meters, rates, periods, threads, native_threads, turns, args.projects)
     activity, activity_records = turn_activity(turns, threads, periods, args.projects, zone)
     args.output.mkdir(parents=True, exist_ok=True, mode=0o700)
@@ -1441,6 +1584,7 @@ def main(argv=None):
             "periods": periods, "activity": activity, "current_quota": [asdict(row) for row in current],
             "past_quota": past, "source_audit": audit, "meter_coverage": meter_coverage(meters),
             "rate_date": rates["verified_date"],
+            "provider_rate_dates": rates.get("provider_verified_dates", {}),
             "report_path": str((args.output / "report.md").resolve()),
             "reconciliation": reconciliation(codex, snapshots, begin),
             "sources": {**rates["sources"],

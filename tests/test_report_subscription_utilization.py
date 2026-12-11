@@ -163,6 +163,67 @@ class SubscriptionUtilizationTests(unittest.TestCase):
         self.assertIsNone(meters[0].reasoning)
         self.assertEqual(audit["calls with unverified rollout overlap"], 1)
 
+    def test_kimi_modern_fork_compaction_and_cross_root_copies(self):
+        main = self.root / "current" / "sessions" / "workspace" / "session_a" / "agents" / "main" / "wire.jsonl"
+        copy = self.root / "archive" / "sessions" / "workspace" / "session_a" / "agents" / "main" / "wire.jsonl"
+        child = main.parents[1] / "agent-0" / "wire.jsonl"
+        header = {"type": "metadata", "protocol_version": "1.5"}
+        usage = dict(zip(report.KIMI_WIRE_COUNTERS, (100, 40, 0, 20)))
+        event = {"type": "usage.record", "agentId": "main", "model": "kimi-code/kimi-for-coding",
+                 "usageScope": "turn", "time": int((self.end - 120) * 1000), "usage": usage}
+        compacted = {**event, "usageScope": "session", "model": "kimi-code/kimi-for-coding-highspeed"}
+        fork = {"type": "forked", "agentId": "main"}
+        write_rows(main, [header, event, fork, event, compacted, {**event, "time": int(self.end * 1000)}])
+        write_rows(copy, [header, event, fork, event, compacted])
+        write_rows(child, [header, {**event, "agentId": "agent-0", "model": "K2.8 Preview",
+                                   "usage": {"inputOther": 24, "output": 6}}])
+        audit = Counter()
+        meters = report.scan_kimi([copy, child, main], self.begin, self.end, audit)
+        self.assertEqual(len(meters), 3)
+        self.assertEqual(audit["duplicate requests"], 2)
+        priced = {item.model: report.api_value(item, self.rates) for item in meters if item.cache_read is not None}
+        self.assertEqual(priced["kimi-for-coding"], (Decimal("0.0001826"),) * 2)
+        self.assertEqual(priced["kimi-for-coding-highspeed"], (Decimal("0.0003652"),) * 2)
+        incomplete = next(item for item in meters if item.cache_read is None)
+        self.assertEqual((incomplete.model, incomplete.output, incomplete.reasoning), ("kimi-for-coding", 6, None))
+        self.assertEqual(report.api_value(incomplete, self.rates), (None, None))
+        classification = report.classify_meter(incomplete, {"thread": {"cwd": "/projects/agent-coord"}},
+                                               {("kimi", "session_a"): "thread"}, {}, Path("/projects"))
+        self.assertEqual(classification[0], "agent-coord")
+
+    def test_kimi_legacy_request_identity_deduplicates_fork_replay(self):
+        first = self.root / "sessions" / "workspace" / "first" / "wire.jsonl"
+        second = first.parents[1] / "second" / "wire.jsonl"
+        event = {"timestamp": self.end - 8, "message": {"type": "StatusUpdate", "payload": {
+            "message_id": "request-1", "token_usage": dict(zip(report.KIMI_LEGACY_COUNTERS, (11, 7, 0, 3))),
+        }}}
+        write_rows(first, [event])
+        write_rows(second, [event])
+        audit = Counter()
+        [meter] = report.scan_kimi([first, second], self.begin, self.end, audit)
+        self.assertEqual((meter.uncached_input, meter.cache_read, meter.output, meter.model), (11, 7, 3, "Unknown"))
+        self.assertEqual(audit["duplicate requests"], 1)
+
+    def test_muse_only_counts_ribbon_completion_deltas(self):
+        path = self.root / "state.sqlite3"
+        counters = json.dumps({"cached_input_tokens": 30, "cache_write_input_tokens": 5,
+                               "input_tokens": 100, "output_tokens": 60, "reasoning_output_tokens": 7})
+        with sqlite3.connect(path) as database:
+            database.execute("""CREATE TABLE thread_usage_samples (
+                thread_id,native_id,event_id,model,observed_at,totals_json,provider,kind,scope,source_key)""")
+            database.executemany("INSERT INTO thread_usage_samples VALUES (?,?,?,?,?,?,?,?,?,?)", [
+                ("rf", "native", "call", "muse-spark-1.3", self.end - 15, counters,
+                 "muse", "delta", "direct", "muse:completions"),
+                ("duplicate", "native", "call", "muse-spark-1.3", self.end - 15, counters,
+                 "muse", "delta", "direct", "muse:completions"),
+                ("rf", "native", "", "", self.end - 1, counters, "muse", "snapshot", "direct", "muse:cumulative"),
+            ])
+        [meter] = report.scan_muse(path, self.begin, self.end, Counter())
+        self.assertEqual((meter.uncached_input, meter.cache_read, meter.cache_write, meter.output, meter.reasoning),
+                         (65, 30, 5, 60, 7))
+        self.assertIsNotNone(report.api_value(meter, self.rates)[0])
+        self.assertEqual(set(report.PROVIDERS), {"claude", "codex", "antigravity", "muse", "kimi"})
+
     def test_fixture_generation_is_repeatable_and_preserves_nulls(self):
         codex = self.root / "codex"
         transcript = codex / "sessions" / "one.jsonl"
@@ -176,7 +237,7 @@ class SubscriptionUtilizationTests(unittest.TestCase):
         missing = str(self.root / "missing")
         arguments = ["--output", str(output), "--as-of", self.date, "--codex", str(codex),
                      "--ribbon", missing, "--claude", missing, "--antigravity-native", missing,
-                     "--antigravity-ribbon", missing, "--auxiliary-state", missing]
+                     "--antigravity-ribbon", missing, "--auxiliary-state", missing, "--kimi-code", missing, "--kimi", missing]
         report.main(arguments)
         before = {path.name: path.read_bytes() for path in output.iterdir()}
         report.main(arguments)
