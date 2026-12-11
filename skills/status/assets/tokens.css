@@ -121,5 +121,5 @@
   --plan-label-width: 100px; --plan-check-size: 15px; --plan-row-inset: 16px; --plan-symbol-width: 24px;
 }
 @media (max-width: 640px) {
-  :root { --sheet-inset: 20px; --sheet-inset-top: 20px; --sheet-radius: 16px; --control-frame: 36px; --sheet-title: 23px; --sheet-title-leading: 29px; --ask-title: 20px; --ask-title-leading: 26px; --icon-button: 44px; --tab-height: 44px; --plan-label-width: 60px; --plan-row-inset: 14px; }
+  :root { --sheet-inset: 20px; --sheet-inset-top: 20px; --sheet-radius: 16px; --control-frame: 36px; --sheet-title: 23px; --sheet-title-leading: 29px; --ask-title: 20px; --ask-title-leading: 26px; --icon-button: 44px; --tab-height: 44px; --plan-label-width: 68px; --plan-row-inset: 14px; }
 }
