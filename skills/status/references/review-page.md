@@ -397,12 +397,19 @@ tailnet address). On another tailnet device a paired browser queues it in
 Ribbon Field directly. An unpaired browser offers the same inline pairing
 form after a send attempt; pairing preserves the selected passage and written
 question, and the user then presses Send or Explain. **Approve**, **Done** and
-**Reply** on a report or delivery use this same connection discovery: the page
-records the response, sends the message, and then records that it was
-delivered (`POST /api/response-receipt`, which sets `response.notified_at`).
-When the message cannot be sent the response is still recorded, the page says
-"Recorded here. It did not reach the agent", and the item offers **Send to
-agent**. The service
+**Reply** on a report or delivery use this same connection discovery, and the
+message is sent **before** the response is recorded. Where the service forwards,
+the page posts the response with its `message` to `/api/delivery-response` or
+`/api/operation-triage`; the service sends it and writes the response with
+`notified_at` in the same write, or answers 502 and writes nothing. A paired
+browser on another device queues the message first and records the response and
+its receipt (`POST /api/response-receipt`) only after that. When the message
+cannot be sent, nothing is recorded: the item stays open with his choice and
+note, and the error is shown as an alert. `GET /api/config` reports
+`ribbon_field_reachable`; when the service forwards and Ribbon Field does not
+answer, Approve, Done and Reply are disabled up front with a note saying why,
+while Not now and Close, which notify no one, still work. **Send to agent**
+remains for responses recorded unsent before 2026-12-10. The service
 resolves the conversation from the item; the page cannot choose another.
 Usage events record `item_message` with the action `explain` or `question`.
 

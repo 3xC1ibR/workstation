@@ -419,9 +419,9 @@ under Ongoing until it finishes, you withdraw it, or he closes it.
 
 A message from Approve, Done or Reply names the item and version and says what
 to do next. Act on it when it arrives; `read_responses.py` shows the same
-response, with `notified_at` set once the page delivered it. Read responses on
-each wake as well, because a response made on a device without a Ribbon Field
-pairing is recorded but not sent:
+response, with `notified_at` set: Approve, Done and Reply are recorded only
+once they reached your conversation. Read responses on each wake as well, for
+Not now, Close and ratings, which notify no one:
 
 ```sh
 python3 -B <skill-directory>/scripts/read_responses.py --deliveries --agent stable-agent-name --since <last-read-time>

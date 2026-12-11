@@ -197,6 +197,13 @@ class LocalForwardingBrowserTests(unittest.TestCase):
         self.assertEqual(self.browser_reads, [])
         self.assertEqual(self.failures, [])
 
+    def forwarding_known(self):
+        for _ in range(100):
+            if self.page.evaluate("StatusAsks.ribbonField.local"):
+                return
+            self.page.wait_for_timeout(50)
+        self.fail("The page never learned that the Status service forwards to Ribbon Field.")
+
     def test_report_and_delivery_approval_and_reply_discover_forwarding_before_asks(self):
         # The report asks something, so it takes an approval and a reply; the delivery asks nothing and takes a reply.
         scenarios = (("reports", self.report, "Approve", "Approved"), ("reports", self.report, "Reply", "With the agent"),
@@ -206,7 +213,7 @@ class LocalForwardingBrowserTests(unittest.TestCase):
                 self.page.goto(f"{ORIGIN}/status/{kind}/{identifier}")
                 if kind == "reports" and action == "Reply":
                     self.page.get_by_role("button", name="Reopen", exact=True).first.click()
-                self.assertFalse(self.page.evaluate("StatusAsks.ribbonField.local"))
+                self.forwarding_known()                  # known at load, so a response that cannot arrive is never offered
                 fixtures.expect(self.page.locator(".response-caption")).to_have_text(
                     "Approve and Reply go to the agent now. Not now and Close notify no one." if kind == "reports"
                     else "Reply goes to the agent now. Like, Dislike and Save notify no one.")
@@ -228,7 +235,7 @@ class LocalForwardingBrowserTests(unittest.TestCase):
         for question in (False, True):
             with self.subTest(question=question):
                 self.page.goto(f"{ORIGIN}/status/deliveries/{self.delivery}")
-                self.assertFalse(self.page.evaluate("StatusAsks.ribbonField.local"))
+                self.forwarding_known()                  # known at load, so a response that cannot arrive is never offered
                 self.page.locator("article.sheet h1").evaluate("""element => {
                     const range = document.createRange(); range.selectNodeContents(element);
                     getSelection().removeAllRanges(); getSelection().addRange(range);

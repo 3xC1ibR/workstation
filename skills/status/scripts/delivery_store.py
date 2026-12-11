@@ -449,7 +449,7 @@ class Deliveries:
             raise StatusError("This attachment is unavailable.")
         return manifest["attachments"][index], read_text(self._directory(identifier) / "attachments" / str(index), ATTACHMENT_LIMIT)
 
-    def respond(self, identifier, action, *, choice=None, note=None, snooze_until=None, reason=None):
+    def respond(self, identifier, action, *, choice=None, note=None, snooze_until=None, reason=None, deliver=None):
         """Record one user response on the latest version, with its time, and return the updated record.
 
         `identifier` names the version the user was looking at. A response to
@@ -460,8 +460,14 @@ class Deliveries:
         accept approves the recommended default or a listed option; hold is a
         written reply that waits for the agent; snooze is "Not now" until a
         time; absorb and dismiss close the delivery, with the reason he gave.
+
+        `deliver`, for accept, hold and absorb, sends the response to the agent's conversation after the
+        response is validated and before anything is written. If it raises, nothing is recorded; if it
+        returns, the response is written with its `notified_at` in the same write.
         """
         manifest = self.manifest(identifier)
+        if deliver is not None and action not in {"accept", "hold", "absorb"}:
+            raise StatusError("Only Approve, Done and Reply are sent to the agent.")
         if action not in ACTIONS:
             raise StatusError("Choose read, accept, answer, absorb, later, snooze, dismiss, discuss, hold, or reopen.")
         if note is not None and (not isinstance(note, str) or len(note) > 4000):
@@ -520,6 +526,9 @@ class Deliveries:
                     event.update(reason=reason)
                 if action == "hold":
                     state["discussed_at"] = now
+                if deliver is not None:
+                    deliver()                                   # raises before anything is written
+                    response["notified_at"] = now
                 state["response"] = response
             elif action == "discuss":
                 state["discussed_at"] = now
@@ -530,7 +539,8 @@ class Deliveries:
             state["read_at"] = state["read_at"] or now
             if action not in {"reopen", "snooze", "later"}:   # deferring says nothing about having read the item
                 state["read_version"] = identifier
-            state["history"] = (state["history"] + [event])[-200:]
+            delivered = [{"action": "notified", "at": now, "version": identifier}] if deliver is not None else []
+            state["history"] = (state["history"] + [event] + delivered)[-200:]
             write_json(directory / (series + ".json"), state)
         return self._record(manifest, self.versions(series))
 

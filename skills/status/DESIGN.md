@@ -253,8 +253,11 @@ margin column and the two-column Brief and All begin at 1184 px.
   - After a response the panel is replaced by the outcome: a state word
     (Approved, With the agent, Not now until a date, Saved, Closed with its
     reason, Withdrawn by the agent), the approved choice and his note in
-    full, **Reopen**, and **Send to agent** when an approval or reply was
-    recorded without reaching the agent.
+    full, **Reopen**, and **Send to agent** for an approval or reply
+    recorded unsent before 2026-12-10. Since then Approve, Done and Reply
+    reach the agent before they are recorded: when sending fails nothing is
+    recorded and the panel stays open with his choice and note and an alert;
+    when Ribbon Field is known not to answer they are disabled up front.
   - An ask keeps Ribbon Field's resolutions, the first solid; on an ask
     without an answer resolution, once words are written Reply without
     resolving becomes the solid button and the resolutions become outlined.
@@ -481,6 +484,14 @@ Preferences opens from the review header. Active instructions are editable in pl
 
 ## Decision record
 
+- 2026-12-10: **A response reaches the agent before it is recorded.** On
+  2026-12-10 an approval was recorded and its card closed, then the message
+  failed and the agent never heard. Approve, Done and Reply are now sent first
+  and written with `notified_at` in one step; a failure records nothing and
+  keeps the card open, and Ribbon Field's reachability disables them up front.
+  The Status service still forwards only for this Mac's own address: forwarding
+  for every tailnet device was proposed and not adopted, because the page token
+  and Origin checks stop browsers, not other machines on the tailnet.
 - 2026-12-10: **Change plans stay one framed surface.** The editable plan is
   one hairline-bordered surface with a quiet count header and a footer, because
   three blind critics scored that design 7.9 against 6.0 for the flat list it

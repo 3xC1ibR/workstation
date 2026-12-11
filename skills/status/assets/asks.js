@@ -134,24 +134,33 @@
   let connection = null;             // {state: "local"} | {state: "ready", token} | {state: "unpaired"} | {state: "elsewhere"}
   const LOCAL = ["127.0.0.1", "localhost", "[::1]"].includes(location.hostname);
 
-  // Ribbon Field answers at the root of the tailnet address this page shares. Anywhere else there is nothing to ask.
+  // Whether this page sends through the Status service on this Mac or through its own Ribbon Field pairing.
+  // Pages redraw on "status:ribbon-field" once it is known, so a response that cannot arrive is never offered.
+  let announcedUnreachable = false;
+  const announce = value => {
+    const unreachable = value?.state === "local" && value.reachable === false;
+    if (unreachable !== announcedUnreachable) {
+      announcedUnreachable = unreachable;
+      window.dispatchEvent(new CustomEvent("status:ribbon-field"));
+    }
+    return value;
+  };
   async function connect(renew = false) {
     if (connection && !renew) return connection;
-    // On this Mac the Status service forwards answers to Ribbon Field's loopback interface; no pairing is needed.
-    if (LOCAL) return (connection = {state: "local"});
-    if (location.hostname.endsWith(".ts.net")) {
-      try {
-        const config = await request("/api/config");
-        if (config.local_forwarding === true) return (connection = {state: "local"});
-      } catch { /* A discovery failure still permits the browser's existing Ribbon Field pairing. */ }
-    }
+    // Wherever this page is served, the Status service says first whether it forwards to Ribbon Field on this Mac;
+    // then no pairing is needed.
+    try {
+      const config = await request("/api/config");
+      if (config.local_forwarding === true) return announce(connection = {state: "local", reachable: config.ribbon_field_reachable !== false});
+    } catch { /* A failed check still permits the browser's existing Ribbon Field pairing. */ }
+    if (LOCAL) return announce(connection = {state: "local", reachable: true});
     try {
       const response = await fetch("/api/browser/config", {cache: "no-store", credentials: "same-origin"});
       const body = await response.json().catch(() => null);
       connection = response.ok && body && typeof body.token === "string" && "askKinds" in body ? {state: "ready", token: body.token}
         : response.status === 401 ? {state: "unpaired"} : {state: "elsewhere"};
     } catch { connection = {state: "elsewhere"}; }
-    return connection;
+    return announce(connection);
   }
   // Pairing secrets stay in this form and the POST body, never in navigation, storage or request URLs.
   function extractPairingToken(value) {
@@ -559,5 +568,8 @@
   // True while the user is part-way through an answer, so a list refresh must not disturb it.
   const editing = () => pairingBusy || [...drafts.values()].some(state => state.busy) || Boolean(document.activeElement?.closest?.(".ask-detail"));
   // The same way to Ribbon Field serves messages about a selection (selection_messages.js).
-  window.StatusAsks = {appendRelatedLinks, createAskRow, editing, ribbonField: {connect, queueMessage, createPairingForm, get local() { return LOCAL || connection?.state === "local"; }}};
+  window.StatusAsks = {appendRelatedLinks, createAskRow, editing, ribbonField: {connect, queueMessage, createPairingForm,
+    get local() { return LOCAL || connection?.state === "local"; },
+    get unreachable() { return connection?.state === "local" && connection.reachable === false; }}};
+  connect().catch(() => {});              // known before he reaches a response, not when he presses one
 })();

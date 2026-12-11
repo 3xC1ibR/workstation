@@ -1141,7 +1141,8 @@ document.getElementById("copy").onclick = () => navigator.clipboard.writeText("T
         page.goto(f"{SHARED}/status/deliveries/{retained}")
         # The page's own script is on Ribbon Field's origin and reads its token; that is how it resolves asks.
         self.assertEqual(page.evaluate("fetch('/api/browser/config').then(response => response.json()).then(body => body.token)"), "ribbon-field-token")
-        self.assertEqual(self.ribbon_field_reads.count((None, True)), 1)             # same origin, with the pairing cookie
+        # Same origin, with the pairing cookie: the test's read, and the page's own check at load of how it sends.
+        self.assertGreaterEqual(self.ribbon_field_reads.count((None, True)), 1)
         frame = page.frame_locator("#embedded-document")
         expect(frame.locator("#attempts")).to_have_text(refused)                     # the retained document is not
         page.wait_for_function("document.getElementById('embedded-document').offsetHeight >= 500")

@@ -37,7 +37,7 @@ sys.path.insert(0, str(DIRECTORY_SKILL / "scripts"))
 from application_notifications import NotificationStore
 from directory_store import default_state_home
 from notification_runtime import install_runtime
-from ribbon_field_asks import AskReader, queue_message, reply_to_ask, resolve_ask
+from ribbon_field_asks import AskReader, queue_message, reply_to_ask, resolve_ask, ribbon_field_address
 from status_store import REPORT_CSP, ResponseConflict, StatusError, StatusReports
 from usage_events import INTERACTIVE_OPEN, UsageEvents
 
@@ -64,9 +64,9 @@ COMPRESSION_MINIMUM = 1024
 DOCUMENT_HELPER = "/document_bridge.js"            # loaded by sandboxed documents, whose origin is opaque
 POSTS = {"/api/preferences": ({"action", "revision"}, {"id", "fields"}, 24 * 1024),
          "/api/dismiss": ({"id", "dismissed"}, set(), 4096),
-         "/api/operation-triage": ({"id", "action"}, {"choice", "snooze_until", "note", "reason"}, 8192),
+         "/api/operation-triage": ({"id", "action"}, {"choice", "snooze_until", "note", "reason", "message"}, 48 * 1024),
          "/api/responses": ({"id", "revision", "values"}, set(), 4 * 1024 * 1024),
-         "/api/delivery-response": ({"id", "action"}, {"choice", "note", "snooze_until", "reason"}, 16 * 1024),
+         "/api/delivery-response": ({"id", "action"}, {"choice", "note", "snooze_until", "reason", "message"}, 48 * 1024),
          "/api/response-receipt": ({"kind", "id"}, set(), 4096),
          "/api/item-mark": ({"kind", "id"}, {"rating", "saved", "note"}, 8192),
          "/api/document-state": ({"kind", "id", "state"}, set(), 80 * 1024),
@@ -207,9 +207,49 @@ class TailscaleAddressCache:
             return self.addresses
 
 
+class DeliveryFailure(Exception):
+    """A response that was to be sent to the agent's conversation could not be; nothing was recorded."""
+
+
+def check_ribbon_field(opener=urllib.request.urlopen):
+    """True when this Mac's Ribbon Field runtime answers on its loopback address."""
+    try:
+        with opener(urllib.request.Request(ribbon_field_address() + "api/browser/config"), timeout=1) as response:
+            return response.status == 200
+    except (ValueError, OSError):
+        return False
+
+
+class RibbonFieldReachability:
+    """Whether Ribbon Field answers on this Mac, checked at most every `interval` seconds and, once known,
+    refreshed in a background thread, so /api/config never waits on the check after the first one."""
+    def __init__(self, check, interval=10, clock=time.monotonic):
+        self.check, self.interval, self.clock = check, interval, clock
+        self.reachable, self.checked_at, self.refreshing = None, None, False
+        self.lock = threading.Lock()
+
+    def _refresh(self):
+        reachable = bool(self.check())
+        with self.lock:
+            self.reachable, self.checked_at, self.refreshing = reachable, self.clock(), False
+
+    def current(self):
+        with self.lock:
+            stale = self.checked_at is None or self.clock() - self.checked_at >= self.interval
+            if not stale or self.refreshing:
+                return self.reachable if self.reachable is not None else True
+            if self.checked_at is not None:
+                self.refreshing = True
+                threading.Thread(target=self._refresh, name="ribbon-field-reachability", daemon=True).start()
+                return self.reachable
+        self._refresh()
+        return self.reachable
+
+
 def make_server(root, port=DEFAULT_PORT, *, public_url=None, ask_reader=None, ask_resolver=resolve_ask, ask_replier=reply_to_ask,
                 message_sender=queue_message, coord_db=None, tailscale_ip_reader=read_tailscale_self_addresses,
-                tailscale_ip_ttl=60, tailscale_ip_clock=time.monotonic, preferences_file=None, warm=False):
+                tailscale_ip_ttl=60, tailscale_ip_clock=time.monotonic, preferences_file=None, warm=False,
+                ribbon_field_check=None):
     root = Path(root).resolve()
     reports, deliveries, usage, states = StatusReports(root), Deliveries(root), UsageEvents(root), DocumentStates(root)
     plan_store = PlanEdits(root)
@@ -221,6 +261,8 @@ def make_server(root, port=DEFAULT_PORT, *, public_url=None, ask_reader=None, as
     token = secrets.token_urlsafe(32)
     public = public_address(public_url)
     policy = page_policy(public)
+    # Without a check (tests and embedders), Ribbon Field is taken as reachable; a failed send still records nothing.
+    ribbon_field = RibbonFieldReachability(ribbon_field_check or (lambda: True))
     tailscale_addresses = TailscaleAddressCache(tailscale_ip_reader, tailscale_ip_ttl, tailscale_ip_clock, background=warm)
     assets = StaticAssets(ASSETS)
 
@@ -445,6 +487,29 @@ def make_server(root, port=DEFAULT_PORT, *, public_url=None, ask_reader=None, as
             return {"operations": operations["operations"], "deliveries": delivered["deliveries"], "asks": listing,
                     "unreadable": operations["unreadable"] + delivered["unreadable"], "public_url": self.public_url()}
 
+        def delivery_step(self, kind, body):
+            """For Approve, Done and Reply sent with their message: the step that sends it before the response is written.
+
+            The service sends it over this Mac's loopback interface. A page on another device without local forwarding
+            sends through its own Ribbon Field pairing first and records the response after that succeeds.
+            """
+            if "message" not in body:
+                return None
+            if body["action"] not in {"accept", "hold", "absorb"}:
+                raise ValueError("Only Approve, Done and Reply are sent to the agent.")
+            if not self.local_forwarding():
+                raise PermissionError("On another device, Approve, Done and Reply are sent through this browser's Ribbon Field pairing.")
+            conversation, message = self.conversation(kind, body["id"]), body["message"]
+
+            def deliver():
+                try:
+                    message_sender(conversation, message)
+                except ValueError as error:
+                    raise DeliveryFailure(str(error)) from error
+                except OSError as error:
+                    raise DeliveryFailure("Could not reach Ribbon Field on this Mac.") from error
+            return deliver
+
         def conversation(self, kind, identifier):
             """The Ribbon Field conversation of the agent behind an item: an operation's latest publisher, a delivery's thread."""
             if kind == "report":
@@ -637,7 +702,8 @@ def make_server(root, port=DEFAULT_PORT, *, public_url=None, ask_reader=None, as
                 elif path in {"/health", "/api/health"}:
                     self.send(200, {"service": SERVICE, "version": VERSION, "inbox": str(reports.root), "public_url": self.public_url()})
                 elif path == "/api/config":
-                    self.send(200, {"token": token, "local_forwarding": self.local_forwarding()})
+                    self.send(200, {"token": token, "local_forwarding": self.local_forwarding(),
+                                    "ribbon_field_reachable": ribbon_field.current()})
                 elif path == "/api/review":
                     if "fresh=asks" in urlsplit(self.path).query:
                         asks.invalidate()
@@ -743,7 +809,7 @@ def make_server(root, port=DEFAULT_PORT, *, public_url=None, ask_reader=None, as
                 elif path == "/api/operation-triage":
                     operation = reports.triage(body["id"], body["action"], choice=body.get("choice"),
                                                snooze_until=body.get("snooze_until"), note=body.get("note"),
-                                               reason=body.get("reason"))
+                                               reason=body.get("reason"), deliver=self.delivery_step("report", body))
                     usage.record("response", item_kind="operation", item=operation["latest"], action=body["action"], remote=self.remote())
                     self.send(200, operation)
                 elif path == "/api/response-receipt":
@@ -793,7 +859,8 @@ def make_server(root, port=DEFAULT_PORT, *, public_url=None, ask_reader=None, as
                     self.send(200, result)
                 elif path == "/api/delivery-response":
                     record = deliveries.respond(body["id"], body["action"], choice=body.get("choice"), note=body.get("note"),
-                                                snooze_until=body.get("snooze_until"), reason=body.get("reason"))
+                                                snooze_until=body.get("snooze_until"), reason=body.get("reason"),
+                                                deliver=self.delivery_step("delivery", body))
                     if body["action"] != "read":
                         usage.record("response", item_kind="delivery", item=body["id"], action=body["action"], remote=self.remote())
                     record.pop("document_state")
@@ -825,6 +892,8 @@ def make_server(root, port=DEFAULT_PORT, *, public_url=None, ask_reader=None, as
                     usage.record(body["type"], view=body.get("view"), item_kind=body.get("item_kind"), item=body.get("item"),
                                  action=body.get("action"), narrow=body.get("narrow"), remote=self.remote())
                     self.send(200, {"recorded": True, "opened": opened})
+            except DeliveryFailure as error:
+                self.send(502, {"error": f"Not sent to the agent, and nothing was recorded: {error}"}, cors=cors)
             except ResponseConflict as error:
                 self.send(409, {"error": str(error)}, cors=cors)
             except PermissionError as error:
@@ -844,6 +913,7 @@ def make_server(root, port=DEFAULT_PORT, *, public_url=None, ask_reader=None, as
         def warm_caches():
             """Read every version and the asks once at start, so the first page load after a restart is not the slow one."""
             try:
+                ribbon_field.current()
                 reports.operations(), deliveries.list(), asks.current()
             except Exception:
                 pass
@@ -993,7 +1063,8 @@ def main():
         public_url = arguments.public_url.rstrip("/") if arguments.public_url else None
         public_address(public_url)
         if arguments.command == "serve":
-            with make_server(root, arguments.port, public_url=public_url, warm=True) as server:
+            with make_server(root, arguments.port, public_url=public_url, warm=True,
+                             ribbon_field_check=check_ribbon_field) as server:
                 print(f"http://127.0.0.1:{server.server_port}/", flush=True)
                 stop = None
                 if public_url and root == inbox_directory().resolve():

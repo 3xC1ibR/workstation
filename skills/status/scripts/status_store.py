@@ -445,14 +445,19 @@ class StatusReports:
                 raise report_error
         return operation
 
-    def triage(self, identifier, action, *, choice=None, snooze_until=None, note=None, reason=None):
+    def triage(self, identifier, action, *, choice=None, snooze_until=None, note=None, reason=None, deliver=None):
         """Record the owner's response on an operation's latest version.
 
         accept approves a listed option; hold is a written reply that waits for
         the agent; snooze is "Not now" until a time; absorb and dismiss close the
         item, with the reason he gave; reopen removes the response. answer and
         later remain for earlier callers.
+
+        `deliver`, for accept, hold and absorb, sends the response to the agent's conversation after the
+        response is validated and before anything is written; if it raises, nothing is recorded.
         """
+        if deliver is not None and action not in {"accept", "hold", "absorb"}:
+            raise StatusError("Only Approve, Done and Reply are sent to the agent.")
         if action not in OPERATION_TRIAGE_ACTIONS:
             raise StatusError("Choose accept, answer, absorb, later, snooze, dismiss, hold, or reopen.")
         if note is not None and (not isinstance(note, str) or len(note) > 4000):
@@ -501,8 +506,11 @@ class StatusReports:
             write_json(dismiss_path, {"dismissed_at": now})
             write_json(triage_path, {**record, "type": "dismissed"})
         else:
-            dismiss_path.unlink(missing_ok=True)
             triage_type = {"accept": "accepted", "answer": "answered", "absorb": "absorbed", "later": "later", "snooze": "snoozed", "hold": "waiting"}[action]
+            if deliver is not None:
+                deliver()                                       # raises before anything is changed
+                record["notified_at"] = now
+            dismiss_path.unlink(missing_ok=True)
             write_json(triage_path, {**record, "type": triage_type, "choice": choice if action == "accept" else None,
                                      "snooze_until": snooze_until if action == "snooze" else None})
         return self.operation(operation["id"])

@@ -1113,9 +1113,10 @@
     return succeeded;
   }
 
-  // Every response to a report or delivery goes through here: it is recorded, the agent is told when the response
-  // is one an agent acts on, and one line says what happened. A response the agent has been sent offers no Undo,
-  // because reopening the item here would not take the message back.
+  // Every response to a report or delivery goes through here. Approve, Done and Reply reach the agent before they
+  // are recorded; if sending fails, respondToItem throws, nothing is recorded, and the card stays open with his
+  // choice and note. One line says what happened. A response the agent has been sent offers no Undo, because
+  // reopening the item here would not take the message back.
   function act(item, action, {choice, note, until, reason, tell} = {}) {
     const target = responseTarget(item);
     let outcome = null;
@@ -1126,7 +1127,6 @@
     return change(itemKey(item), async () => { outcome = await respondToItem(target, action, {choice, note, until, reason, tell}); }, () => {
       if (!words) return {};
       if (outcome?.told === true) return {message: `${action === "hold" ? "Reply" : words} sent to ${target.agent || "the agent"}.`};
-      if (outcome?.told === false) return {message: `${words}. Not sent to the agent: ${outcome.reason}`, reverse: () => act(item, "reopen")};
       return {message: words + ".", reverse: () => act(item, "reopen")};
     });
   }
@@ -1226,6 +1226,8 @@
   }, 20000);
   addEventListener("pagehide", () => clearInterval(timer));
   addEventListener("pageshow", event => { if (event.persisted) load(); });
+  // Once it is known whether Ribbon Field answers on this Mac, the open card offers only responses that can arrive.
+  window.addEventListener("status:ribbon-field", () => { signature = ""; render(); });
 
   const updateSection = () => {
     if (mode() !== "all") return;

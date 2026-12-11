@@ -374,15 +374,19 @@
     return lines.join("\n");
   }
 
-  // Deliver the standing response to the agent's conversation and record that it arrived.
-  // On this Mac the Status service forwards the message; another device sends through its own Ribbon Field pairing.
-  async function tellAgent(target, response) {
-    if (!target.session) throw Error("No conversation is linked to this item.");
-    // Read the plan edits as saved now: he may have edited them in the full report a moment ago.
+  // The message for a response, with the plan edits as saved now: he may have edited them in the full report a moment ago.
+  async function composeMessage(target, response) {
     const planChanges = target.plans
       ? await request(`/api/plan-edits/${target.kind}/${target.id}`).then(result => result.summary || [], () => [])
       : [];
-    const message = agentMessage(target, response, planChanges);
+    return agentMessage(target, response, planChanges);
+  }
+
+  // Deliver a response that is already recorded but never reached the agent, and record that it arrived.
+  // On this Mac the Status service forwards the message; another device sends through its own Ribbon Field pairing.
+  async function tellAgent(target, response) {
+    if (!target.session) throw Error("No conversation is linked to this item.");
+    const message = await composeMessage(target, response);
     const rf = window.StatusAsks?.ribbonField;
     if (rf) await rf.connect();
     if (!rf || rf.local) await request("/api/item-message", {kind: target.kind, id: target.id, message});
@@ -390,23 +394,38 @@
     return request("/api/response-receipt", {kind: target.kind, id: target.id});
   }
 
-  // Record a response; then, for an approval, a reply or a reported action, tell the agent.
-  // Resolves {record, told, reason}. `told` is true once the agent's conversation has the message, false when it
-  // could not be sent (the response is still recorded), and null when this response is not one that is sent.
+  // Record a response. Approve, Done and Reply on an item with a conversation are sent to the agent FIRST and recorded
+  // only once they arrived, so a response the agent never got is never shown as given: if sending fails this throws,
+  // nothing is recorded, and the item stays open with his choice and note.
+  // Resolves {record, told}: `told` is true when the agent's conversation has the message, null when the response is
+  // not one that is sent (or no conversation is linked; then `reason` says so).
   async function respondToItem(target, action, {choice, note, until, reason, tell = false} = {}) {
-    let record = await request(responsePath(target.kind), {
+    const fields = {
       id: target.id, action,
       ...(choice ? {choice} : {}), ...(note ? {note} : {}), ...(until ? {snooze_until: until} : {}), ...(reason ? {reason} : {}),
-    });
-    const response = record.triage || record.response;
-    if (!response || !(action === "accept" || action === "hold" || tell)) return {record, told: null};
-    if (!target.session) return {record, told: null, reason: "No conversation is linked to this item."};
-    try {
-      record = await tellAgent(target, response);
-      return {record, told: true};
-    } catch (error) {
-      return {record, told: false, reason: error.message};
+    };
+    const sent = action === "accept" || action === "hold" || (action === "absorb" && tell);
+    if (!sent) return {record: await request(responsePath(target.kind), fields), told: null};
+    if (!target.session) {
+      return {record: await request(responsePath(target.kind), fields), told: null, reason: "No conversation is linked to this item."};
     }
+    const type = {accept: "accepted", hold: "waiting", absorb: "absorbed"}[action];
+    const message = await composeMessage(target, {type, choice: action === "accept" ? choice || RECOMMENDED : null, note});
+    const rf = window.StatusAsks?.ribbonField;
+    const connection = rf ? await rf.connect() : null;
+    if (!rf || rf.local) {
+      // The service sends it over this Mac's loopback interface and writes the response only if it arrived.
+      return {record: await request(responsePath(target.kind), {...fields, message}), told: true};
+    }
+    // Another device: send through this browser's Ribbon Field pairing, then record the response and its receipt.
+    if (connection?.state !== "ready") {
+      throw Error(connection?.state === "unpaired"
+        ? "This browser isn't paired with Ribbon Field, so this can't reach the agent and nothing was recorded. Pair it from Remote access in Ribbon Field on your Mac, or respond there."
+        : "Ribbon Field can't be reached from this page, so this can't reach the agent and nothing was recorded. Respond on your Mac.");
+    }
+    await rf.queueMessage(target.session, {message, requestId: "review-page-response-" + crypto.randomUUID()});
+    await request(responsePath(target.kind), fields);
+    return {record: await request("/api/response-receipt", {kind: target.kind, id: target.id}), told: true};
   }
 
   const markItem = (target, marks) => request("/api/item-mark", {kind: target.kind, id: target.id, ...marks});
@@ -567,9 +586,11 @@
     if (choices.length && state.chosen === undefined) state.chosen = choices.find(choice => choice.value === RECOMMENDED)?.value ?? null;
     let approve = null, reply = null;
     const draft = () => (state.note || "").trim();
+    // Known before he presses anything: a response that cannot reach the agent is not offered as if it could.
+    const unreachable = Boolean(target.session && window.StatusAsks?.ribbonField?.unreachable);
     const sync = () => {
-      if (approve && choices.length) approve.disabled = disabled || !state.chosen;
-      if (reply) reply.disabled = disabled;            // with nothing written, Reply moves to the field
+      if (approve) approve.disabled = disabled || unreachable || (choices.length > 0 && !state.chosen);
+      if (reply) reply.disabled = disabled || unreachable;            // with nothing written, Reply moves to the field
     };
     if (choices.length) {
       panel.append(createChoices(`response-choice-${target.id.slice(0, 12)}`, "Decision options", choices, state.chosen, disabled, value => { state.chosen = value; sync(); }));
@@ -593,6 +614,12 @@
     const composer = make("div", null, "ask-composer");
     composer.append(note);
     panel.append(composer, make("p", responseCaption(target, {asks, primary: choices.length ? "Approve" : needs.length ? "Done" : null}), "response-caption"));
+    if (unreachable) {
+      const words = choices.length ? "Approve and Reply" : needs.length ? "Done and Reply" : "Reply";
+      const notice = make("p", `Ribbon Field isn't answering on this Mac, so ${words} can't reach ${target.agent || "the agent"}. Open Ribbon Field, then reload this page.${asks ? " Not now and Close still work." : ""}`, "failure");
+      notice.setAttribute("role", "status");
+      panel.append(notice);
+    }
 
     // The words in the note field go with whichever control he presses next.
     const respond = async (action, extra = {}) => {
@@ -680,7 +707,6 @@
       try {
         const result = await respondToItem(responseTarget(current), action, extra);
         accept(result.record); succeeded = true;
-        if (result.told === false) failed = `Recorded here. It did not reach the agent: ${result.reason}`;
       } catch (error) { failed = error.message + (state.note ? " Your note is still here." : ""); }
       finally { busy = false; draw(); }
       return succeeded;
@@ -691,6 +717,7 @@
       try { accept(await work()); } catch (error) { failed = error.message; }
       finally { busy = false; draw(); }
     }
+    window.addEventListener("status:ribbon-field", () => { if (!busy) draw(); });
     function draw() {
       const parts = [], response = current.kind === "delivery" ? current.response : current.triage;
       const typing = mount.contains(document.activeElement) && document.activeElement.classList.contains("response-note");
