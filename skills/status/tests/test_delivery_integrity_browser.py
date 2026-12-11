@@ -89,6 +89,36 @@ class DeliveryIntegrityBrowserTests(unittest.TestCase):
         self.assertIsNone(self.response())
         self.assertEqual(self.failures, [])
 
+    def test_report_recommended_choice_rationale_spans_full_text_column(self):
+        from build_status import render
+        from register_status import register
+        report = fixtures.test_responses.document(decisions=[{
+            "question": "Launch the overnight evaluation?",
+            "recommendation": "Launch full run",
+            "why": "Settles the open benchmark question.",
+            "reversibility": "reversible",
+            "confidence": "high",
+            "options": [
+                {"label": "Launch full run", "recommended": True,
+                 "summary": "Runs the local and hosted evaluation suite with zero public repository writes.",
+                 "upside": "Delivers hard measurements by morning.",
+                 "downside": "Uses about seven hours of background quota."},
+                {"label": "Hold until morning", "summary": "Keeps background quota untouched tonight.",
+                 "upside": "Saves overnight quota.", "downside": "Delays the benchmark."}
+            ]
+        }])
+        report_id = register(report, render(report), workspace="/project", operation="fellowship-eval",
+                             thread_id="thread-review", root=self.root)
+        self.page.set_viewport_size({"width": 1280, "height": 900})
+        self.page.goto(f"{self.origin}/reports/{report_id}")
+        detail = self.page.locator(".choice-detail").first
+        detail.wait_for(timeout=5000)
+        box = detail.bounding_box()
+        self.assertIsNotNone(box)
+        self.assertGreater(box["width"], 300)
+        self.assertLess(box["height"], 200)
+        self.assertEqual(self.failures, [])
+
 
 if __name__ == "__main__":
     unittest.main()

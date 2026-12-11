@@ -1213,4 +1213,3 @@ div.related-links, .ask-source { display: grid; justify-items: start; gap: var(-
 .ask-composer-footer button:is(.secondary, .primary) { padding-inline: var(--space-3); }
 .ask-composer-caption { margin-right: auto; color: var(--ink-tertiary); font-size: var(--meta); }
 .ask-composer-footer button.secondary[data-armed="false"] { border-color: var(--rule); color: var(--ink-tertiary); }
-.choice-disclosure { display: none; }

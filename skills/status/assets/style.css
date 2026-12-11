@@ -86,14 +86,17 @@ input, select, textarea { width: 100%; background: var(--surface); border: var(-
 textarea { display: block; resize: none; field-sizing: content; line-height: var(--line); }
 /* Choices are rows: choose one, then send it with the panel's one solid button. */
 .choices { display: grid; }
-.choice { position: relative; display: grid; grid-template-columns: var(--choice-mark) minmax(0, 1fr); column-gap: var(--space-3); align-items: center; min-height: calc(var(--control-height) + var(--stroke)); padding-block: var(--space-1); cursor: pointer; overflow-wrap: anywhere; }
+.choice { position: relative; display: grid; grid-template-columns: var(--choice-mark) minmax(0, 1fr) auto; column-gap: var(--space-3); align-items: center; min-height: calc(var(--control-height) + var(--stroke)); padding-block: var(--space-1); cursor: pointer; overflow-wrap: anywhere; }
 .choice + .choice { border-top: var(--stroke) solid var(--rule); }
 .choice input { position: absolute; inset: 0; width: 100%; height: 100%; min-height: 0; margin: 0; padding: 0; opacity: 0; cursor: pointer; }
-.choice-mark { width: var(--choice-mark); height: var(--choice-mark); border: var(--glyph-stroke) solid var(--ink-tertiary); border-radius: var(--radius-round); }
+.choice-mark { grid-column: 1; grid-row: 1; width: var(--choice-mark); height: var(--choice-mark); border: var(--glyph-stroke) solid var(--ink-tertiary); border-radius: var(--radius-round); }
 .choice input:checked + .choice-mark { border-color: var(--action); background: var(--action); box-shadow: inset 0 0 0 var(--accent-edge) var(--surface); }
 .choice input:focus-visible + .choice-mark { outline: var(--focus) solid var(--accent); outline-offset: var(--focus); }
-.choice-mark { grid-row: 1 / span 2; }
-.choice-tag { grid-column: 2; color: var(--ink-tertiary); font-size: var(--meta); }
+.choice-text { grid-column: 2; font-weight: var(--weight-medium); }
+.choice-tag { grid-column: 3; grid-row: 1; color: var(--ink-tertiary); font-size: var(--meta); white-space: nowrap; }
+.choice-detail { grid-column: 2 / -1; margin-top: var(--space-1); color: var(--ink-secondary); font-size: var(--text-14); line-height: var(--leading-20); }
+.choice-disclosure { display: none; }
+.control-chevron { flex: none; width: var(--space-3); height: var(--space-3); fill: none; stroke: currentColor; stroke-width: var(--glyph-stroke); stroke-linecap: round; stroke-linejoin: round; transition: transform var(--quick); }
 ::placeholder { color: var(--ink-tertiary); opacity: 1; }
 button { cursor: pointer; background: var(--surface); border: var(--stroke) solid var(--rule-strong); border-radius: var(--radius-control); min-height: var(--control-height); padding: 0 var(--space-3); font-size: var(--control-text); font-weight: var(--weight-medium); white-space: nowrap; transition: background var(--quick), border-color var(--quick), color var(--quick); }
 button:hover { background: var(--surface-quiet); }
@@ -532,4 +535,9 @@ body:has(.plan-form) personal-app-feedback { display: none; }
   .plan-states > div, .plan-states > :only-child, .plan-effect, .plan-note { display: grid; grid-template-columns: var(--plan-label-width) minmax(0, 1fr); column-gap: var(--space-2); align-items: baseline; }
   .plan-states > div + div { padding-inline-start: 0; border-inline-start: 0; }
   .plan-states dd { margin-top: 0; }
+  .choice-tag { grid-column: 2; grid-row: auto; line-height: var(--leading-18); }
+  .choice-disclosure { grid-column: 3; grid-row: 1 / span 2; align-self: start; position: relative; z-index: var(--layer-row-action); display: inline-flex; align-items: center; gap: var(--space-1); min-height: var(--touch-height); margin-block: calc(-1 * var(--gap-10)); margin-inline-end: calc(-1 * var(--space-2)); padding-inline: var(--space-2); border: 0; background: none; color: var(--ink-secondary); font-size: var(--meta); font-weight: var(--weight-medium); }
+  .choice-disclosure[aria-expanded="true"] .control-chevron { transform: rotate(180deg); }
+  .choice-disclosure:hover { background: none; color: var(--ink); }
+  .choice-detail[data-open="false"] { display: none; }
 }
