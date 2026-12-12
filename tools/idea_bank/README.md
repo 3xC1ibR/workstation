@@ -19,6 +19,31 @@ pbpaste | /Users/walle/.pyenv/versions/3.12.7/bin/python3 \
   /opt/projects/out/reading-list-idea-bank-2026-12-12/ingest_links.py - --enrich
 ```
 
+Safari's standard HTML bookmark export has a named option:
+
+```sh
+/Users/walle/.pyenv/versions/3.12.7/bin/python3 \
+  /opt/projects/out/reading-list-idea-bank-2026-12-12/ingest_links.py \
+  --safari-html "$HOME/Downloads/Safari Bookmarks.html" --enrich
+```
+
+The same option accepts a Safari export ZIP and reads only its `Bookmarks.html` member. It never reads or ingests `History.json`, and it does not access Safari's protected databases or require a TCC workaround. Chrome/Safari import commands also discover `~/Downloads/Safari Bookmarks.html` when present.
+
+All bookmark entries retain `folder_path`, `folder_components`, and `source_tags` in their source observation, including filtered entries. Topic tags remain separate model annotations. To select only certain folders, add `--safari-folder 'to export' --safari-folder 'to export ipad'`; names and full folder paths match without regard to case. Omit those filters to import all folders.
+
+```sql
+SELECT json_extract(metadata, '$.folder_path') AS safari_folder,
+       count(*) AS source_entries,
+       sum(filter_category IS NOT NULL) AS filtered_entries
+FROM occurrences
+WHERE source LIKE '%/sources/safari/Bookmarks.html'
+GROUP BY safari_folder;
+
+SELECT DISTINCT l.title, l.canonical_url, l.idea_hook
+FROM occurrences o JOIN links l ON l.id = o.link_id
+WHERE json_extract(o.metadata, '$.folder_path') = 'Favorites / to export';
+```
+
 `--bank /absolute/path/idea_bank.sqlite3` selects another bank. Without `--enrich`, ingestion stays local and new or changed metadata remains pending. With `--enrich`, only pending links are classified. Repeating an unchanged source preserves observation counts and reuses classifications. Status/title changes refresh source metadata; better metadata invalidates its old classification.
 
 The Chrome reader captures a stable in-memory inventory, follows `CURRENT` and `MANIFEST`, validates CRC32C, decompresses Snappy, applies WAL sequences and tombstones, and decodes direct `ReadingListLocal` records. It never opens the live LevelDB engine or writes its files. Unsupported formats fail visibly. A Chrome removal does not erase an already imported historical observation from the bank.
@@ -69,4 +94,4 @@ cd /opt/projects/workstation/tools/idea_bank
 /Users/walle/.pyenv/versions/3.12.7/bin/python3 -m unittest -v test_ingest_links.py
 ```
 
-Fixtures exercise positive Reading List protobufs, WAL puts/deletes, obsolete-table exclusion, tombstones, CRC corruption, Snappy overlap, source metadata refresh, repeated imports, FTS maintenance, tracking removal, semantic query retention, documentation paths, port distinctions, HTML exports and pasted Safari tabs.
+Fixtures exercise positive Reading List protobufs, WAL puts/deletes, obsolete-table exclusion, tombstones, CRC corruption, Snappy overlap, source metadata refresh, repeated imports, FTS maintenance, tracking removal, semantic query retention, documentation paths, port distinctions, nested Safari folders, ZIP member selection and history exclusion, HTML exports and pasted Safari tabs.

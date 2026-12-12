@@ -6,6 +6,7 @@ import sqlite3
 import tempfile
 import unittest
 import struct
+import zipfile
 
 import ingest_links as ingest
 import chromium_sync as chrome
@@ -38,6 +39,35 @@ class CanonicalizationTests(unittest.TestCase):
 
 
 class IncrementalTests(unittest.TestCase):
+    def test_safari_folders_zip_and_history_exclusion(self):
+        document='''<!DOCTYPE NETSCAPE-Bookmark-file-1><H1>Bookmarks</H1>
+        <DT><H3>Favorites</H3><DL><p>
+        <DT><H3>To export ipad</H3><DL><p><DT><A HREF="https://example.org/ipad">iPad</A></DL><p>
+        <DT><H3>to export</H3><DL><p><DT><A HREF="https://example.org/phone">Phone</A></DL><p>
+        <DT><A HREF="https://example.org/home">Home</A></DL><p>
+        <DT><H3>Reading List</H3><DL><p><DT><A HREF="https://example.org/reading">Reading</A></DL><p>'''
+        with tempfile.TemporaryDirectory() as tmp:
+            root=Path(tmp);html=root/'Bookmarks.html';html.write_text(document)
+            rows=list(ingest.records(str(html)))
+            self.assertEqual([r[5]['folder_path'] for r in rows],['Favorites / To export ipad','Favorites / to export','Favorites','Reading List'])
+            selected=list(ingest.records(str(html),['TO EXPORT','to export ipad']))
+            self.assertEqual(len(selected),2)
+            self.assertEqual(selected[0][5]['source_tags'],['bookmark_folder:Favorites / To export ipad'])
+            archive=root/'Safari Export.zip'
+            with zipfile.ZipFile(archive,'w') as z:
+                z.writestr('Safari Export/Bookmarks.html',document)
+                z.writestr('Safari Export/History.json','https://example.org/forbidden-history')
+            zipped=list(ingest.records(str(archive)))
+            self.assertEqual(len(zipped),4)
+            self.assertTrue(all('forbidden-history' not in r[2] for r in zipped))
+            with self.assertRaisesRegex(ValueError,'browsing history'):list(ingest.records(str(root/'History.json')))
+            with ingest.connect(root/'bank.sqlite3') as db:
+                first=ingest.ingest(db,[str(html)])
+                second=ingest.ingest(db,[str(html)])
+                self.assertEqual(first['new_links'],4)
+                self.assertEqual(second,{'observations':4,'already_imported':4})
+                self.assertEqual(db.execute("SELECT json_extract(metadata,'$.folder_path') FROM occurrences WHERE source_locator='0'").fetchone()[0],'Favorites / To export ipad')
+
     def test_text_html_sqlite_idempotency_and_fts(self):
         with tempfile.TemporaryDirectory() as tmp:
             root=Path(tmp);text=root/'tabs.txt';export=root/'ReadingList.html';source=root/'source.db'

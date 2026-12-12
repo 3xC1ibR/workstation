@@ -20,6 +20,7 @@ import sqlite3
 import sys
 import threading
 import time
+import zipfile
 from urllib.error import HTTPError
 from urllib.parse import parse_qsl, urlencode, urlsplit, urlunsplit, unquote
 from urllib.request import Request, urlopen
@@ -117,24 +118,39 @@ def canonicalize(raw,title=''):
 
 class ExportHTML(HTMLParser):
     def __init__(self):
-        super().__init__(convert_charrefs=True);self.links=[];self.current=None
+        super().__init__(convert_charrefs=True)
+        self.links=[];self.current=None;self.heading=None;self.pending_folder=None
+        self.folders=[];self.list_frames=[]
     def handle_starttag(self,tag,attrs):
-        if tag=='a':
+        if tag=='h3':
+            self.heading=[]
+        elif tag=='dl':
+            added=self.pending_folder is not None
+            if added:self.folders.append(self.pending_folder)
+            self.list_frames.append(added);self.pending_folder=None
+        elif tag=='a':
             a=dict(attrs)
             if a.get('href'):
-                self.current=[a['href'],'',a]
+                self.current=[a['href'],'',a,tuple(self.folders)]
     def handle_data(self,data):
         if self.current:
             self.current[1]+=data
+        if self.heading is not None:self.heading.append(data)
     def handle_endtag(self,tag):
         if tag=='a' and self.current:
             self.links.append(self.current);self.current=None
+        elif tag=='h3' and self.heading is not None:
+            self.pending_folder=''.join(self.heading).strip();self.heading=None
+        elif tag=='dl' and self.list_frames:
+            if self.list_frames.pop():self.folders.pop()
 
-def records(path):
+def records(path,folder_filters=None):
     if path=='-':
         text=sys.stdin.read();label='stdin';kind='text'
     else:
         source=Path(path).expanduser()
+        if source.name.casefold()=='history.json':
+            raise ValueError('Safari History.json is browsing history, not a bookmark input')
         if source.is_dir():
             from chromium_sync import read_reading_list
             rows,report=read_reading_list(source)
@@ -155,11 +171,24 @@ def records(path):
                             metadata={k:r[k] for k in ('deleted','blacklisted','has_been_saved_for_later','has_been_read','category','topic','workspace_id','date_visited') if k in r}
                             yield str(source),f'{table}:{r["id"]}',r['url'],r.get('title') or '',r.get('description') or '',metadata
             return
-        text=source.read_text(errors='replace');label=str(source);kind=source.suffix.lower()
+        label=str(source);kind=source.suffix.lower()
+        if kind=='.zip':
+            with zipfile.ZipFile(source) as archive:
+                members=[m for m in archive.infolist() if not m.is_dir() and not m.filename.startswith('__MACOSX/') and Path(m.filename).name.casefold() in ('bookmarks.html','readinglist.html')]
+                if len(members)!=1:raise ValueError('Bookmark ZIP must contain exactly one Bookmarks.html or ReadingList.html member')
+                member=members[0]
+                if member.file_size>20*1024*1024:raise ValueError('Bookmark HTML member exceeds 20 MiB')
+                # Read only this member; no archive extraction or History.json access.
+                text=archive.read(member).decode('utf8',errors='replace')
+                label+='!'+member.filename;kind='.html'
+        else:text=source.read_text(errors='replace')
     if kind in ('.html','.htm') or re.search(r'<(?:a\s|!DOCTYPE)',text,re.I):
         parsed=ExportHTML();parsed.feed(text)
-        for i,(url,title,attrs) in enumerate(parsed.links):
-            yield label,str(i),url,title,'',{'export_attributes':{k:v for k,v in attrs.items() if k!='href'}}
+        for i,(url,title,attrs,folders) in enumerate(parsed.links):
+            folder_path=' / '.join(folders)
+            if folder_filters and not any(f.casefold() in [p.casefold() for p in folders]+[folder_path.casefold()] for f in folder_filters):continue
+            metadata={'export_attributes':{k:v for k,v in attrs.items() if k!='href'},'folder_path':folder_path,'folder_components':list(folders),'source_tags':['bookmark_folder:'+folder_path] if folders else []}
+            yield label,str(i),url,title,'',metadata
     else:
         for i,line in enumerate(text.splitlines()):
             for j,match in enumerate(re.finditer(r'https?://[^\s<>"\x00-\x1f]+',line)):
@@ -209,10 +238,10 @@ def connect(path):
 def clean_text(text,limit):
     return re.sub(r'\s+',' ',html.unescape(re.sub('<[^>]+>',' ',str(text))))[:limit].strip()
 
-def ingest(db,paths):
+def ingest(db,paths,folder_filters=None):
     counts=Counter();started=now()
     for path in paths:
-        for source,locator,raw,title,snippet,meta in records(path):
+        for source,locator,raw,title,snippet,meta in records(path,folder_filters):
             counts['observations']+=1
             digest=hashlib.sha256(raw.encode()).hexdigest()
             fingerprint=hashlib.sha256(json.dumps([source,locator,digest],separators=(',',':')).encode()).hexdigest()
@@ -382,6 +411,8 @@ def main(argv=None):
     parser.add_argument('sources',nargs='*',help='Text URLs, HTML export, tab_reader SQLite, Chrome Sync LevelDB directory, or - for stdin')
     parser.add_argument('--bank',type=Path,default=DEFAULT_BANK)
     parser.add_argument('--chrome-sync',action='store_true',help='Read the default Profile 1 sync database without changing it')
+    parser.add_argument('--safari-html',action='append',default=[],metavar='PATH',help='Safari bookmark HTML or export ZIP; preserves folder sources and never reads History.json')
+    parser.add_argument('--safari-folder',action='append',default=[],metavar='FOLDER',help='Optional case-insensitive folder name or full path filter; repeat to include several folders')
     parser.add_argument('--enrich',action='store_true',help='Classify only links still pending, through the authorized Meta API')
     parser.add_argument('--refilter',action='store_true',help='Reapply current deterministic filters to an existing bank')
     parser.add_argument('--recanonicalize',action='store_true',help='Apply canonicalizer updates and audit any resulting merges')
@@ -393,8 +424,12 @@ def main(argv=None):
     args=parser.parse_args(argv)
     if not 1<=args.batch_size<=40 or not 1<=args.workers<=12:parser.error('batch-size must be 1..40; workers 1..12')
     if args.chrome_sync:args.sources.append(str(Path.home()/'Library/Application Support/Google/Chrome/Profile 1/Sync Data/LevelDB'))
+    args.sources.extend(str(Path(p).expanduser()) for p in args.safari_html)
+    default_safari=Path.home()/'Downloads/Safari Bookmarks.html'
+    if (args.chrome_sync or args.safari_html) and default_safari.is_file() and str(default_safari) not in args.sources:
+        args.sources.append(str(default_safari))
     with connect(args.bank.expanduser()) as db:
-        if args.sources:print(json.dumps({'import':ingest(db,args.sources)}),flush=True)
+        if args.sources:print(json.dumps({'import':ingest(db,args.sources,args.safari_folder)}),flush=True)
         if args.refilter:print(json.dumps({'refilter':refilter(db)}),flush=True)
         if args.recanonicalize:print(json.dumps({'recanonicalize':recanonicalize(db)}),flush=True)
         if args.prune_unreferenced:print(json.dumps({'prune':prune_unreferenced(db)}),flush=True)
