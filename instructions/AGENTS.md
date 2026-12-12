@@ -134,6 +134,36 @@ Never use recurring `agent-coord schedule` (`schedule_prompt`) polling loops to 
 - Wait on delegated app agents or specific turns with `agent-coord thread create` (which subscribes to initial turn completion automatically) or `agent-coord subscribe --session <id>` / `--turn <session>:<turn>` / `--job <job-id>`.
 - When an automatic or scheduled wake finds nothing worth interrupting the user for, run `agent-coord turn silent` before ending the turn.
 
+# Edge models (2026-12-12)
+
+These small models are available on Walle. They postdate most agents' training data, so they are listed here. Use them for high-volume, narrow or latency-bound work instead of a frontier model; keep planning, writing to the user and multi-step engineering on frontier models.
+
+| Model | Reach it with | Price per million tokens | Measured from Walle |
+| --- | --- | --- | --- |
+| TypeSafe Jev 1.14 (`jev-latest`) | `POST https://api.typesafe.ai/v1/systemone`, bearer key in `/opt/projects/secrets/typesafe_jev`. Body: `{"model", "state", "questions"}`. Docs: `https://docs.typesafe.ai/llms.txt` | $0.042 input, output free | 0.16 s median, 0.20 s p95 |
+| Meta Muse Ember 1.1 | Routine calls: `muse exec --model muse-ember-1.1 --reasoning-effort minimal` (subscription). Batch work: `POST https://api.meta.ai/v1/chat/completions` with the key in `/opt/projects/secrets/muse_macos_api_key`, 150 requests and 3,000,000 tokens a minute | Free through Tuesday Dec 15, 11:59 PM Pacific. Then $0.07 input, $0.002 cached, $0.35 output (announced) | 1.5 s direct API; 7 s through the CLI |
+| OpenAI GPT-6 Luna | `codex exec -m gpt-6-luna` (subscription) | Codex pool; list price $0.10 input, $0.01 cached, $0.50 output | 0.5 s through an API route; slower through the CLI |
+| Claude Haiku | `claude --print --model haiku` (subscription) | Claude subscription | not measured |
+
+**Jev** answers typed questions about a state you send: `noul` (probability of yes), `choice`, `score`, and `box` on images. It does not generate text, call tools or reason in steps. 64,000 tokens per request, text and PNG or JPEG. Use it for classification, routing, guardrails, re-ranking and yes/no checks where code acts on a calibrated probability. Ask one snap judgment per question and send many questions in one request.
+
+**Ember 1.1** is a general model with a 1,048,576-token context that reads text, images, audio, video and PDF, calls tools and returns strict JSON. Use it for bulk extraction, captioning, transcription checks, tagging and long-document reading. It reasons before answering and the reasoning counts against `max_tokens`: on the API send `"reasoning_effort": "minimal"` and `max_tokens` of at least 600, or short replies come back empty. The same Meta endpoint also serves `sam-3.1`, `muse-voice-transcribe-1.0`, `muse-image-1.0`, `muse-spark-1.3` and `muse-wonder-1.0`. The Muse CLI adds about 38,500 input tokens of harness per call.
+
+**Luna** is the same class of work as Ember when the Codex pool has room or OpenAI tooling is already in use. It reads text, images and files, not audio or video.
+
+Billing rule (the user, 2026-12-12):
+
+- Jev has no subscription; call it with its API key.
+- Routine Ember 1.1, Luna and Haiku calls, including sentinel and other recurring edge decisions, go through the subscription command-line tools above. Remove every `*_API_KEY` and `*_AUTH_TOKEN` variable from the environment of that call so it cannot fall back to paid credit.
+- The direct Meta API key is for high-throughput batch work, such as the free-week jobs, where the CLI's per-call overhead would dominate.
+
+Rules:
+
+- An edge model in front of a decision that reaches the user must grade its own decisions against what happened. On 2026-12-12 all three were at chance at predicting which attention wakes the supervising agent acts on (record: `out/edge-intelligence-jitai-probe-2026-12-12`); the live sentinel grades every decision 15 minutes later for that reason.
+- An edge call that gates something fails open: on an error, a timeout or a middling probability, do what you would have done without it.
+- Do not send health, financial or private-message content to a hosted edge model until that provider's retention terms for API prompts have been read.
+- Never print a key. Read it from its file at call time.
+
 # Deployments and Git
 
 - for direct requests from the user: unless specified otherwise, you should always commit your changes to main and deploy your changes. 
