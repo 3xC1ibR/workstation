@@ -86,8 +86,8 @@ item's words.
 The phone is the first design. One hand reaches everything that commits: a
 fixed strip at the bottom of Triage holds the commitments as buttons (the one
 solid button, and Reply outlined beside it) above one quiet row (Not now and
-Close for an item that asks; Like, Dislike and Save for one that does not; Not
-now and Dismiss for an ask). The
+Close for an item that asks, Like, Dislike and Save for one that does not, or
+Not now for an ask). Dismiss stays in the ask sheet. The
 sheet reads in the order of the decision: what it is, the key figures, the
 question, the comparable choices, the note, then the reasoning. The desktop
 sets the same sheet beside the queue and moves the call, its reasoning, the
@@ -261,7 +261,8 @@ margin column and the two-column Brief and All begin at 1184 px.
   - An ask keeps Ribbon Field's resolutions, the first solid; on an ask
     without an answer resolution, once words are written Reply without
     resolving becomes the solid button and the resolutions become outlined.
-    Its quiet row is Not now and Dismiss. A listing without resolutions
+    The quiet row holds Not now. The review sheet places Dismiss below the
+    response with its effect stated beside it. A listing without resolutions
     comes from a Ribbon Field that predates ask kinds and is a decision:
     Send and Dismiss, as Ribbon Field offers it.
   - Desktop: 40 px buttons, the quiet row beneath a hairline, and an accent
@@ -343,7 +344,7 @@ margin column and the two-column Brief and All begin at 1184 px.
   Brief. A search or filter that matches nothing says so without the check.
   With agents holds items he replied to until a newer version arrives. Item
   actions offer Undo and restore the selected item. Ribbon Field owns ask
-  resolutions and exposes no reopen operation here.
+  resolutions. Dismissed asks offer Undo and a Reopen action in Closed.
 - **Motion:** 120 ms for presses and hovers, 200 ms for a step, 240 ms to
   settle, 420 ms for the cleared check. A sheet's contents arrive from the
   side they were called from (14 px, fading in); a settled sheet lifts 10 px
@@ -379,8 +380,9 @@ margin column and the two-column Brief and All begin at 1184 px.
 ## Refinement rules
 
 - Effort is `~N min`; elapsed age is `1h ago` or a date in every review view.
-- One ask comparator in every view: Blocking, then overdue/deadline, then newest.
-  Blocking is the first metadata token and the only red on an ask.
+- Open asks sort by blocking, then overdue/deadline, then newest. Closed asks
+  follow Ribbon Field's most recently changed order. Blocking is the first
+  metadata token and the only red on an open ask.
 - Every review list shares state · kind/domain · ~N min metadata in 13/18 px
   tertiary ink. In All an ask's line ends with its source context; Brief and the
   queue omit it; the opened ask names it under From.
@@ -412,9 +414,9 @@ margin column and the two-column Brief and All begin at 1184 px.
 3. **Main and margin.** Prose and response share one 592 px measure; the call,
    its reasoning, the measures and related reports sit in a margin of labelled
    groups divided by hairlines.
-4. **One solid button per panel**, Reply outlined beside it, and the controls
-   that send nothing as quiet text beneath; in phone Triage all of it in one
-   fixed strip. One caption says which buttons reach the agent.
+4. **One solid button per panel**, Reply outlined beside it, and deferrals as
+   quiet text beneath. The phone Triage strip holds commitments and deferrals.
+   One caption says which buttons reach the agent.
 5. Underlined place tabs, a native queue selector, native radios and themed
    native filters. Blue remains for links, focus and unread; semantic colours
    name state only.
@@ -448,7 +450,7 @@ active packet preserves every passage. Background metadata may be disclosed.
 | Interactive document | kind (retained document or address of an application), the item version it belongs to | use inside the item's page; follow its links in the same tab | Report page, delivery page |
 | Document state | the value the document saved, save time, revision, saving version | saved and loaded by the document through the page; read by agents | Not shown; `read_responses.py` |
 | Embedded application | address on the tailnet host, the item it was opened from | read inside the page's frame, go back, open on its own | Embedded view |
-| Ask (owned by Ribbon Field) | kind, title, full question, choices, blocking, what it unblocks, thread | answer in place (choose and send, or write), resolve by kind with one tap and an optional note, not now, dismiss, open the conversation | Review list, report page of its operation |
+| Ask (owned by Ribbon Field) | kind, title, full question, choices, blocking, what it unblocks, thread | answer in place (choose and send, or write), resolve by kind with one tap and an optional note, not now, dismiss, reopen after dismissal, open the conversation | Review list, report page of its operation |
 
 ### Lexicon
 
@@ -467,6 +469,7 @@ active packet preserves every passage. Background metadata may be disclosed.
 | Not now | Defer an item to a date; it returns then, or sooner when the ask changes | later, snooze, mute |
 | Close | End an item with one reason: Noted, Already handled, Don't want this, No longer relevant | mark done, dismiss, archive |
 | Dismiss | Decline an ask in Ribbon Field, which tells the agent. Asks only | close, archive |
+| Reopen | Return a dismissed ask to Triage, with a note in its conversation | answer, restore a reply |
 | Like, Dislike | A rating of how an item was written, kept as an example for writers. Never a response | approve, reject, vote |
 | Save | Keep an item in the Saved view to come back to | later, bookmark, star |
 | Withdraw | An agent removing the latest version of its own item, with a reason | delete, retract |
@@ -490,6 +493,17 @@ animation.
 Preferences opens from the review header. Active instructions are editable in place. Proposed instructions show the applicable scope and condition, with supporting evidence and counterevidence in one disclosure. Accepting a proposal preserves its evidence. Wide screens place the active list beside proposals. Phones read active instructions first.
 
 ## Decision record
+
+- 2026-12-12: **Dismissed Ribbon Field asks can return to Triage.** Not now
+  keeps its place in the phone action strip and opens the time choices.
+  Dismiss moves below the response, behind a rule, with a caption that says
+  it closes the ask and tells the agent. Dismiss stays on the sheet at phone
+  width so it has its own touch target away from Not now. The existing notice
+  offers Undo after dismissal. The phone's Show menu names the current view.
+  In All → Closed, the expanded dismissed ask offers Reopen. Undo and Reopen
+  wait for Ribbon Field to confirm the change before moving the ask. Ribbon
+  Field keeps ownership of the resolution and records the reopen in the
+  conversation.
 
 - 2026-12-12: **A Triage ask opens its linked report where every sheet does.**
   When a report or delivery named a Ribbon Field ask (`decisions[].ask` or an

@@ -7,7 +7,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts"))
 from ribbon_field_queue_fixture import ConversationQueue
-from ribbon_field_asks import queue_message, reply_message, reply_to_ask, resolve_ask  # noqa: E402
+from ribbon_field_asks import AskReopenError, queue_message, reopen_ask, reply_message, reply_to_ask, resolve_ask  # noqa: E402
 
 ADDRESS = "http://127.0.0.1:57523/"
 
@@ -54,6 +54,61 @@ class ResolveAskTests(unittest.TestCase):
         failure = urllib.error.HTTPError(ADDRESS, 409, "Conflict", {}, io.BytesIO(b'{"error": "Ask 7 is already resolved."}'))
         with self.assertRaisesRegex(ValueError, "already resolved"):
             resolve_ask(7, {"resolution": "done"}, address=ADDRESS, opener=RecordingOpener(failure))
+
+
+class ReopenAskTests(unittest.TestCase):
+    def opener(self, result=None, *, status=200, capability=True, failure=None):
+        requests = []
+
+        def open_request(request, timeout):
+            requests.append(request)
+            if request.full_url.endswith("/config"):
+                return io.BytesIO(json.dumps({"token": "csrf-token", "askReopen": capability}).encode())
+            if failure:
+                raise failure
+            response = io.BytesIO(json.dumps(result).encode())
+            response.status = status
+            return response
+
+        return open_request, requests
+
+    def test_forwards_one_empty_post_with_same_origin_and_token(self):
+        result = {"id": 7, "status": "open", "resolution": None, "resolved_at": None}
+        opener, requests = self.opener(result)
+        self.assertEqual(reopen_ask(7, address=ADDRESS, opener=opener), result)
+        config, post = requests
+        self.assertEqual(config.full_url, ADDRESS + "api/browser/config")
+        self.assertEqual((post.get_method(), post.full_url, post.data), ("POST", ADDRESS + "api/browser/asks/7/reopen", b"{}"))
+        self.assertEqual(post.get_header("X-agent-coord-token"), "csrf-token")
+        self.assertEqual(post.get_header("Content-type"), "application/json")
+        self.assertEqual(post.get_header("Origin"), ADDRESS.rstrip("/"))
+
+    def test_refusal_unavailability_and_invalid_confirmation(self):
+        cases = [
+            (400, {"failure": urllib.error.HTTPError(ADDRESS, 400, "Bad request", {}, io.BytesIO(b'{"error":"Only dismissed asks can be reopened."}'))}, "Only dismissed"),
+            (502, {"failure": urllib.error.HTTPError(ADDRESS, 500, "Server failure", {}, io.BytesIO(b""))}, "could not reopen"),
+            (503, {"failure": urllib.error.URLError("Unavailable")}, "Could not reach"),
+            (502, {"result": {"id": 7, "status": "open"}, "status": 201}, "did not confirm"),
+            (502, {"result": {"id": 8, "status": "open"}}, "did not confirm"),
+            (502, {"result": {"id": 7, "status": "resolved"}}, "did not confirm"),
+        ]
+        for expected, options, message in cases:
+            with self.subTest(expected=expected, message=message):
+                opener, requests = self.opener(**options)
+                with self.assertRaisesRegex(AskReopenError, message) as failure:
+                    reopen_ask(7, address=ADDRESS, opener=opener)
+                self.assertEqual(failure.exception.status, expected)
+                self.assertEqual(len(requests), 2)
+
+    def test_invalid_id_and_unsupported_runtime_send_no_write(self):
+        opener, requests = self.opener(capability=False)
+        for ask_id in (0, -1, True, "7"):
+            with self.subTest(ask_id=ask_id), self.assertRaisesRegex(ValueError, "Choose an ask"):
+                reopen_ask(ask_id, address=ADDRESS, opener=opener)
+        self.assertEqual(requests, [])
+        with self.assertRaisesRegex(AskReopenError, "Update Ribbon Field"):
+            reopen_ask(7, address=ADDRESS, opener=opener)
+        self.assertEqual(len(requests), 1)
 
 
 class AskReplyTests(unittest.TestCase):

@@ -305,3 +305,55 @@ def resolve_ask(ask_id, body, *, snooze=False, address=None, opener=None):
         raise ValueError(message or f"Ribbon Field did not accept this answer (HTTP {error.code}).") from error
     except (urllib.error.URLError, TimeoutError, ConnectionError, KeyError, ValueError) as error:
         raise ValueError("Could not reach Ribbon Field on this Mac. Your text is still here; try again.") from error
+
+
+class AskReopenError(ValueError):
+    def __init__(self, status, message):
+        super().__init__(message)
+        self.status = status
+
+
+def reopen_ask(ask_id, *, address=None, opener=None):
+    """Ask Ribbon Field to reopen a dismissal in one write and verify its response."""
+    import http.client
+    import urllib.error
+    import urllib.request
+
+    if type(ask_id) is not int or ask_id <= 0:
+        raise ValueError("Choose an ask to reopen.")
+    opener = opener or urllib.request.urlopen
+    try:
+        address = address or ribbon_field_address()
+        with opener(urllib.request.Request(address + "api/browser/config"), timeout=5) as response:
+            config = json.load(response)
+        if config.get("askReopen") is not True:
+            raise AskReopenError(503, "Update Ribbon Field to reopen dismissed asks here.")
+        token = config["token"]
+        if not isinstance(token, str) or not token:
+            raise ValueError("Ribbon Field did not supply a token.")
+    except AskReopenError:
+        raise
+    except (OSError, ValueError, KeyError, AttributeError, http.client.HTTPException) as error:
+        raise AskReopenError(503, "Could not reach Ribbon Field. Open it on this Mac and try again.") from error
+
+    request = urllib.request.Request(address + f"api/browser/asks/{ask_id}/reopen", data=b"{}", method="POST",
+        headers={"Content-Type": "application/json", "X-Agent-Coord-Token": token, "Origin": address.rstrip("/")})
+    try:
+        with opener(request, timeout=10) as response:
+            result = json.load(response)
+            if response.status == 200 and result.get("id") == ask_id and result.get("status") == "open":
+                return result
+    except urllib.error.HTTPError as error:
+        with error:
+            if error.code == 400:
+                try:
+                    message = json.load(error).get("error")
+                except (ValueError, AttributeError, OSError, http.client.HTTPException):
+                    message = None
+                raise AskReopenError(400, message or "Ribbon Field rejected the reopen. Refresh and check the ask in Closed.") from error
+        raise AskReopenError(502, "Ribbon Field could not reopen this ask. Try again from Closed.") from error
+    except (OSError, http.client.HTTPException) as error:
+        raise AskReopenError(503, "Could not reach Ribbon Field. Open it on this Mac and try again.") from error
+    except (ValueError, AttributeError):
+        pass
+    raise AskReopenError(502, "Ribbon Field did not confirm the reopen. Refresh to check where the ask is.")

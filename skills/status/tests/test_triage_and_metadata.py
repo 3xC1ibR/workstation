@@ -308,10 +308,10 @@ class DeliveryTriageAndApiTests(UnifiedTriageWorkspace):
         rep_id = self.register(make_report(work_type="prototype", domain="research", impact="medium", effort_minutes=12), agent="lab")
         dlv_id = self.publish(make_delivery(work_type="staff_work", domain="infra", impact="high", effort_minutes=5))
 
-        # Health reports version 9
+        # Health identifies the build that exposes ask reopening.
         status, _, body = self.request("/health")
         self.assertEqual(status, 200)
-        self.assertEqual(json.loads(body)["version"], 9)
+        self.assertEqual(json.loads(body)["version"], 10)
 
         # POST /api/operation-triage: close with a reason
         status, _, body = self.request("/api/operation-triage", {"id": rep_id, "action": "absorb", "reason": "noted"})

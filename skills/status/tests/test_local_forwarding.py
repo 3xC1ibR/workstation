@@ -15,7 +15,7 @@ from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts"))
 from delivery_store import publish
-from ribbon_field_asks import AskReader
+from ribbon_field_asks import AskReader, AskReopenError
 from status_server import make_server, read_tailscale_self_addresses, TailscaleAddressCache
 
 HOST = "machine.example.ts.net"
@@ -142,10 +142,13 @@ class LocalForwardingTests(unittest.TestCase):
         self.identifier = publish({"title": "Forwarding verification", "summary": "Test delivery."},
                                   workspace="/project", thread_id="publisher", root=self.root)
         self.ask = {"id": 7, "session_id": "publisher", "title": "Approve verification", "kind": "approval"}
+        self.history = []
+        self.reopen_failure = None
         self.server = make_server(self.root, 0, public_url=ORIGIN + "/status", tailscale_ip_reader=self.read_addresses,
                                   tailscale_ip_ttl=5, tailscale_ip_clock=lambda: self.now[0],
-                                  ask_reader=AskReader(lambda: {"available": True, "reason": None, "asks": [self.ask]}),
+                                  ask_reader=AskReader(lambda: {"available": True, "reason": None, "asks": [self.ask], "history": list(self.history)}),
                                   ask_resolver=lambda *args, **kwargs: self.forward("resolution", args, kwargs),
+                                  ask_reopener=self.reopen,
                                   ask_replier=lambda *args: self.forward("reply", args),
                                   message_sender=lambda *args: self.forward("message", args))
         worker = threading.Thread(target=self.server.serve_forever, kwargs={"poll_interval": .01}, daemon=True)
@@ -162,6 +165,13 @@ class LocalForwardingTests(unittest.TestCase):
     def forward(self, *args):
         self.forwarded.append(args)
         return {"queued": True}
+
+    def reopen(self, ask_id):
+        if self.reopen_failure:
+            raise self.reopen_failure
+        self.history[:] = [ask for ask in self.history if ask["id"] != ask_id]
+        self.forward("reopen", ask_id)
+        return {"id": ask_id, "status": "open", "resolution": None}
 
     def request(self, path, body=None, *, remote=True, forwarded=(), headers=None):
         connection = http.client.HTTPConnection("127.0.0.1", self.server.server_port, timeout=5)
@@ -185,18 +195,56 @@ class LocalForwardingTests(unittest.TestCase):
 
     def posts(self):
         return [("/api/ask-resolution", {"id": 7, "body": {"resolution": "approved"}}),
+                ("/api/ask-reopen", {"id": 7}),
                 ("/api/ask-reply", {"id": 7, "text": "Please clarify."}),
                 ("/api/item-message", {"kind": "delivery", "id": self.identifier, "message": "Explain."})]
 
-    def test_loopback_and_normalized_self_ipv4_and_ipv6_forward_all_three_actions(self):
+    def test_loopback_and_normalized_self_ipv4_and_ipv6_forward_all_four_actions(self):
         for remote, forwarded in [(False, ()), (True, (SELF_IPS[0],)), (True, (SELF_IPS[1],)),
                                   (True, (" FD7A:115C:A1E0:0:0:0:B332:3851 ",))]:
             with self.subTest(remote=remote, forwarded=forwarded):
                 self.assertTrue(self.request("/api/config", remote=remote, forwarded=forwarded)[1]["local_forwarding"])
                 for path, body in self.posts():
                     self.assertEqual(self.request(path, body, remote=remote, forwarded=forwarded)[0], 200)
-        self.assertEqual(len(self.forwarded), 12)
+        self.assertEqual(len(self.forwarded), 16)
         self.assertEqual(len(self.reads), 1)
+
+    def test_reopen_refreshes_cached_history_only_after_acceptance(self):
+        self.history.append({**self.ask, "id": 8, "status": "resolved", "resolution": "dismissed"})
+        self.history.append({**self.ask, "id": 9, "status": "snoozed"})
+        self.assertIs(self.request("/api/config", remote=False)[1]["ask_reopen"], True)
+        review = lambda: self.request("/api/review", remote=False)[1]["asks"]["history"]
+        self.assertEqual([ask["id"] for ask in review()], [8])
+        generation = self.server.ask_reader.generation
+        for status in (400, 503):
+            self.reopen_failure = AskReopenError(status, "Upstream rejected or unavailable.")
+            self.assertEqual(self.request("/api/ask-reopen", {"id": 8}, remote=False),
+                             (status, {"error": "Upstream rejected or unavailable."}))
+            self.assertEqual(self.server.ask_reader.generation, generation)
+            self.assertEqual(review()[0]["id"], 8)
+        self.reopen_failure = None
+        self.assertEqual(self.request("/api/ask-reopen", {"id": 8}, remote=False),
+                         (200, {"id": 8, "status": "open", "resolution": None}))
+        self.assertEqual(self.server.ask_reader.generation, generation + 1)
+        self.assertEqual(review(), [])
+        log = self.root / "viewer/ask-action-failures.jsonl"
+        entries = [json.loads(line) for line in log.read_text().splitlines()]
+        self.assertEqual([(entry["ask_id"], entry["operation"], entry["status"], entry["source"]) for entry in entries],
+                         [(8, "reopen", 400, "loopback"), (8, "reopen", 503, "loopback")])
+        self.assertNotIn("Upstream rejected", log.read_text())
+
+    def test_reopen_and_client_failure_accept_only_expected_fields(self):
+        for body in ({}, {"id": True}, {"id": 7, "body": {}}, {"id": "7"}, {"id": -1}):
+            self.assertEqual(self.request("/api/ask-reopen", body, remote=False)[0], 400)
+        self.assertEqual(self.forwarded, [])
+        entry = {"id": 7, "action": "dismiss", "status": 503, "source": "paired-browser"}
+        for invalid in ({**entry, "error": "unexpected"}, {**entry, "status": 200}, {**entry, "source": "loopback"}):
+            self.assertEqual(self.request("/api/ask-action-failure", invalid, remote=False)[0], 400)
+        self.assertEqual(self.request("/api/ask-action-failure", entry, headers={"X-Status-Token": "wrong"})[0], 403)
+        self.assertEqual(self.request("/api/ask-action-failure", entry)[0], 200)
+        log = self.root / "viewer/ask-action-failures.jsonl"
+        logged = json.loads(log.read_text())
+        self.assertEqual((logged["route"], logged["source"], logged["status"]), ("/api/ask-resolution", "paired-browser", 503))
 
     def test_other_devices_missing_invalid_multi_hop_and_duplicate_headers_are_refused(self):
         cases = [(), ("100.64.0.99",), ("",), ("invalid",), ("unknown",), ("100.98.56.80:443",),

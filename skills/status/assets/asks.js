@@ -138,7 +138,7 @@
   // Pages redraw on "status:ribbon-field" once it is known, so a response that cannot arrive is never offered.
   let announcedState = "";
   const announce = value => {
-    const next = value ? `${value.state}:${value.reachable !== false}` : "";
+    const next = value ? `${value.state}:${value.reachable !== false}:${value.askReopen === true}` : "";
     if (next !== announcedState) {
       announcedState = next;
       window.dispatchEvent(new CustomEvent("status:ribbon-field"));
@@ -151,13 +151,14 @@
     // then no pairing is needed.
     try {
       const config = await request("/api/config");
-      if (config.local_forwarding === true) return announce(connection = {state: "local", reachable: config.ribbon_field_reachable !== false});
+      if (config.local_forwarding === true) return announce(connection = {state: "local", reachable: config.ribbon_field_reachable !== false,
+        askReopen: config.ask_reopen === true});
     } catch { /* A failed check still permits the browser's existing Ribbon Field pairing. */ }
     if (LOCAL) return announce(connection = {state: "local", reachable: true});
     try {
       const response = await fetch("/api/browser/config", {cache: "no-store", credentials: "same-origin"});
       const body = await response.json().catch(() => null);
-      connection = response.ok && body && typeof body.token === "string" && "askKinds" in body ? {state: "ready", token: body.token}
+      connection = response.ok && body && typeof body.token === "string" && "askKinds" in body ? {state: "ready", token: body.token, askReopen: body.askReopen === true}
         : response.status === 401 ? {state: "unpaired"} : {state: "elsewhere"};
     } catch { connection = {state: "elsewhere"}; }
     return announce(connection);
@@ -244,9 +245,34 @@
     } catch { throw Error("Could not reach Ribbon Field. Your text is still here; try again."); }
     if (response.status === 403 && !retried) { await connect(true); return ribbonRequest(path, body, headers, true); }     // Ribbon Field restarted
     const result = await response.json().catch(() => ({}));
-    if (response.status === 401) { connection = {state: "unpaired"}; throw Error("This browser is no longer paired with Ribbon Field."); }
-    if (!response.ok) throw Error(result.error || "Ribbon Field did not accept this. Your text is still here.");
+    if (response.status === 401) {
+      connection = {state: "unpaired"};
+      throw Object.assign(Error("This browser is no longer paired with Ribbon Field."), {status: 401});
+    }
+    if (!response.ok) throw Object.assign(Error(result.error || "Ribbon Field did not accept this. Your text is still here."), {status: response.status});
     return result;
+  }
+
+  function recordActionFailure(ask, action, error, local) {
+    if (local && error.status && error.status !== 403) return; // Status already recorded the loopback failure.
+    void request("/api/ask-action-failure", {id: ask.id, action, status: error.status || 0,
+      source: local ? "status-connection" : "paired-browser"}, {keepalive: true}).catch(() => {});
+  }
+
+  async function reopenAsk(ask) {
+    const local = (await connect()).state === "local";
+    try {
+      const result = local ? await request("/api/ask-reopen", {id: ask.id})
+        : await ribbonRequest(`/api/browser/asks/${ask.id}/reopen`, {});
+      if (result.id !== ask.id || result.status !== "open") {
+        throw Object.assign(Error("Ribbon Field did not confirm the reopen. Refresh to check where the ask is."), local ? {} : {status: 502});
+      }
+    } catch (error) {
+      recordActionFailure(ask, "reopen", error, local);
+      if (!local && !error.status) throw Error("Could not reach Ribbon Field. Try again.");
+      throw error;
+    }
+    void measure({type: "ask_resolution", view: "review", item_kind: "ask", item: String(ask.id), action: "reopened"});
   }
 
   async function queueMessage(sessionId, body) {
@@ -351,10 +377,10 @@
     return block;
   }
 
-  // Build one ask row. `changed(message)` is called after Ribbon Field accepts a resolution or a snooze.
+  // Build one ask row. The review page also supplies a callback for dismissed asks that can reopen.
   // `metaControl` is a control the host sets at the end of the metadata line: on the Triage sheet, the one that opens
   // the ask's linked report beside the response.
-  function createAskRow(ask, {changed, publicUrl, within, currentPath, defaultOpen = false, metaControl = null}) {
+  function createAskRow(ask, {changed, reopened, publicUrl, within, currentPath, defaultOpen = false, metaControl = null}) {
     const state = draft(ask.id), item = make("li", null, "row ask");
     if (defaultOpen && !state.open) state.open = true;
     item.dataset.readingKind = "ask"; item.dataset.readingId = ask.id;
@@ -365,7 +391,10 @@
     const ageStamp = reviewAge(ask.created_at);
     const aside = make("span", null, "row-aside"); if (ageStamp) aside.append(ageStamp);
     toggle.type = "button"; toggle.append(make("span", listTitle(ask.title), "row-title"));
-    const meta = make("p", null, "row-meta"); meta.append(createReviewMetadata(ask, {ask: true}));
+    const closed = Boolean(ask.status && !["open", "snoozed"].includes(ask.status));
+    const dismissed = ask.status === "resolved" && ask.resolution === "dismissed";
+    const outcome = closed && make("span", OUTCOMES[ask.resolution] || (ask.status === "withdrawn" ? "Withdrawn" : "Resolved"), "tone-quiet");
+    const meta = make("p", null, "row-meta"); meta.append(createReviewMetadata(ask, {ask: true, outcome}));
     appendReviewContext(meta, ask.created_at, sourceText);
     toggle.setAttribute("aria-label", `${ask.title} · ${meta.textContent}`);
     if (metaControl) meta.append(metaControl);
@@ -388,9 +417,10 @@
     async function resolve(payload, action) {
       if (state.busy) return;
       const recordReading = window.StatusReading?.stage("ask", ask.id);
+      const local = connection?.state === "local";
       state.busy = true; state.error = ""; draw();
       try {
-        if (connection && connection.state === "local") {
+        if (local) {
           await request("/api/ask-resolution", {id: ask.id, body: payload, snooze: payload.until !== undefined});
         } else {
           if (payload.values) await ribbonRequest("/api/browser/threads/" + encodeURIComponent(ask.session_id),
@@ -400,8 +430,34 @@
         recordReading?.();
         drafts.delete(ask.id);
         measure({type: "ask_resolution", view: "review", item_kind: "ask", item: String(ask.id), action});
-        changed(`${OUTCOMES[action] || "Resolved"}. Ribbon Field ${action === "snoozed" ? "will show it again later" : "has told the agent"}.`, ask.id);
-      } catch (error) { state.busy = false; state.error = error.message; draw(); }
+        const undo = action === "dismissed" && connection?.askReopen ? () => reopenAsk(ask) : null;
+        changed(`${OUTCOMES[action] || "Resolved"}. Ribbon Field ${action === "snoozed" ? "will show it again later" : "has told the agent"}.`, ask.id,
+          {action, undo});
+      } catch (error) {
+        if (action === "dismissed") recordActionFailure(ask, "dismiss", error, local);
+        state.busy = false; state.error = error.message; draw();
+        if (action === "dismissed") body.querySelector(".ask-dismiss button")?.focus({preventScroll: true});
+      }
+    }
+
+    function reopenControls() {
+      if (connection?.state === "unpaired") return createPairingForm(() => draw());
+      if (!connection?.askReopen) return null;
+      const button = make("button", state.busy ? "Reopening…" : "Reopen", "secondary ask-reopen");
+      button.type = "button"; button.disabled = state.busy;
+      button.onclick = async () => {
+        if (state.busy) return;
+        state.busy = true; state.error = ""; draw();
+        try { await reopenAsk(ask); }
+        catch (error) {
+          state.busy = false; state.error = error.message; draw();
+          body.querySelector(".ask-reopen")?.focus({preventScroll: true});
+          return;
+        }
+        drafts.delete(ask.id);
+        reopened(ask);
+      };
+      return button;
     }
 
     function controls() {
@@ -490,9 +546,19 @@
       for (const [label, until] of snoozeChoices()) add(menu, label, () => resolve({until: Math.floor(until / 1000)}, "snoozed"), "quiet");
       const utilities = make("div", null, "ask-utilities");
       utilities.append(later);
-      if (resolutions.includes("dismissed")) add(utilities, "Dismiss", () => resolve({resolution: "dismissed", ...note()}, "dismissed"), "quiet");
       buttons.append(utilities);
       panel.append(buttons);
+      if (resolutions.includes("dismissed")) {
+        const dismiss = () => resolve({resolution: "dismissed", ...note()}, "dismissed");
+        if (reopened) {
+          const end = make("div", null, "ask-dismiss");
+          const button = add(end, "Dismiss", dismiss, "quiet");
+          const effect = make("span", "Closes the ask and tells the agent.", "ask-dismiss-effect");
+          effect.id = `ask-${ask.id}-dismiss-effect`;
+          button.setAttribute("aria-describedby", effect.id);
+          end.append(effect); panel.append(end);
+        } else add(utilities, "Dismiss", dismiss, "quiet");
+      }
       requestAnimationFrame(() => {
         if (!buttons.isConnected || !buttons.closest(".triage-ask-mount")) return;
         stripObserver?.disconnect();
@@ -559,15 +625,16 @@
       if (ask.detail) content.push(prose(ask.detail, "ask-text", publicUrl));
       if (ask.context) content.push(prose(ask.context, "ask-text ask-context", publicUrl, ask.references));
       if (oneColumn && relatedBlock) content.push(relatedBlock);
-      if (ask.status && !["open", "snoozed"].includes(ask.status)) {
+      if (closed) {
         content.push(structuredAskValues(document, ask.fields, ask.values));
         if (ask.values == null && ask.answer) content.push(prose(ask.answer, "ask-text", publicUrl));
         if (ask.note) content.push(prose(ask.note, "ask-text", publicUrl));
+        if (dismissed && reopened) content.push(reopenControls());
       } else content.push(!connection ? make("p", "Checking Ribbon Field…", "note") : ["ready", "local"].includes(connection.state) ? controls() : unavailable());
       if (state.error) { const alert = make("p", state.error, "failure"); alert.setAttribute("role", "alert"); content.push(alert); }
       if (ask.replied_at) content.push(make("p", `You replied in the conversation ${elapsed(ask.replied_at)}. The ask stays open until the agent acts.`, "note ask-replied"));
       const focused = body.contains(document.activeElement) && document.activeElement.className;
-      const column = make("div", null, "ask-main"); column.append(...content);
+      const column = make("div", null, "ask-main"); column.append(...content.filter(Boolean));
       body.replaceChildren(column, margin);
       if (focused && focused.includes("ask-note")) body.querySelector(".ask-note")?.focus();
     }

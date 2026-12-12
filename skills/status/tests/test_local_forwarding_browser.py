@@ -41,12 +41,13 @@ class LocalForwardingBrowserTests(unittest.TestCase):
         self.forwarded_for, self.forwarded, self.browser_reads, self.failures = (SELF_IPS[0],), [], [], []
         self.queue, self.resolutions = ConversationQueue("publisher"), []
         self.pairings, self.request_paths = [], []
+        self.ask_reopen_capability, self.reopen_refusal = False, False
         self.ask = {"id": 7, "session_id": "asking-agent", "kind": "approval", "title": "Approve verification",
                     "options": [], "resolutions": ["approved", "declined", "dismissed"], "blocking": False,
                     "created_at": "2026-12-08T09:00:00+00:00", "cwd": "/ask-project", "thread_title": "Verification",
                     "thread_link": "agentcoord://thread/asking-agent"}
         self.server = self.serve(make_server(self.root, 0, public_url=ORIGIN + "/status", tailscale_ip_reader=lambda: SELF_IPS,
-            ask_reader=AskReader(lambda: {"available": True, "reason": None, "asks": [self.ask]}),
+            ask_reader=AskReader(self.ask_listing),
             ask_resolver=lambda *args, **kwargs: self.record("resolution", args),
             ask_replier=lambda *args: self.record("reply", args),
             message_sender=lambda *args: self.record("message", args)))
@@ -100,6 +101,11 @@ class LocalForwardingBrowserTests(unittest.TestCase):
     def record(self, action, arguments):
         self.forwarded.append((action, arguments))
         return {"queued": True}
+
+    def ask_listing(self):
+        if self.ask.get("status") == "resolved":
+            return {"available": True, "reason": None, "asks": [], "history": [dict(self.ask)]}
+        return {"available": True, "reason": None, "asks": [dict(self.ask)]}
 
     def relay_handler(self):
         test = self
@@ -159,10 +165,21 @@ class LocalForwardingBrowserTests(unittest.TestCase):
                     if address.path.startswith("/api/browser/asks/"):
                         if self.headers.get("X-Agent-Coord-Token") != "csrf-token" or self.headers.get("Origin") != ORIGIN:
                             return self.answer(403, {"error": "Invalid browser authorization."})
-                        test.resolutions.append(json.loads(body))
+                        payload = json.loads(body)
+                        test.resolutions.append(payload)
+                        if test.ask_reopen_capability:
+                            if address.path == "/api/browser/asks/7/reopen":
+                                if test.reopen_refusal or payload != {} or test.ask.get("resolution") != "dismissed":
+                                    return self.answer(400, {"error": "Only dismissed asks can be reopened."})
+                                test.ask.update(status="open", resolution=None)
+                                return self.answer(200, {"id": 7, "status": "open"})
+                            if payload.get("resolution") == "dismissed":
+                                test.ask.update(status="resolved", resolution="dismissed")
                         return self.answer(200, {"status": "resolved"})
                     status, result = test.queue.respond(self.command, self.path, {key.lower(): value for key, value in self.headers.items()},
                                                        json.loads(body) if body else None)
+                    if address.path == "/api/browser/config" and test.ask_reopen_capability:
+                        result["askReopen"] = True
                     self.answer(status, result)
                 else:
                     self.answer(404, {"error": "Not found."})
@@ -285,6 +302,33 @@ class LocalForwardingBrowserTests(unittest.TestCase):
         self.assertIn("Recheck the result.", self.queue.messages[0]["message"])
         self.assertFalse(self.page.evaluate("StatusAsks.ribbonField.local"))
         self.assertEqual(self.forwarded, [])
+        self.assertEqual(self.failures, [])
+
+    def test_paired_reopen_uses_same_origin_and_logs_upstream_failure(self):
+        self.ask_reopen_capability, self.reopen_refusal = True, True
+        self.forwarded_for = ("100.64.0.99",)
+        self.context.add_cookies([{"name": "__Host-agent-coord-device", "value": "paired", "url": ORIGIN,
+                                  "httpOnly": True, "secure": True, "sameSite": "Strict"}])
+        self.page.set_viewport_size({"width": 390, "height": 844})
+        row = self.open_ask()
+        row.get_by_role("button", name="Dismiss", exact=True).click()
+        undo = self.page.get_by_role("button", name="Undo", exact=True)
+        notice = self.page.locator("#review-notice")
+        fixtures.expect(undo).to_be_visible()
+        with self.page.expect_response(lambda response: response.url.endswith("/status/api/ask-action-failure")) as logged:
+            undo.click()
+        self.assertEqual(logged.value.status, 200)
+        fixtures.expect(notice).to_contain_text("Only dismissed asks can be reopened.")
+        fixtures.expect(row).to_have_count(0)
+        self.reopen_refusal = False
+        undo.click()
+        fixtures.expect(notice).to_contain_text("Ask reopened")
+        fixtures.expect(row).to_be_visible()
+        self.assertEqual(self.resolutions, [{"resolution": "dismissed"}, {}, {}])
+        self.assertEqual(self.browser_reads.count("/api/browser/asks/7/reopen"), 2)
+        self.assertEqual(self.forwarded, [])
+        entry = json.loads((self.root / "viewer/ask-action-failures.jsonl").read_text())
+        self.assertEqual((entry["operation"], entry["source"], entry["status"]), ("reopen", "paired-browser", 400))
         self.assertEqual(self.failures, [])
 
 

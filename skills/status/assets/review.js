@@ -316,17 +316,47 @@
     return node;
   }
 
-  function askChanged(message, id) {
+  function askReopened(ask, fromUndo = false) {
+    const key = `ask-${ask.id}`;
+    const openAsk = {...ask, status: "open", resolution: null, resolved_at: null, answer: null, note: null, values: null};
+    review.asks.history = (review.asks.history || []).filter(item => item.id !== ask.id);
+    review.asks.asks = [...review.asks.asks.filter(item => item.id !== ask.id), openAsk];
+    if (fromUndo) {
+      clearedCount = Math.max(0, clearedCount - 1);
+      if (mode() === "triage") { stepDirection = "back"; triageActiveKey = key; }
+    }
+    signature = ""; render();
+    const restored = document.querySelector(`[data-key="${key}"] .ask-toggle`);
+    const closedControl = element("asks").querySelector(".ask-toggle") || (matchMedia("(max-width: 640px)").matches
+      ? element("view-select") : document.querySelector('input[name="view"]:checked'));
+    (restored?.getClientRects().length ? restored : closedControl)?.focus({preventScroll: true});
+    notice("Ask reopened. It’s back in Triage.");
+    load(true);
+  }
+
+  function askChanged(message, id, {action, undo: reopen} = {}) {
     const key = `ask-${id}`;
     animateResolution(key);
     advanceTriageAfterRemoval(key);
     if (id) clearedCount += 1;
+    const ask = review.asks.asks.find(item => item.id === id);
+    if (ask && action === "dismissed") {
+      review.asks.history = [{...ask, status: "resolved", resolution: "dismissed"}, ...(review.asks.history || [])];
+    }
     review.asks.asks = review.asks.asks.filter(ask => ask.id !== id);
     signature = ""; render();
     const remaining = currentTriageQueue().length;
-    notice(mode() === "triage" && id ? `${message.split(".")[0]} · ${remaining} left` : message); load(true);
+    const reverse = reopen && (async () => {
+      notice("Reopening ask…");
+      try { await reopen(); }
+      catch (error) { notice(error.message, reverse); element("review-undo").focus({preventScroll: true}); return; }
+      askReopened(ask, true);
+    });
+    notice(mode() === "triage" && id ? `${message.split(".")[0]} · ${remaining} left` : message, reverse);
+    if (reverse) element("review-undo").focus({preventScroll: true});
+    load(true);
   }
-  const askRow = (ask, extra = {}) => window.StatusAsks.createAskRow(ask, {changed: askChanged, publicUrl: review.public_url, ...extra});
+  const askRow = (ask, extra = {}) => window.StatusAsks.createAskRow(ask, {changed: askChanged, reopened: askReopened, publicUrl: review.public_url, ...extra});
 
   function fill(list, items, build) {
     const focused = document.activeElement?.closest?.(".row"), focusKey = list.contains(focused) && focused.dataset.key;
@@ -343,11 +373,10 @@
     ];
   }
 
-  function matchingReviewAsks(query) {
-    return review.asks.asks.filter(ask => !filters.domain &&
+  function matchingReviewAsks(query, asks = review.asks.asks) {
+    return asks.filter(ask => !filters.domain &&
       (!filters.maxMinutes || (ask.effort_minutes || 1) <= filters.maxMinutes) &&
-      matches(query, ask.title, ask.detail, ask.context, ask.unblocks, ask.project_label, ask.thread_title))
-      .sort(compareAsks);
+      matches(query, ask.title, ask.detail, ask.context, ask.unblocks, ask.project_label, ask.thread_title));
   }
 
   // Two queues. `needsQueue` is everything that waits for a response: Ribbon Field asks, then reports and deliveries
@@ -889,7 +918,9 @@
 
   function renderFilters() {
     const bar = element("review-filters");
-    element("view-select").value = view();
+    const show = element("view-select");
+    show.value = view();
+    element("view-current").textContent = show.selectedOptions[0].textContent;
     const makeGroup = (label, emptyLabel, entries, active, onSelect) => {
       const group = make("label", null, "filter-group");
       const caption = make("span", label, "filter-caption");
@@ -977,7 +1008,7 @@
 
     const show = view(), query = element("review-search").value.trim().toLowerCase();
     const allItems = reviewItems();
-    const matchingAsks = matchingReviewAsks(query);
+    const matchingAsks = matchingReviewAsks(query).sort(compareAsks);
     const {needsQueue, reportQueue} = computeTriageQueue(allItems, matchingAsks, query);
     const countBadge = element("mode-triage-count");
     // Only what waits for a response is counted. The number sits beside Triage on every screen.
@@ -1005,8 +1036,8 @@
         : show === "waiting" ? item.place === "with_agent"
         : show === "saved" ? Boolean(item.saved_at)
         : item.place === "closed";
-      const hideAsks = show !== "open" && show !== "all" || Boolean(filters.domain);
-      const asks = hideAsks ? [] : matchingAsks;
+      const closedAsks = show === "done" || show === "all" ? matchingReviewAsks(query, review.asks.history || []) : [];
+      const asks = show === "open" || show === "all" ? matchingAsks.concat(closedAsks) : closedAsks;
       const visible = allItems.filter(item => inView(item) && itemMatchesFilters(item, query));
       const notNowItems = show === "open" ? allItems.filter(item => item.place === "not_now" && itemMatchesFilters(item, query)) : [];
 
@@ -1015,6 +1046,9 @@
       const ongoing = visible.filter(item => sectionOf(item) === "ongoing");
 
       const asksNode = element("asks");
+      const askLabel = show === "done" ? "Closed asks" : show === "all" ? "Asks" : "Needs you";
+      element("asks-heading").firstChild.nodeValue = askLabel + " ";
+      document.querySelector('.section-index a[href="#asks"]').firstChild.nodeValue = askLabel + " ";
       fill(asksNode.querySelector(".rows"), asks, askRow);
       asksNode.querySelector(".count").textContent = String(asks.length);
       asksNode.hidden = !asks.length;
@@ -1053,7 +1087,7 @@
     }
 
     searched = query;
-    element("review-source").hidden = review.asks.available || (currentMode === "all" && show !== "open" && show !== "all");
+    element("review-source").hidden = review.asks.available || (currentMode === "all" && ["waiting", "saved"].includes(show));
     element("review-source").replaceChildren(...(review.asks.available ? [] : [make("strong", "Asks unavailable. "), review.asks.reason]));
 
     const matching = allItems.filter(item => itemMatchesFilters(item, query));

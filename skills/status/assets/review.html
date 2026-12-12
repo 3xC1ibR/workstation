@@ -73,7 +73,7 @@
           <label><input type="radio" name="view" value="done"><span>Closed</span></label>
           <label><input type="radio" name="view" value="all"><span>Everything</span></label>
         </div>
-        <label class="queue-selector view-selector"><select id="view-select" aria-label="Show">
+        <label class="queue-selector view-selector"><span id="view-current" aria-hidden="true">Open</span><select id="view-select" aria-label="Show">
           <option value="open">Open</option><option value="waiting">With agents</option><option value="saved">Saved</option><option value="done">Closed</option><option value="all">Everything</option>
         </select></label>
         <div id="review-filters" class="filter-bar" role="region" aria-label="Filter items"></div>

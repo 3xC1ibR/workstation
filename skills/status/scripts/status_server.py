@@ -38,7 +38,7 @@ sys.path.insert(0, str(DIRECTORY_SKILL / "scripts"))
 from application_notifications import NotificationStore
 from directory_store import default_state_home
 from notification_runtime import install_runtime
-from ribbon_field_asks import AskReader, queue_message, reply_to_ask, resolve_ask, ribbon_field_address
+from ribbon_field_asks import AskReader, AskReopenError, queue_message, reopen_ask, reply_to_ask, resolve_ask, ribbon_field_address
 from status_store import REPORT_CSP, ResponseConflict, StatusError, StatusReports
 from reading_store import EMPTY as EMPTY_READING, ReadingStore
 from usage_events import INTERACTIVE_OPEN, UsageEvents
@@ -47,7 +47,7 @@ ASSETS = Path(__file__).resolve().parents[1] / "assets"
 SERVICE = "workstation-status"
 LABEL = "com.workstation.status"
 DEFAULT_PORT = 8766
-VERSION = 9
+VERSION = 10
 FEEDBACK_ORIGIN = "https://rs-macbook-pro.tailffa31c.ts.net:8447"
 FEEDBACK_SCRIPT = (f'<script src="{FEEDBACK_ORIGIN}/sdk/feedback.js" data-application="status" defer></script>').encode("utf-8")
 PAGE_CSP = (f"default-src 'none'; script-src 'self' {FEEDBACK_ORIGIN}; style-src 'self' {FEEDBACK_ORIGIN}; connect-src 'self'; img-src data:; "
@@ -75,6 +75,8 @@ POSTS = {"/api/preferences": ({"action", "revision"}, {"id", "fields"}, 24 * 102
          "/api/reading": ({"kind", "id", "view", "active_ms"}, {"decision"}, 4096),
          "/api/events": ({"type"}, {"view", "item_kind", "item", "action", "narrow"}, 4096),
          "/api/ask-resolution": ({"id", "body"}, {"snooze"}, 512 * 1024),
+         "/api/ask-reopen": ({"id"}, set(), 4096),
+         "/api/ask-action-failure": ({"id", "action", "status", "source"}, set(), 4096),
          "/api/ask-reply": ({"id", "text"}, set(), 32 * 1024),
          "/api/item-message": ({"kind", "id", "message"}, set(), 64 * 1024),
          "/api/plan-edits": ({"kind", "id", "revision", "plans"}, set(), 192 * 1024)}
@@ -249,12 +251,12 @@ class DeliveryFailure(Exception):
 
 
 def check_ribbon_field(opener=urllib.request.urlopen):
-    """True when this Mac's Ribbon Field runtime answers on its loopback address."""
+    """Read reachability and reopen support from this Mac's Ribbon Field runtime."""
     try:
         with opener(urllib.request.Request(ribbon_field_address() + "api/browser/config"), timeout=1) as response:
-            return response.status == 200
-    except (ValueError, OSError):
-        return False
+            return response.status == 200, json.load(response).get("askReopen") is True
+    except (ValueError, OSError, AttributeError):
+        return False, False
 
 
 class RibbonFieldReachability:
@@ -262,31 +264,36 @@ class RibbonFieldReachability:
     refreshed in a background thread, so /api/config never waits on the check after the first one."""
     def __init__(self, check, interval=10, clock=time.monotonic):
         self.check, self.interval, self.clock = check, interval, clock
-        self.reachable, self.checked_at, self.refreshing = None, None, False
+        self.capabilities, self.checked_at, self.refreshing = (True, False), None, False
         self.lock = threading.Lock()
 
     def _refresh(self):
-        reachable = bool(self.check())
+        capabilities = self.check()
+        if isinstance(capabilities, bool):
+            capabilities = (capabilities, capabilities)
         with self.lock:
-            self.reachable, self.checked_at, self.refreshing = reachable, self.clock(), False
+            self.capabilities, self.checked_at, self.refreshing = capabilities, self.clock(), False
 
     def current(self):
+        return self.configuration()[0]
+
+    def configuration(self):
         with self.lock:
             stale = self.checked_at is None or self.clock() - self.checked_at >= self.interval
             if not stale or self.refreshing:
-                return self.reachable if self.reachable is not None else True
+                return self.capabilities
             if self.checked_at is not None:
                 self.refreshing = True
                 threading.Thread(target=self._refresh, name="ribbon-field-reachability", daemon=True).start()
-                return self.reachable
+                return self.capabilities
         self._refresh()
-        return self.reachable
+        return self.capabilities
 
 
 def make_server(root, port=DEFAULT_PORT, *, public_url=None, ask_reader=None, ask_resolver=resolve_ask, ask_replier=reply_to_ask,
                 message_sender=queue_message, coord_db=None, tailscale_ip_reader=read_tailscale_self_addresses,
                 tailscale_ip_ttl=60, tailscale_ip_clock=time.monotonic, preferences_file=None, warm=False,
-                ribbon_field_check=None):
+                ribbon_field_check=None, ask_reopener=reopen_ask):
     root = Path(root).resolve()
     reports, deliveries, usage, states = StatusReports(root), Deliveries(root), UsageEvents(root), DocumentStates(root)
     plan_store = PlanEdits(root)
@@ -303,6 +310,23 @@ def make_server(root, port=DEFAULT_PORT, *, public_url=None, ask_reader=None, as
     ribbon_field = RibbonFieldReachability(ribbon_field_check or (lambda: True))
     tailscale_addresses = TailscaleAddressCache(tailscale_ip_reader, tailscale_ip_ttl, tailscale_ip_clock, background=warm)
     assets = StaticAssets(ASSETS)
+    ask_failure_log = root / "viewer" / "ask-action-failures.jsonl"
+    ask_failure_lock = threading.Lock()
+
+    def record_ask_failure(ask_id, action, status, source):
+        # Keep two bounded segments. Record only diagnostics, never request text, tokens or upstream messages.
+        entry = {"at": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()), "route": "/api/ask-reopen" if action == "reopen" else "/api/ask-resolution",
+                 "ask_id": ask_id, "operation": action, "status": status, "source": source}
+        try:
+            with ask_failure_lock:
+                ask_failure_log.parent.mkdir(parents=True, exist_ok=True)
+                if ask_failure_log.exists() and ask_failure_log.stat().st_size >= 256 * 1024:
+                    ask_failure_log.replace(ask_failure_log.with_suffix(".jsonl.1"))
+                descriptor = os.open(ask_failure_log, os.O_CREAT | os.O_APPEND | os.O_WRONLY | os.O_NOFOLLOW, 0o600)
+                with os.fdopen(descriptor, "a", encoding="utf-8") as log:
+                    log.write(json.dumps(entry) + "\n")
+        except OSError:
+            print(f"Could not write ask action failure log: {entry}", file=sys.stderr, flush=True)
 
     class Handler(BaseHTTPRequestHandler):
         def setup(self):
@@ -457,6 +481,8 @@ def make_server(root, port=DEFAULT_PORT, *, public_url=None, ask_reader=None, as
             other = listing.pop("history", [])
             listing["asks"] = link_asks(listing["asks"] + (other if history else []),
                                         operations, delivered, self.addresses())
+            if not history and listing["available"]:
+                listing["history"] = [dict(ask) for ask in other if ask.get("status") in ("resolved", "withdrawn")]
             return listing, asks_by_item(listing["asks"])
 
         def operation_asks(self, identifier):
@@ -752,8 +778,10 @@ def make_server(root, port=DEFAULT_PORT, *, public_url=None, ask_reader=None, as
                 elif path in {"/health", "/api/health"}:
                     self.send(200, {"service": SERVICE, "version": VERSION, "inbox": str(reports.root), "public_url": self.public_url()})
                 elif path == "/api/config":
-                    self.send(200, {"token": token, "local_forwarding": self.local_forwarding(),
-                                    "ribbon_field_reachable": ribbon_field.current()})
+                    local = self.local_forwarding()
+                    reachable, can_reopen = ribbon_field.configuration()
+                    self.send(200, {"token": token, "local_forwarding": local,
+                                    "ribbon_field_reachable": reachable, "ask_reopen": local and can_reopen})
                 elif path == "/api/review":
                     if "fresh=asks" in urlsplit(self.path).query:
                         asks.invalidate()
@@ -912,9 +940,39 @@ def make_server(root, port=DEFAULT_PORT, *, public_url=None, ask_reader=None, as
                 elif path == "/api/ask-resolution":
                     if not self.local_forwarding():
                         raise PermissionError("On another device, answers require this browser's Ribbon Field pairing.")
-                    result = ask_resolver(body["id"], body["body"], snooze=body.get("snooze") is True)
+                    try:
+                        result = ask_resolver(body["id"], body["body"], snooze=body.get("snooze") is True)
+                    except (ValueError, OSError) as error:
+                        if isinstance(body["body"], dict) and body["body"].get("resolution") == "dismissed":
+                            ask_id = body["id"] if type(body["id"]) is int else None
+                            cause = error.__cause__
+                            status = cause.code if isinstance(cause, urllib.error.HTTPError) else 0 if cause or isinstance(error, OSError) else 400
+                            record_ask_failure(ask_id, "dismiss", status, "loopback")
+                        raise
                     asks.invalidate()
                     self.send(200, result)
+                elif path == "/api/ask-reopen":
+                    if not self.local_forwarding():
+                        raise PermissionError("On another device, reopening asks requires this browser's Ribbon Field pairing.")
+                    ask_id = body["id"]
+                    if type(ask_id) is not int or not 0 < ask_id < 10**18:
+                        raise ValueError("Choose an ask to reopen.")
+                    try:
+                        result = ask_reopener(ask_id)
+                    except AskReopenError as error:
+                        record_ask_failure(ask_id, "reopen", error.status, "loopback")
+                        self.send(error.status, {"error": str(error)})
+                    else:
+                        asks.invalidate()
+                        self.send(200, result)
+                elif path == "/api/ask-action-failure":
+                    ask_id, action, status, source = (body[key] for key in ("id", "action", "status", "source"))
+                    if (type(ask_id) is not int or not 0 < ask_id < 10**18 or action not in ("dismiss", "reopen")
+                            or type(status) is not int or not (status == 0 or 400 <= status <= 599)
+                            or source not in ("paired-browser", "status-connection")):
+                        raise ValueError("Invalid ask action failure.")
+                    record_ask_failure(ask_id, action, status, source)
+                    self.send(200, {"recorded": True})
                 elif path == "/api/delivery-response":
                     record = deliveries.respond(body["id"], body["action"], choice=body.get("choice"), note=body.get("note"),
                                                 snooze_until=body.get("snooze_until"), reason=body.get("reason"),
