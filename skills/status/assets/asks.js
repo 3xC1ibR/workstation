@@ -317,12 +317,13 @@
   };
 
   // Related reports of an ask, or the open asks of an item, as one labelled block. A list row passes `compact`
-  // and gets a single quiet link; the full list belongs to the item being answered.
-  function appendRelatedLinks(parent, item, {compact = false} = {}) {
+  // and gets a single quiet link; the full list belongs to the item being answered. Without the Related label
+  // (`labelled: false`) each link names what it opens: "Read report: <title>".
+  function appendRelatedLinks(parent, item, {compact = false, labelled = true} = {}) {
     const links = [];
     for (const report of item.related_items || []) {
       const verb = report.path.startsWith("/deliveries/") ? "Read delivery" : "Read report";
-      const link = make("a", report.title);
+      const link = make("a", labelled ? report.title : verb + ": " + report.title);
       link.href = base + report.path;
       link.title = report.title;
       link.setAttribute("aria-label", verb + ": " + report.title);
@@ -344,14 +345,16 @@
     }
     if (!links.length) return null;
     const block = make(compact ? "p" : "div", null, "related-links");
-    if (!compact) block.append(make("h3", item.related_items?.length ? "Related" : asks.length === 1 ? "Open ask" : "Open asks", "margin-label"));
+    if (!compact && labelled) block.append(make("h3", item.related_items?.length ? "Related" : asks.length === 1 ? "Open ask" : "Open asks", "margin-label"));
     for (const link of links) { link.target = "_top"; block.append(link); }
     parent.append(block);
     return block;
   }
 
   // Build one ask row. `changed(message)` is called after Ribbon Field accepts a resolution or a snooze.
-  function createAskRow(ask, {changed, publicUrl, within, currentPath, defaultOpen = false}) {
+  // `metaControl` is a control the host sets at the end of the metadata line: on the Triage sheet, the one that opens
+  // the ask's linked report beside the response.
+  function createAskRow(ask, {changed, publicUrl, within, currentPath, defaultOpen = false, metaControl = null}) {
     const state = draft(ask.id), item = make("li", null, "row ask");
     if (defaultOpen && !state.open) state.open = true;
     item.dataset.readingKind = "ask"; item.dataset.readingId = ask.id;
@@ -365,6 +368,7 @@
     const meta = make("p", null, "row-meta"); meta.append(createReviewMetadata(ask, {ask: true}));
     appendReviewContext(meta, ask.created_at, sourceText);
     toggle.setAttribute("aria-label", `${ask.title} · ${meta.textContent}`);
+    if (metaControl) meta.append(metaControl);
     // The age stays beside the first title line; metadata has the full row width.
     const body = make("div", null, "ask-detail"); body.id = `ask-${ask.id}-detail`;
     toggle.setAttribute("aria-controls", body.id);
@@ -546,10 +550,15 @@
       // beside them on a wide sheet and after them on a narrow one.
       const content = [], margin = make("aside", null, "ask-margin"), unblocks = lead();
       if (unblocks) margin.append(unblocks);
-      appendRelatedLinks(margin, related);
+      // A wide sheet sets the related reports in the margin beside the response. A one-column sheet (a phone, a
+      // narrow window, or the inspector open) reads them after the question and before the response, where a report
+      // that must be read to answer is in reach; after the form they stood below every field and the fixed strip.
+      const oneColumn = !matchMedia("(min-width: 1184px)").matches || document.getElementById("review-root")?.dataset.splitOpen === "true";
+      const relatedBlock = oneColumn ? appendRelatedLinks(make("div"), related, {labelled: false}) : appendRelatedLinks(margin, related);
       margin.append(source());
       if (ask.detail) content.push(prose(ask.detail, "ask-text", publicUrl));
       if (ask.context) content.push(prose(ask.context, "ask-text ask-context", publicUrl, ask.references));
+      if (oneColumn && relatedBlock) content.push(relatedBlock);
       if (ask.status && !["open", "snoozed"].includes(ask.status)) {
         content.push(structuredAskValues(document, ask.fields, ask.values));
         if (ask.values == null && ask.answer) content.push(prose(ask.answer, "ask-text", publicUrl));

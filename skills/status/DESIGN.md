@@ -276,7 +276,11 @@ margin column and the two-column Brief and All begin at 1184 px.
   them in full ink at the reading size, then the response. Its margin holds
   three labelled groups divided by hairlines: Unblocks, Related (links named
   by report title), and From (the conversation's name and Open conversation
-  ↗). Related links appear in the opened ask only. In All an ask opens in
+  ↗). Related links appear in the opened ask only. On a one-column sheet (a
+  phone, a window under 1184 px, or the inspector open) the Related group
+  leaves the margin and stands after the question and before the response as
+  “Read report: <title>” links, so a report that must be read to answer is
+  never below the form. In All an ask opens in
   place as a white sheet within the list. Resolution-only asks commit with
   direct buttons; answer options use radios followed by Send; choice alone
   never sends.
@@ -284,7 +288,10 @@ margin column and the two-column Brief and All begin at 1184 px.
   report ↗” with the `i` key shown on desktop. It opens the report beside the
   response on desktop (400 px response column, the queue hidden) and replaces
   the sheet on phones, with
-  Close report and a standalone-page link. Report and delivery internals keep
+  Close report and a standalone-page link. A Triage ask that names a report
+  or delivery carries the same control (“Full report ↗” or “Full delivery
+  ↗”) at the end of its metadata line and opens that item in the same
+  inspector; an ask that names nothing has no control, and `i` opens nothing. Report and delivery internals keep
   their own layout and trust boundaries. A report reads current work first:
   the assessment, For you to do, Decisions and what changed, then the
   operation's asks. Open asks stand as rows under Related asks with their
@@ -483,6 +490,21 @@ animation.
 Preferences opens from the review header. Active instructions are editable in place. Proposed instructions show the applicable scope and condition, with supporting evidence and counterevidence in one disclosure. Accepting a proposal preserves its evidence. Wide screens place the active list beside proposals. Phones read active instructions first.
 
 ## Decision record
+
+- 2026-12-12: **A Triage ask opens its linked report where every sheet does.**
+  When a report or delivery named a Ribbon Field ask (`decisions[].ask` or an
+  `ask.link` into Status), Triage asked the question once, on the ask card,
+  but that card had no Full report control, the inspector was forced shut,
+  and `lead()` suppressed the link because the Related group already carried
+  it; on a phone that group stood under every field and the fixed strip, so
+  the ask looked unlinked. The ask card now carries the same inspect control
+  at the end of its metadata line (`createAskRow`'s `metaControl`), the split
+  pane opens `/operations/<id>?sheet=1` or `/deliveries/<series>?sheet=1`
+  (the operation redirect keeps its query), `i` and Esc work as on every
+  other sheet, and opening the report records the same `item_open`. On a
+  one-column sheet the Related group moves before the response and names the
+  item (“Read report: <title>”); a wide sheet keeps it in the margin. Nothing
+  is stated twice in one view.
 
 - 2026-12-11: **Brief posture (`posture: "brief"`), expandable interactive frames, and shared-thread ask isolation.**
   Operation status reports put tasks, change plans and decisions above narrative for already-running efforts the owner knows; applying that layout to an unfamiliar subject (a fellowship application) produced controls without context, three competing ask surfaces on one page, three Triage cards, 24 unrelated closed asks inherited from a standing agent's thread, dead local `/opt/projects/...` paths on phones, and a 3D canvas collapsed to 120 px with no way to open or expand it. Reports and deliveries now accept `posture: "brief"` (`build_status.py --brief`), which renders overview and clickable `links` first, full unfolded written context and options next, any supplementary interactive view, and a single decision block at the end without folding prose behind **Written report**. Every embedded interactive document renders a quiet toolbar (`Expand` / `Collapse` to `--embedded-application-height` and `Open full screen ↗` in a sandboxed tab), and full-viewport fixed/canvas drawings no longer shrink the frame to 120 px. `link_asks()` and `for_operation()` exclude conversations shared across multiple distinct items unless the ask explicitly links the item or matches `decisions[].ask`, and open asks already named on a decision mount beside that decision instead of repeating under **Related asks**.

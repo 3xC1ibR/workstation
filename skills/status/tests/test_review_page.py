@@ -169,6 +169,11 @@ class OperationTests(Workspace):
         operation = self.reports.operations()["operations"][0]["id"]
         status, headers, _ = self.request("/operations/" + operation)
         self.assertEqual((status, headers["Location"]), (302, "/reports/" + second))
+        # The sheet query survives the redirect, so an ask's linked operation opens inside the Triage inspector.
+        status, headers, _ = self.request(f"/operations/{operation}?sheet=1")
+        self.assertEqual((status, headers["Location"]), (302, f"/reports/{second}?sheet=1"))
+        self.assertEqual(self.request(headers["Location"])[1]["X-Frame-Options"], "SAMEORIGIN")
+        self.assertEqual(self.request("/reports/" + second)[1]["X-Frame-Options"], "DENY")
         self.assertEqual(self.request("/operations/" + "0" * 64)[0], 404)
         opened = json.loads(self.request("/api/events", {"type": "item_open", "view": "operation", "item_kind": "operation", "item": second})[2])
         self.assertEqual(opened["opened"], {"operation": operation, "latest": True})

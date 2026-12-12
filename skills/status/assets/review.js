@@ -530,15 +530,17 @@
     const cardHost = element("triage-card-host");
     const typingInCard = cardHost.contains(document.activeElement) && document.activeElement.matches("textarea, input[type='text']");
     if (active.kind === "ask") {
-      // A Ribbon Field ask, answered in place on the sheet.
+      // A Ribbon Field ask, answered in place on the sheet. When it names a report or delivery, that item opens
+      // beside the response from the same control every other sheet carries.
       const card = make("article", null, "triage-card triage-ask-card");
+      const linked = linkedItem(active, allItems);
+      root.dataset.splitOpen = String(triageSplitOpen && Boolean(linked));   // the ask lays itself out for the columns it will have
       const askMount = make("ol", null, "rows triage-ask-mount");
-      askMount.append(askRow(active, {defaultOpen: true}));
+      askMount.append(askRow(active, {defaultOpen: true, metaControl: linked ? inspectToggle(linked.label, false, linked.measure) : null}));
       arrive(card);
       card.append(askMount);
       replaceActiveCard(card);
-      element("triage-split-pane").hidden = true;
-      root.dataset.splitOpen = "false";
+      renderSplitPane(linked);
       return needsQueue.length;
     }
 
@@ -567,27 +569,7 @@
     titleLink.href = itemHref(active);
     titleEl.append(titleLink);
     const fullLabel = active.posture === "brief" ? "Full brief" : "Full report";
-    const inspectBtn = make("button", triageSplitOpen ? `Hide ${fullLabel.toLowerCase()}` : (active.interactive ? `Interactive & ${fullLabel.toLowerCase()}` : fullLabel), "secondary inspect-toggle");
-    inspectBtn.type = "button";
-    if (!triageSplitOpen) {
-      const arrow = make("span", "↗", "inspect-arrow"), key = make("kbd", "i");
-      arrow.setAttribute("aria-hidden", "true"); key.setAttribute("aria-hidden", "true");
-      inspectBtn.append(arrow, key);
-    }
-    inspectBtn.setAttribute("aria-expanded", String(triageSplitOpen));
-    inspectBtn.setAttribute("aria-keyshortcuts", "i");
-    inspectBtn.onclick = () => {
-      triageSplitOpen = !triageSplitOpen;
-      if (triageSplitOpen) {
-        measure({
-          type: "item_open",
-          view: active.kind === "delivery" ? "delivery" : "operation",
-          item_kind: active.kind,
-          item: active.kind === "delivery" ? active.id : active.latest,
-        });
-      }
-      render();
-    };
+    const inspectBtn = inspectToggle(fullLabel, active.interactive, itemOpenEvent(active));
     const headLine = make("div", null, "triage-card-headline");
     headLine.append(metaLine, inspectBtn);
     header.append(headLine, titleEl);
@@ -658,34 +640,73 @@
       replaceActiveCard(card);
     }
 
-    // The full report opens beside the response; the item's own page stays one step further.
+    renderSplitPane({href: itemHref(active), title: active.title});
+    return needsQueue.length;
+  }
+
+  // The content-free record of a report or delivery being opened in full; the service marks it read.
+  const itemOpenEvent = item => ({type: "item_open", view: item.kind === "delivery" ? "delivery" : "operation", item_kind: item.kind,
+                                  item: item.kind === "delivery" ? item.id : item.latest});
+
+  // The report or delivery an ask names, as the target of its inspect control: where it opens, what the control says,
+  // and the opening to record when the item is in the review.
+  function linkedItem(ask, allItems) {
+    const related = ask.related_items?.[0];
+    if (!related) return null;
+    const delivery = related.path.startsWith("/deliveries/");
+    const identifier = related.path.split("/").pop();
+    const item = allItems.find(entry => delivery ? entry.kind === "delivery" && entry.series === identifier : entry.kind === "operation" && entry.id === identifier);
+    return {href: base + related.path, title: related.title, label: delivery ? "Full delivery" : "Full report", measure: item ? itemOpenEvent(item) : null};
+  }
+
+  // The outlined control on a sheet's headline that opens its full report beside the response, and closes it again.
+  function inspectToggle(fullLabel, interactive, opened) {
+    const button = make("button", triageSplitOpen ? `Hide ${fullLabel.toLowerCase()}` : (interactive ? `Interactive & ${fullLabel.toLowerCase()}` : fullLabel), "secondary inspect-toggle");
+    button.type = "button";
+    if (!triageSplitOpen) {
+      const arrow = make("span", "↗", "inspect-arrow"), key = make("kbd", "i");
+      arrow.setAttribute("aria-hidden", "true"); key.setAttribute("aria-hidden", "true");
+      button.append(arrow, key);
+    }
+    button.setAttribute("aria-expanded", String(triageSplitOpen));
+    button.setAttribute("aria-keyshortcuts", "i");
+    button.onclick = () => {
+      triageSplitOpen = !triageSplitOpen;
+      if (triageSplitOpen && opened) measure(opened);
+      render();
+    };
+    return button;
+  }
+
+  // The full report opens beside the response; the item's own page stays one step further. A sheet with nothing to
+  // open (an ask that names no report) shows no pane, whatever the inspector's state.
+  function renderSplitPane(target) {
     const splitPane = element("triage-split-pane");
-    root.dataset.splitOpen = String(triageSplitOpen);
-    if (triageSplitOpen) {
-      splitPane.hidden = false;
-      const sheetSrc = `${itemHref(active)}?sheet=1`;
-      if (lastSheetSrc !== sheetSrc || !splitPane.querySelector("iframe")) {
-        lastSheetSrc = sheetSrc;
-        const bar = make("div", null, "split-pane-bar");
-        const backBtn = make("button", "Close report", "quiet split-close-btn");
-        backBtn.type = "button";
-        backBtn.append(make("kbd", "Esc"));
-        backBtn.onclick = () => { triageSplitOpen = false; lastSheetSrc = ""; render(); };
-        const fullLink = make("a", "Open standalone page ↗", "quiet-link");
-        fullLink.href = itemHref(active);
-        bar.append(backBtn, fullLink);
-        const frame = make("iframe", null, "split-sheet-frame");
-        frame.src = sheetSrc;
-        frame.title = "Full report: " + active.title;
-        splitPane.replaceChildren(bar, frame);
-      }
-    } else {
+    const open = triageSplitOpen && Boolean(target);
+    root.dataset.splitOpen = String(open);
+    if (!open) {
       splitPane.hidden = true;
       lastSheetSrc = "";
       splitPane.replaceChildren();
+      return;
     }
-
-    return needsQueue.length;
+    splitPane.hidden = false;
+    const sheetSrc = `${target.href}?sheet=1`;
+    if (lastSheetSrc !== sheetSrc || !splitPane.querySelector("iframe")) {
+      lastSheetSrc = sheetSrc;
+      const bar = make("div", null, "split-pane-bar");
+      const backBtn = make("button", "Close report", "quiet split-close-btn");
+      backBtn.type = "button";
+      backBtn.append(make("kbd", "Esc"));
+      backBtn.onclick = () => { triageSplitOpen = false; lastSheetSrc = ""; render(); };
+      const fullLink = make("a", "Open standalone page ↗", "quiet-link");
+      fullLink.href = target.href;
+      bar.append(backBtn, fullLink);
+      const frame = make("iframe", null, "split-sheet-frame");
+      frame.src = sheetSrc;
+      frame.title = "Full report: " + target.title;
+      splitPane.replaceChildren(bar, frame);
+    }
   }
 
   // Brief: today's counts as a register that leads to each section, the first asks and decisions, the reports to
@@ -1212,7 +1233,8 @@
     } else if (event.key === "i") {
       event.preventDefault();
       const current = queue.find(item => itemKey(item) === triageActiveKey);
-      if (current && current.kind !== "ask") { triageSplitOpen = !triageSplitOpen; render(); }
+      // An ask opens its linked report the same way; one that names none has nothing to open.
+      if (current && (current.kind !== "ask" || current.related_items?.length)) { triageSplitOpen = !triageSplitOpen; render(); }
     } else if (event.key === "Escape" && triageSplitOpen) {
       event.preventDefault(); triageSplitOpen = false; lastSheetSrc = ""; render();
     }

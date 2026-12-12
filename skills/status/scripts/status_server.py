@@ -807,7 +807,8 @@ def make_server(root, port=DEFAULT_PORT, *, public_url=None, ask_reader=None, as
                                   framing="SAMEORIGIN" if is_sheet else "DENY")
                 elif path.startswith("/operations/"):
                     operation = reports.operation(path.removeprefix("/operations/"))
-                    self.send(302, b"", "text/plain", location=f"{base}/reports/{operation['latest']}")
+                    query = urlsplit(self.path).query           # ?sheet=1 survives, so a linked operation opens in the inspector
+                    self.send(302, b"", "text/plain", location=f"{base}/reports/{operation['latest']}" + (f"?{query}" if query else ""))
                 elif path.startswith("/deliveries/"):
                     parts = path.removeprefix("/deliveries/").split("/")
                     is_sheet = False

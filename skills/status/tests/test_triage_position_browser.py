@@ -278,6 +278,7 @@ class TriagePositionBrowserTests(unittest.TestCase):
     def test_split_report_advances_and_hides_for_an_ask(self):
         self.populate("delivery")
         self.populate("ask", 1)
+        self.asks[0]["session_id"] = "thread-alone"          # an ask that names no report; a linked ask keeps the inspector
         self.page.set_viewport_size({"width": 1440, "height": 900})
         self.page.goto(self.origin + "/")
         browser_tests.expect(self.page.locator(".triage-rail-item")).to_have_count(8)

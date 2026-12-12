@@ -265,6 +265,8 @@ p.related-links { font-size: var(--meta); }
 .triage-ask-mount .row.ask .marker { display: none; }
 .triage-ask-mount .row.ask .row-main { display: flex; flex-direction: column; }
 .triage-ask-mount .row.ask .row-meta { order: -1; display: flex; flex-wrap: wrap; align-items: center; min-height: var(--control-height); }
+/* The control that opens the ask's linked report stands at the end of the metadata line, where every sheet keeps it. */
+.triage-ask-mount .row-meta .inspect-toggle { margin-inline-start: auto; }
 .triage-ask-mount .row-meta > * { white-space: pre-wrap; }
 .triage-ask-mount .ask-toggle { cursor: text; pointer-events: none; user-select: text; }
 /* Structured fields of an ask. */
