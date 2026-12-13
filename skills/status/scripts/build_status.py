@@ -507,13 +507,18 @@ def main():
     parser.add_argument("--force", action="store_true", help="Build and publish despite blocking report checks (explain why in the conversation)")
     parser.add_argument("--viewer-url", default=os.environ.get("AGENT_STATUS_URL", "http://127.0.0.1:8766"), help="Local Status service used by the portable page's response editor")
     from register_status import add_interactive_arguments, inbox_directory, interactive_arguments, register
+    from item_marks import add_withhold_arguments, publication_withhold
     add_interactive_arguments(parser)
+    add_withhold_arguments(parser)
     args = parser.parse_args()
     if not args.check and args.output is None:
         parser.error("the following arguments are required: --output")
     if args.no_register and (args.interactive or args.embed):
         parser.error("--interactive and --embed belong to the registered report; they have no effect with --no-register.")
     try:
+        withhold = publication_withhold(args)
+        if withhold is not None and args.no_register:
+            raise ValueError("--withhold requires a registered report.")
         document = json.loads(args.document.read_text(encoding="utf-8"))
         if args.brief:
             document["posture"] = "brief"
@@ -544,7 +549,7 @@ def main():
         try:
             identifier = register(document, result, workspace=args.workspace, agent=args.agent,
                                   provider=args.provider, thread_id=args.thread_id, viewer_url=args.viewer_url,
-                                  operation=args.operation, **interactive_arguments(args, inbox_directory()))
+                                  operation=args.operation, withhold=withhold, **interactive_arguments(args, inbox_directory()))
         except (ValueError, OSError) as error:
             parser.error(str(error))
         if document.get("response_fields"):

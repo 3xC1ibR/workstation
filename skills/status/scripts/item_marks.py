@@ -1,4 +1,4 @@
-"""The owner's marks on an item, and an agent's withdrawal of its own item.
+"""The owner's marks and the agent's withdrawal or withholding of an item.
 
 A mark is not a response. Liking, disliking or saving an item never changes
 where the item stands on the review page and is never an instruction to the
@@ -9,13 +9,14 @@ A withdrawal is the agent taking back the latest version of its own item, for
 example when the work was superseded or the ask no longer applies. It lasts
 until the agent publishes a newer version.
 
-Both are keyed by the item, not by one version: the operation identifier of a
-report, or the series identifier of a delivery.
+Marks and withdrawals are keyed by operation or delivery series. A hold
+belongs to an individual publication or a Ribbon Field ask.
 """
 from __future__ import annotations
 
 from datetime import datetime, timezone
 import json
+import logging
 from pathlib import Path
 
 from status_store import IDENTIFIER, StatusError, moment, read_text, write_json
@@ -136,3 +137,98 @@ class Withdrawals:
 
     def restore(self, kind, key):
         _path(self.root, "withdrawn", kind, key).unlink(missing_ok=True)
+
+
+def withhold_record(reason, until=None, *, now=None):
+    if not isinstance(reason, str) or not reason.strip() or len(reason) > REASON_LIMIT:
+        raise StatusError(f"Say why the item is withheld, in at most {REASON_LIMIT} characters.")
+    now = now or datetime.now(timezone.utc)
+    if until is not None:
+        try:
+            until = moment(until)
+        except (ValueError, TypeError, AttributeError) as error:
+            raise StatusError("Use a timezone-aware ISO 8601 release time.") from error
+        if until <= now:
+            raise StatusError("The release time must be in the future.")
+    return {"reason": reason.strip(), "at": now.isoformat(), "until": until.isoformat() if until else None}
+
+
+def add_withhold_arguments(parser):
+    parser.add_argument("--withhold", metavar="REASON", help="Publish without putting this version in the active review queues.")
+    parser.add_argument("--withhold-until", metavar="ISO-8601", help="Automatically release the version at this time.")
+
+
+def publication_withhold(arguments):
+    if arguments.withhold is not None:
+        return withhold_record(arguments.withhold, arguments.withhold_until)
+    if arguments.withhold_until is not None:
+        raise StatusError("--withhold-until requires --withhold.")
+    return None
+
+
+def ask_version(ask):
+    return ask.get("created_at") or str(ask["id"])
+
+
+def hold_active(record, now):
+    return bool(record and not record.get("state")
+                and (not record.get("until") or moment(record["until"]) > now))
+
+
+class Withholds:
+    """A version's publication hold and any later hold, release or resolution."""
+
+    def __init__(self, root):
+        self.root = Path(root)
+
+    def _path(self, kind, identifier):
+        if kind == "ask":
+            if type(identifier) is not int or not 0 < identifier < 10**18:
+                raise StatusError("Choose a Ribbon Field ask number.")
+            return self.root / "withheld" / kind / (str(identifier) + ".json")
+        return _path(self.root, "withheld", kind, identifier)
+
+    def record(self, kind, identifier, *, initial=None, version=None):
+        version = version if version is not None else identifier
+        stored = _read(self._path(kind, identifier))
+        if stored and stored.get("version") == version:
+            if stored.get("state") in ("released", "resolved"):
+                return stored
+            initial = stored
+        try:
+            if not isinstance(initial["reason"], str) or not initial["reason"].strip():
+                return None
+            moment(initial["at"])
+            if initial.get("until") is not None:
+                moment(initial["until"])
+            return {**initial, "version": version}
+        except (ValueError, KeyError, TypeError, AttributeError):
+            return None
+
+    def current(self, kind, identifier, *, initial=None, version=None, now=None):
+        record = self.record(kind, identifier, initial=initial, version=version)
+        return record if hold_active(record, now or datetime.now(timezone.utc)) else None
+
+    def withhold(self, kind, identifier, *, reason, until=None, version=None):
+        record = {**withhold_record(reason, until), "version": version if version is not None else identifier}
+        write_json(self._path(kind, identifier), record)
+        return record
+
+    def clear(self, kind, identifier, *, initial=None, version=None, resolved=False):
+        record = self.record(kind, identifier, initial=initial, version=version)
+        if record is None or record.get("state") == "resolved" or (not resolved and record.get("state") == "released"):
+            return
+        write_json(self._path(kind, identifier), {"version": record["version"],
+                   "at": datetime.now(timezone.utc).isoformat(), "state": "resolved" if resolved else "released"})
+
+    def settle_ask(self, identifier):
+        record = _read(self._path("ask", identifier))
+        if record and isinstance(record.get("version"), str):
+            self.settle("ask", identifier, version=record["version"])
+
+    def settle(self, kind, identifier, *, initial=None, version=None):
+        try:
+            self.clear(kind, identifier, initial=initial, version=version, resolved=True)
+        except OSError:
+            # The user's response is already recorded. Do not ask the browser to send it again.
+            logging.exception("Could not clear the hold for %s %s after a response.", kind, identifier)

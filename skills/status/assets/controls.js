@@ -675,7 +675,7 @@
         const reason = marks.rating && marks.rating !== "none" ? draft() : "";
         return Promise.resolve(mark({...marks, ...(reason ? {note: reason} : {})})).then(() => { if (reason) state.note = ""; });
       }, disabled));
-      if (item.place === "ongoing") utility.append(close());            // ongoing work stays listed until he closes it
+      if (item.place === "ongoing" || item.withheld) utility.append(close());
     }
     commit.append(buttons, utility);
     panel.append(commit);

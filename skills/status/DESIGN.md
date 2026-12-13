@@ -473,6 +473,8 @@ active packet preserves every passage. Background metadata may be disclosed.
 | Like, Dislike | A rating of how an item was written, kept as an example for writers. Never a response | approve, reject, vote |
 | Save | Keep an item in the Saved view to come back to | later, bookmark, star |
 | Withdraw | An agent removing the latest version of its own item, with a reason | delete, retract |
+| Withheld | An agent holding a report version, delivery version, or open ask for later | Not now, withdrawn |
+| Release | Return a withheld item to its usual place in review | reopen |
 | Reports to read | Unread items that ask nothing | prototypes, exploratory, explore |
 | Ongoing | Operations still running, grouped by state | standing, monitors |
 | With agents | Items he replied to, until the agent publishes again | waiting, held |
@@ -487,6 +489,12 @@ explicit, as does a response that was recorded but did not reach the agent. Coun
 assistive technology. Errors preserve unsaved text. Reversible actions offer
 Undo or Reopen. Reduced motion removes transitions; no information depends on
 animation.
+
+Withheld items use the existing Triage sheet and response controls. The queue
+menu offers **Withheld** with a count when items are available. The sheet shows
+the agent's reason and an outlined **Release now** action. A hold ends on release, at
+its stated time, or when the owner answers or closes the item. Unopened queues
+and review counts concern work already available for attention.
 
 ## Report preferences
 

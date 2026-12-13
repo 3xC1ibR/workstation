@@ -7,7 +7,8 @@ from pathlib import Path
 import threading
 from urllib.parse import quote
 
-from delivery_store import Deliveries
+from delivery_store import Deliveries, series_identity
+from item_marks import Withholds, ask_version, hold_active
 from status_store import IDENTIFIER, StatusError, StatusReports, operation_identity, write_json
 
 
@@ -18,6 +19,7 @@ class StatusNotificationMonitor:
         self.address = address.rstrip("/")
         self.ask_reader = ask_reader
         self.record = record
+        self.holds = Withholds(inbox)
 
     def publications(self, known):
         for collection, filename in (("reports", "manifest.json"), ("deliveries", "delivery.json")):
@@ -55,33 +57,44 @@ class StatusNotificationMonitor:
             ledger = json.loads(self.path.read_text())
         else:
             ledger = {"started": datetime.now(timezone.utc).isoformat(), "publications": [], "asks": []}
-            ledger["publications"] = sorted(item["id"] for _, item in self.publications(set()))
             write_json(self.path, ledger)
         cutoff = datetime.fromisoformat(ledger["started"])
+        now = datetime.now(timezone.utc)
         publications, asks = set(ledger["publications"]), set(ledger["asks"])
         for collection, report in self.publications(publications):
             identifier = report["id"]
+            kind = "delivery" if collection == "deliveries" else "operation"
+            hold = self.holds.record(kind, identifier, initial=report.get("initial_withhold"))
+            if hold_active(hold, now):
+                continue
             if datetime.fromisoformat(report["received_at"]) > cutoff:
+                if hold and hold.get("state") == "resolved":
+                    publications.add(identifier)
+                    continue
                 try:
                     revision = report.get("revision")
-                    if revision is None:
-                        if collection == "deliveries":
-                            revision = Deliveries(self.inbox).version(identifier)["number"]
-                        else:
-                            versions = StatusReports(self.inbox).operation(operation_identity(report))[
-                                "versions"
-                            ]
-                            revision = next(
-                                i for i, v in enumerate(reversed(versions), 1) if v["id"] == identifier
-                            )
+                    if kind == "delivery" and (hold or revision is None):
+                        store = Deliveries(self.inbox)
+                        item = store.record(series_identity(report)) if hold else store.version(identifier)
+                        eligible = item["id"] == identifier
+                        revision = item["number"]
+                    elif hold or revision is None:
+                        item = StatusReports(self.inbox).operation(operation_identity(report))
+                        eligible = item["latest"] == identifier
+                        revision = next(i for i, version in enumerate(reversed(item["versions"]), 1)
+                                        if version["id"] == identifier)
                 except (StatusError, KeyError, StopIteration, TypeError, AttributeError):
                     # An incomplete or invalid receipt must not delay unrelated reports and asks.
+                    continue
+                if hold and (not eligible or item["withdrawn"] or item["place"] in ("closed", "with_agent", "not_now")
+                             or (not item["unread"] and not item["asks"])):
+                    publications.add(identifier)
                     continue
                 self.emit(
                     report["title"],
                     report.get("summary") or "A new version is ready to review.",
                     f"status:report:{identifier}:{revision}",
-                    "/reports/" + identifier,
+                    f"/{collection}/" + identifier,
                     "reports",
                 )
             publications.add(identifier)
@@ -89,7 +102,13 @@ class StatusNotificationMonitor:
         if listing.get("available"):
             for ask in listing["asks"] + listing.get("history", []):
                 identifier = str(ask["id"])
+                open_ask = ask.get("status", "open") == "open"
+                if not open_ask:
+                    self.holds.clear("ask", ask["id"], version=ask_version(ask), resolved=True)
                 if identifier in asks:
+                    continue
+                hold = self.holds.record("ask", ask["id"], version=ask_version(ask))
+                if open_ask and hold_active(hold, now):
                     continue
                 created = ask.get("created_at")
                 historical = (
@@ -97,7 +116,7 @@ class StatusNotificationMonitor:
                     if isinstance(created, str)
                     else not ledger.get("asks_seeded")
                 )
-                if not first_boot and ask.get("status", "open") == "open" and not historical:
+                if not first_boot and open_ask and not historical and not (hold and hold.get("state") == "resolved"):
                     self.emit(
                         "Decision requested",
                         ask["title"],

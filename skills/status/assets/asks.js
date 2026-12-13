@@ -382,7 +382,7 @@
   // Build one ask row. The review page also supplies a callback for dismissed asks that can reopen.
   // `metaControl` is a control the host sets at the end of the metadata line: on the Triage sheet, the one that opens
   // the ask's linked report beside the response.
-  function createAskRow(ask, {changed, reopened, publicUrl, within, currentPath, defaultOpen = false, metaControl = null}) {
+  function createAskRow(ask, {changed, reopened, publicUrl, within, currentPath, defaultOpen = false, metaControl = null, intro = null}) {
     const state = draft(ask.id), item = make("li", null, "row ask");
     if (defaultOpen && !state.open) state.open = true;
     item.dataset.readingKind = "ask"; item.dataset.readingId = ask.id;
@@ -413,6 +413,7 @@
       meta.prepend(jump, " · ");
     }
     const related = {...ask, related_items: ask.related_items?.filter(item => item.path !== currentPath)};
+    if (intro) main.append(intro);
     main.append(body);
 
 

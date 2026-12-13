@@ -9,6 +9,7 @@ from pathlib import Path
 import sys
 
 from delivery_store import Deliveries, publish, validate
+from item_marks import add_withhold_arguments, publication_withhold
 from register_status import add_interactive_arguments, inbox_directory, interactive_arguments
 from report_checks import check_delivery_gates
 
@@ -46,8 +47,10 @@ def main():
                           "with it is a new version of the same delivery, and the user's responses stay with it")
     versions.add_argument("--replaces", metavar="DELIVERY-ID", help="Publish a new version of an existing delivery that has no key")
     add_interactive_arguments(parser)
+    add_withhold_arguments(parser)
     arguments = parser.parse_args()
     try:
+        withhold = publication_withhold(arguments)
         document = json.loads(arguments.delivery.read_text(encoding="utf-8"))
         validate(document)
         body = arguments.document.read_text(encoding="utf-8") if arguments.document else None
@@ -66,7 +69,8 @@ def main():
         root = arguments.inbox.expanduser()
         identifier = publish(document, workspace=arguments.workspace, agent=arguments.agent, provider=arguments.provider,
                              thread_id=arguments.thread_id, body=body, attachments=arguments.attach, root=root,
-                             key=arguments.key, replaces=arguments.replaces, **interactive_arguments(arguments, root))
+                             key=arguments.key, replaces=arguments.replaces, withhold=withhold,
+                             **interactive_arguments(arguments, root))
         record = Deliveries(root).version(identifier)
     except (ValueError, KeyError, OSError) as error:
         parser.error(str(error))

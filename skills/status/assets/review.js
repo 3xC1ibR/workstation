@@ -1,6 +1,6 @@
 "use strict";
 (() => {
-  const {make, reviewButton, time, elapsed, shortDate, listTitle, fitTitles, conversationLink, createChevron, createReviewMetadata, reviewAge, inlineText, appendReviewContext, pathTitle,
+  const {make, reviewButton, time, moment, elapsed, shortDate, listTitle, fitTitles, conversationLink, createChevron, createReviewMetadata, reviewAge, inlineText, appendReviewContext, pathTitle,
          base, request, measure, DOMAINS, RECOMMENDED, closeAction, choicesFor, responseTarget, respondToItem, markItem,
          responseStatus, createNotNow, createClose, createResponsePanel} = window.StatusControls;
   const reading = window.StatusReading;
@@ -20,7 +20,7 @@
   // Triage state: active item key and index, queue scope, split-sheet state, and per-item drafts.
   let triageActiveKey = null;
   let triageActiveIndex = 0, triageQueueContext = "";
-  let triageScope = "needs";                        // "needs": what waits for a response; "reports": finished work to read
+  let triageScope = "needs";
   let triageSplitOpen = false;
   let queueObserver = null, commitObserver = null;
   let lastSheetSrc = "", renderedActiveKey = null, filterDisclosureOpen = false, departingCard = null;
@@ -323,7 +323,10 @@
     review.asks.asks = [...review.asks.asks.filter(item => item.id !== ask.id), openAsk];
     if (fromUndo) {
       clearedCount = Math.max(0, clearedCount - 1);
-      if (mode() === "triage") { stepDirection = "back"; triageActiveKey = key; }
+      if (mode() === "triage") {
+        if (triageScope === "withheld") triageScope = "needs";
+        stepDirection = "back"; triageActiveKey = key;
+      }
     }
     signature = ""; render();
     const restored = document.querySelector(`[data-key="${key}"] .ask-toggle`);
@@ -338,12 +341,13 @@
     const key = `ask-${id}`;
     animateResolution(key);
     advanceTriageAfterRemoval(key);
-    if (id) clearedCount += 1;
-    const ask = review.asks.asks.find(item => item.id === id);
+    if (id && triageScope !== "withheld") clearedCount += 1;
+    const ask = [...review.asks.asks, ...(review.withheld?.asks || [])].find(item => item.id === id);
     if (ask && action === "dismissed") {
-      review.asks.history = [{...ask, status: "resolved", resolution: "dismissed"}, ...(review.asks.history || [])];
+      review.asks.history = [{...ask, withheld: null, status: "resolved", resolution: "dismissed"}, ...(review.asks.history || [])];
     }
     review.asks.asks = review.asks.asks.filter(ask => ask.id !== id);
+    if (review.withheld) review.withheld.asks = review.withheld.asks.filter(ask => ask.id !== id);
     signature = ""; render();
     const remaining = currentTriageQueue().length;
     const reverse = reopen && (async () => {
@@ -366,17 +370,25 @@
   }
 
   // --- TRIAGE MODE RENDERER ---
-  function reviewItems() {
+  function reviewItems(source = review) {
     return [
-      ...review.deliveries.map(d => ({...d, kind: "delivery"})),
-      ...review.operations.map(o => ({...o, kind: "operation"})),
+      ...source.deliveries.map(d => ({...d, kind: "delivery"})),
+      ...source.operations.map(o => ({...o, kind: "operation"})),
     ];
   }
 
-  function matchingReviewAsks(query, asks = review.asks.asks) {
-    return asks.filter(ask => !filters.domain &&
-      (!filters.maxMinutes || (ask.effort_minutes || 1) <= filters.maxMinutes) &&
-      matches(query, ask.title, ask.detail, ask.context, ask.unblocks, ask.project_label, ask.thread_title));
+  function matchingReviewAsks(query, asks = review.asks.asks, {filter = true} = {}) {
+    return asks.filter(ask => (!filter || (!filters.domain &&
+      (!filters.maxMinutes || (ask.effort_minutes || 1) <= filters.maxMinutes))) &&
+      matches(query, ask.title, ask.detail, ask.context, ask.unblocks, ask.project_label, ask.thread_title, ask.withheld?.reason));
+  }
+
+  function withheldQueue(query) {
+    if (!review.withheld) return [];
+    const asks = matchingReviewAsks(query, review.withheld.asks, {filter: false})
+      .map(ask => ({...ask, ask_kind: ask.kind, kind: "ask", received_at: ask.created_at}));
+    const items = reviewItems(review.withheld).filter(item => itemMatchesFilters(item, query, {filter: false}));
+    return [...asks, ...items].sort((a, b) => Date.parse(b.withheld.at) - Date.parse(a.withheld.at));
   }
 
   // Two queues. `needsQueue` is everything that waits for a response: Ribbon Field asks, then reports and deliveries
@@ -392,7 +404,9 @@
   }
 
   function currentTriageQueue() {
+    if (!review) return [];
     const query = element("review-search").value.trim().toLowerCase();
+    if (triageScope === "withheld") return withheldQueue(query);
     const {needsQueue, reportQueue} = computeTriageQueue(reviewItems(), matchingReviewAsks(query), query);
     return triageScope === "reports" ? reportQueue : needsQueue;
   }
@@ -418,7 +432,7 @@
 
   function openItemInTriage(item, {openSheet = false} = {}) {
     triageActiveKey = itemKey(item);
-    triageScope = item.kind !== "ask" && item.place === "unread_report" ? "reports" : "needs";
+    triageScope = item.withheld ? "withheld" : item.kind !== "ask" && item.place === "unread_report" ? "reports" : "needs";
     triageSplitOpen = openSheet;
     setMode("triage");
   }
@@ -461,6 +475,31 @@
     return list;
   }
 
+  function holdNotice(item) {
+    const notice = make("div", null, "withhold-note");
+    const reason = make("p", item.withheld.reason);
+    if (item.withheld.until) {
+      const releaseTime = make("time", moment(item.withheld.until));
+      releaseTime.dateTime = item.withheld.until;
+      releaseTime.title = time(item.withheld.until);
+      const schedule = make("small", "Releases ");
+      schedule.append(releaseTime);
+      reason.append(schedule);
+    }
+    const button = make("button", "Release now", "secondary");
+    button.type = "button";
+    const key = itemKey(item);
+    button.disabled = pending.has(key);
+    button.onclick = async () => {
+      const released = await change(key, () => request("/api/withhold-release", {
+        kind: item.kind, id: item.kind === "operation" ? item.latest : item.id,
+      }), {message: "Released."});
+      if (released) element("triage-scope").focus({preventScroll: true});
+    };
+    notice.append(reason, button);
+    return notice;
+  }
+
   function clearState(needsCount, reportCount, filtered) {
     const box = make("div", null, "triage-empty-card");
     const check = document.createElementNS("http://www.w3.org/2000/svg", "svg");
@@ -472,8 +511,8 @@
     }
     // A search or filter that matches nothing is not an empty queue; the check mark is kept for the real thing.
     if (filtered) box.append(make("h2", "Nothing in this queue matches."));
-    else box.append(check, make("h2", triageScope === "reports" ? "No reports left to read." : "Nothing needs a response."));
-    if (clearedCount && !filtered) box.append(make("p", `${clearedCount} cleared this visit.`, "clear-tally"));
+    else box.append(check, make("h2", {withheld: "Nothing is withheld.", reports: "No reports left to read.", needs: "Nothing needs a response."}[triageScope]));
+    if (clearedCount && !filtered && triageScope !== "withheld") box.append(make("p", `${clearedCount} cleared this visit.`, "clear-tally"));
     const actions = make("div", null, "clear-actions");
     const other = (label, scope) => {
       const button = make("button", label, "secondary");
@@ -482,9 +521,12 @@
     };
     if (triageScope === "needs" && reportCount > 0) other(`Read ${plural(reportCount, "report")}`, "reports");
     if (triageScope === "reports" && needsCount > 0) other(`${plural(needsCount, "item")} ${needsCount === 1 ? "needs" : "need"} a response`, "needs");
-    const brief = make("button", "Open Brief", "quiet");
-    brief.type = "button"; brief.onclick = () => setMode("brief");
-    actions.append(brief);
+    if (triageScope === "withheld") other("Back to triage", "needs");
+    else {
+      const brief = make("button", "Open Brief", "quiet");
+      brief.type = "button"; brief.onclick = () => setMode("brief");
+      actions.append(brief);
+    }
     box.append(actions);
     return box;
   }
@@ -495,7 +537,7 @@
     // Changed criteria retain the selected item when it still matches, otherwise start at the first match.
     if (queueContext !== triageQueueContext) { triageActiveIndex = 0; triageQueueContext = queueContext; }
     const {needsQueue, reportQueue} = computeTriageQueue(allItems, asks, query);
-    const queue = triageScope === "reports" ? reportQueue : needsQueue;
+    const queue = triageScope === "withheld" ? withheldQueue(query) : triageScope === "reports" ? reportQueue : needsQueue;
 
     if (!queue.length) {
       reading?.show();
@@ -504,7 +546,8 @@
       element("triage-split-pane").hidden = true;
       root.dataset.splitOpen = "false"; root.dataset.queue = "clear";
       renderedActiveKey = null;
-      replaceActiveCard(clearState(needsQueue.length, reportQueue.length, Boolean(query) || Object.values(filters).some(Boolean)));
+      const filtered = Boolean(query) || (triageScope !== "withheld" && Object.values(filters).some(Boolean));
+      replaceActiveCard(clearState(needsQueue.length, reportQueue.length, filtered));
       return needsQueue.length;
     }
     root.dataset.queue = "open";
@@ -562,10 +605,11 @@
       // A Ribbon Field ask, answered in place on the sheet. When it names a report or delivery, that item opens
       // beside the response from the same control every other sheet carries.
       const card = make("article", null, "triage-card triage-ask-card");
-      const linked = linkedItem(active, allItems);
+      const linked = linkedItem(active, active.withheld ? [...allItems, ...reviewItems(review.withheld)] : allItems);
       root.dataset.splitOpen = String(triageSplitOpen && Boolean(linked));   // the ask lays itself out for the columns it will have
       const askMount = make("ol", null, "rows triage-ask-mount");
-      askMount.append(askRow(active, {defaultOpen: true, metaControl: linked ? inspectToggle(linked.label, false, linked.measure) : null}));
+      askMount.append(askRow(active, {defaultOpen: true, intro: active.withheld ? holdNotice(active) : null,
+        metaControl: linked ? inspectToggle(linked.label, false, linked.measure) : null}));
       arrive(card);
       card.append(askMount);
       replaceActiveCard(card);
@@ -629,7 +673,7 @@
         return succeeded;
       },
       mark: marks => mark(active, marks),
-      next: async () => { if (await markRead(active)) window.scrollTo(0, 0); },
+      next: active.withheld ? undefined : async () => { if (await markRead(active)) window.scrollTo(0, 0); },
     });
     const footRow = make("div", null, "sheet-foot");
     const rfHref = itemThreadLink(active);
@@ -650,6 +694,7 @@
     const columns = make("div", null, "sheet-columns"), main = make("div", null, "sheet-main"), margin = make("aside", null, "sheet-margin");
     const phone = matchMedia("(max-width: 640px)").matches;
     if (summary.textContent.trim()) main.append(summary);
+    if (active.withheld) main.prepend(holdNotice(active));
     if (active.plan_summary) main.append(make("p", active.plan_summary, "secondary numeric"));
     // A one-column sheet reads the key figures directly above the question; a wide sheet sets them in the margin after the call.
     const oneColumn = !matchMedia("(min-width: 1184px)").matches;
@@ -965,12 +1010,12 @@
     bar.replaceChildren(...children);
   }
 
-  function itemMatchesFilters(item, query) {
-    if (filters.domain && item.domain !== filters.domain) return false;
-    if (filters.maxMinutes && (item.total_minutes || 1) > filters.maxMinutes) return false;
+  function itemMatchesFilters(item, query, {filter = true} = {}) {
+    if (filter && filters.domain && item.domain !== filters.domain) return false;
+    if (filter && filters.maxMinutes && (item.total_minutes || 1) > filters.maxMinutes) return false;
     if (!query) return true;
     return matches(query, item.title, item.subject, item.summary, item.spine?.what, item.spine?.why, item.spine?.call,
-      item.recommended_default, item.category, DOMAINS[item.domain], item.origin?.agent, item.origin?.workspace);
+      item.recommended_default, item.category, DOMAINS[item.domain], item.origin?.agent, item.origin?.workspace, item.withheld?.reason);
   }
 
   // Independent desktop columns become the same reading and focus order on narrow screens.
@@ -1017,8 +1062,16 @@
     const scope = element("triage-scope");
     scope.options[0].textContent = `Needs a response · ${needsQueue.length}`;
     scope.options[1].textContent = `Reports to read · ${reportQueue.length}`;
+    const withheldCount = review.withheld ? Object.values(review.withheld).reduce((count, items) => count + items.length, 0) : 0;
+    const withheldOption = scope.querySelector('[value="withheld"]');
+    if (withheldCount || triageScope === "withheld") {
+      const label = `Withheld (${withheldCount})`;
+      if (withheldOption) withheldOption.textContent = label;
+      else scope.add(new Option(label, "withheld"));
+    } else withheldOption?.remove();
     // The words shown are a label the size of its text; the native menu lies over them.
-    element("triage-scope-current").textContent = scope.options[triageScope === "reports" ? 1 : 0].textContent;
+    scope.value = triageScope;
+    element("triage-scope-current").textContent = scope.selectedOptions[0].textContent;
 
     // Render active mode
     if (currentMode === "triage") renderTriageMode(allItems, matchingAsks, query);
@@ -1148,6 +1201,7 @@
   async function change(key, action, after) {
     if (pending.has(key)) return;
     const queue = currentTriageQueue();
+    const countsInTriage = triageScope !== "withheld";
     pending.add(key); revision += 1; render();
     let succeeded = false, actionError = "", message = "";
     try {
@@ -1157,11 +1211,12 @@
       if (message) {
         animateResolution(key);
         advanceTriageAfterRemoval(key, queue);
-        clearedCount += 1;
+        if (countsInTriage) clearedCount += 1;
       }
       failure("");
       if (message) notice(message, result.reverse ? async () => {
-        clearedCount = Math.max(0, clearedCount - 1); stepDirection = "back";
+        if (countsInTriage) clearedCount = Math.max(0, clearedCount - 1);
+        stepDirection = "back";
         await result.reverse(); triageActiveKey = key; render();
       } : null);
     }
@@ -1213,7 +1268,14 @@
   }
 
   document.querySelector("form").onsubmit = event => event.preventDefault();
-  element("triage-scope").onchange = event => { triageScope = event.target.value; render(); };
+  element("triage-scope").onchange = event => {
+    if ([triageScope, event.target.value].includes("withheld")) {
+      triageSplitOpen = false;
+      triageActiveKey = null;
+    }
+    triageScope = event.target.value;
+    render();
+  };
   element("triage-previous").onclick = () => stepTriage(currentTriageQueue(), -1);
   element("triage-next").onclick = () => stepTriage(currentTriageQueue(), 1);
   for (const selector of document.querySelectorAll(".queue-selector")) selector.append(createChevron());
@@ -1312,6 +1374,11 @@
   matchMedia("(min-width: 1184px)").addEventListener("change", () => { arrangeRegisters(); updateSection(); });
   document.querySelectorAll(".older > summary, .not-now-disclosure > summary").forEach(summary => summary.append(createChevron()));
   function followFragment() {
+    const withheld = review?.withheld?.asks.find(ask => `#ask-${ask.id}` === location.hash);
+    if (withheld) {
+      openItemInTriage({...withheld, kind: "ask"});
+      return;
+    }
     if (/^#ask-\d+$/.test(location.hash) && mode() !== "all") setMode("all", {sync:false});
     if (mode() === "all" && /^#ask-\d+$/.test(location.hash)) {
       const button = element("asks").querySelector(`[data-key="${location.hash.slice(1)}"] .ask-toggle`);
@@ -1340,10 +1407,7 @@
       const el = node?.nodeType === Node.ELEMENT_NODE ? node : node?.parentElement;
       const card = el?.closest?.("#triage-card-host .triage-card");
       if (!card || card.classList.contains("triage-ask-card")) return null;
-      const allItems = [
-        ...review.deliveries.map(d => ({...d, kind: "delivery"})),
-        ...review.operations.map(o => ({...o, kind: "operation"})),
-      ];
+      const allItems = reviewItems(triageScope === "withheld" ? review.withheld : review);
       const active = allItems.find(i => itemKey(i) === triageActiveKey);
       const session = active ? itemSession(active) : null;
       if (!active || !session) return null;

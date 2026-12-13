@@ -33,6 +33,30 @@ When an Ask depends on a report or delivery, include its Status receipt URL in
 different URL, keep that in `--link` and include the Status URL in `--context`.
 The review page also finds related work published from the same conversation.
 
+### Protect first-thing attention
+
+Withhold work the owner can review later. Leave it active when waiting until
+later would cost him a decision window, block work he wants moving first thing,
+or leave a material problem unattended. Use a short reason he can read in the
+**Withheld** queue. Add a timezone-aware release time when you know when he
+needs it. Without one, it stays available there until he acts or you release it.
+
+Both `scripts/build_status.py` and `scripts/publish_delivery.py` accept
+`--withhold "Reason"` and optional `--withhold-until <ISO-8601>`. A new version
+published with these flags enters the withheld queue without an immediate
+Status notification. Repeating an identical publication preserves its state.
+
+```sh
+python3 scripts/withhold_item.py --operation <key-or-id> --reason "Ready for the afternoon review."
+python3 scripts/withhold_item.py --delivery <key-or-id> --reason "For review after the meeting." --until <ISO-8601>
+python3 scripts/withhold_item.py --ask <ask-id> --reason "The answer can wait until the afternoon."
+python3 scripts/withhold_item.py --ask <ask-id> --release
+python3 scripts/withhold_item.py --list
+```
+
+`--release` works with all three targets. Ask holds apply in Status. Ribbon
+Field keeps the ask and its normal response workflow.
+
 Do not write a report to mark a task done, to summarize a conversation, or
 because this skill is installed. Do not publish a delivery for requested work:
 reply where it was requested. When unsure whether your work is an operation,

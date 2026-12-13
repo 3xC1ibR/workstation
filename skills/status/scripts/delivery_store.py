@@ -148,7 +148,7 @@ def validate(document):
 
 
 def publish(document, *, workspace, agent=None, provider=None, thread_id=None, body=None, attachments=(), root,
-            key=None, replaces=None, interactive_document=None, embed=None, public_prefix=None):
+            key=None, replaces=None, interactive_document=None, embed=None, public_prefix=None, withhold=None):
     """Retain a delivery and return its identifier. Publishing the same delivery again is idempotent.
 
     `key` makes this a version of the delivery with that stable key; `replaces`
@@ -212,6 +212,8 @@ def publish(document, *, workspace, agent=None, provider=None, thread_id=None, b
                 "has_document": body is not None, "attachments": [name for name, _ in files],
                 "read_minutes": timing["read_minutes"], "effort_minutes": timing["effort_minutes"],
                 "total_minutes": timing["total_minutes"]}
+    if withhold is not None:
+        manifest["initial_withhold"] = withhold
     if interactive:
         manifest["interactive"] = interactive
     if key or series:
@@ -242,11 +244,12 @@ def publish(document, *, workspace, agent=None, provider=None, thread_id=None, b
 
 class Deliveries:
     def __init__(self, root):
-        from item_marks import ItemMarks, Withdrawals
+        from item_marks import ItemMarks, Withdrawals, Withholds
 
         self.root = Path(root)
         self.states = DocumentStates(root)
         self.marks, self.withdrawals = ItemMarks(self.root), Withdrawals(self.root)
+        self.withholds = Withholds(self.root)
 
     def _directory(self, identifier):
         if not isinstance(identifier, str) or not IDENTIFIER.fullmatch(identifier):
@@ -369,6 +372,9 @@ class Deliveries:
         marks = self.marks.read("delivery", series)
         place = place_item(kind="delivery", asks=ask is not None, response=response, latest=latest["id"],
                            unread=unread, withdrawn=bool(withdrawn))
+        withheld = None
+        if manifest["id"] == latest["id"] and not withdrawn and not (response and place in {"closed", "not_now", "with_agent"}):
+            withheld = self.withholds.current("delivery", latest["id"], initial=latest.get("initial_withhold"))
         asked_since = None
         if place == "needs_response":               # how long this same ask has stood, across the versions that repeat it
             asked_since = latest["received_at"]
@@ -406,10 +412,11 @@ class Deliveries:
                                      if isinstance(thread, str) and thread}),
                   "surprisal_diff": surprisal_diff,
                   "asks": ask is not None, "ask": ask, "ask_fingerprint": fingerprint, "asked_since": asked_since,
-                  "place": place, "withdrawn": withdrawn, "rating": marks["rating"],
+                  "place": place, "withdrawn": withdrawn, "withheld": withheld, "rating": marks["rating"],
                   "saved_at": marks["saved_at"] or saved_from_later(raw, fingerprint),
                   "versions": [{"id": version["id"], "received_at": version["received_at"]} for version in versions],
                   "document_state": self.states.summary(series) if any(version["interactive"] for version in versions) else None}
+        record.pop("initial_withhold", None)
         return enrich_delivery(record, body=self._body_for_timing(manifest))
 
     def record(self, identifier):
@@ -535,6 +542,7 @@ class Deliveries:
             elif state["response"] is None:
                 return self._record(manifest, versions)
             else:
+                self.withholds.clear("delivery", identifier, initial=manifest.get("initial_withhold"), resolved=True)
                 state["response"] = None
             state["read_at"] = state["read_at"] or now
             if action not in {"reopen", "snooze", "later"}:   # deferring says nothing about having read the item
@@ -542,6 +550,8 @@ class Deliveries:
             delivered = [{"action": "notified", "at": now, "version": identifier}] if deliver is not None else []
             state["history"] = (state["history"] + [event] + delivered)[-200:]
             write_json(directory / (series + ".json"), state)
+            if action in stored:
+                self.withholds.settle("delivery", identifier, initial=manifest.get("initial_withhold"))
         return self._record(manifest, self.versions(series))
 
     def _locked_state(self, series):

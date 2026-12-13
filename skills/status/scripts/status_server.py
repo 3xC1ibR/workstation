@@ -25,6 +25,7 @@ from ask_relations import asks_by_item, link_asks
 from delivery_store import Deliveries
 from document_state import DocumentStates
 import interactive_documents
+from item_marks import Withholds, ask_version
 import lifecycle_sync
 from plan_edits import PlanEdits, item_plans, summary_lines
 from register_status import inbox_directory
@@ -47,7 +48,7 @@ ASSETS = Path(__file__).resolve().parents[1] / "assets"
 SERVICE = "workstation-status"
 LABEL = "com.workstation.status"
 DEFAULT_PORT = 8766
-VERSION = 10
+VERSION = 11
 FEEDBACK_ORIGIN = "https://rs-macbook-pro.tailffa31c.ts.net:8447"
 FEEDBACK_SCRIPT = (f'<script src="{FEEDBACK_ORIGIN}/sdk/feedback.js" data-application="status" defer></script>').encode("utf-8")
 PAGE_CSP = (f"default-src 'none'; script-src 'self' {FEEDBACK_ORIGIN}; style-src 'self' {FEEDBACK_ORIGIN}; connect-src 'self'; img-src data:; "
@@ -71,6 +72,7 @@ POSTS = {"/api/preferences": ({"action", "revision"}, {"id", "fields"}, 24 * 102
          "/api/delivery-response": ({"id", "action"}, {"choice", "note", "snooze_until", "reason", "message"}, 48 * 1024),
          "/api/response-receipt": ({"kind", "id"}, set(), 4096),
          "/api/item-mark": ({"kind", "id"}, {"rating", "saved", "note"}, 8192),
+         "/api/withhold-release": ({"kind", "id"}, set(), 4096),
          "/api/document-state": ({"kind", "id", "state"}, set(), 80 * 1024),
          "/api/reading": ({"kind", "id", "view", "active_ms"}, {"decision"}, 4096),
          "/api/events": ({"type"}, {"view", "item_kind", "item", "action", "narrow"}, 4096),
@@ -296,6 +298,7 @@ def make_server(root, port=DEFAULT_PORT, *, public_url=None, ask_reader=None, as
                 ribbon_field_check=None, ask_reopener=reopen_ask):
     root = Path(root).resolve()
     reports, deliveries, usage, states = StatusReports(root), Deliveries(root), UsageEvents(root), DocumentStates(root)
+    holds = Withholds(root)
     plan_store = PlanEdits(root)
     reading = ReadingStore(root)
     preference_file = Path(preferences_file) if preferences_file else read_preferences.preferences_path(root)
@@ -479,8 +482,16 @@ def make_server(root, port=DEFAULT_PORT, *, public_url=None, ask_reader=None, as
         def related_listing(self, operations, delivered, *, history=False):
             listing = dict(self.with_replies(asks.current()))
             other = listing.pop("history", [])
-            listing["asks"] = link_asks(listing["asks"] + (other if history else []),
-                                        operations, delivered, self.addresses())
+            withheld, visible = [], []
+            for ask in listing["asks"]:
+                hold = holds.current("ask", ask["id"], version=ask_version(ask))
+                if hold:
+                    withheld.append({**ask, "withheld": hold})
+                else:
+                    visible.append(ask)
+            linked = link_asks(visible + (other if history else []) + withheld, operations, delivered, self.addresses())
+            boundary = len(linked) - len(withheld)
+            listing["asks"], listing["withheld"] = linked[:boundary], linked[boundary:]
             if not history and listing["available"]:
                 listing["history"] = [dict(ask) for ask in other if ask.get("status") in ("resolved", "withdrawn")]
             return listing, asks_by_item(listing["asks"])
@@ -491,6 +502,7 @@ def make_server(root, port=DEFAULT_PORT, *, public_url=None, ask_reader=None, as
             if operation is None:
                 raise StatusError("This operation has no retained reports.")
             listing, related = self.related_listing(operations, deliveries.list()["deliveries"], history=True)
+            listing.pop("withheld")
             matches = related["/operations/" + identifier]
             listing["asks"] = [ask for ask in matches if ask.get("status", "open") == "open"]
             listing["history"] = [ask for ask in matches if ask.get("status", "open") != "open"]
@@ -556,12 +568,41 @@ def make_server(root, port=DEFAULT_PORT, *, public_url=None, ask_reader=None, as
                 for kind, entries, key in (
                     ("report", operations["operations"], "latest"),
                     ("delivery", delivered["deliveries"], "id"),
-                    ("ask", listing["asks"] + listing.get("history", []), "id"),
+                    ("ask", listing["asks"] + listing.get("history", []) + listing["withheld"], "id"),
                 ):
                     for item in entries:
                         item["reading"] = summaries.get((kind, str(item[key])), EMPTY_READING)
-            return {"operations": operations["operations"], "deliveries": delivered["deliveries"], "asks": listing,
+            withheld = {"asks": listing.pop("withheld")}
+            active = {}
+            for kind, entries in (("operations", operations["operations"]), ("deliveries", delivered["deliveries"])):
+                active[kind] = [item for item in entries if not item["withheld"]]
+                withheld[kind] = [item for item in entries if item["withheld"]]
+            return {**active, "asks": listing, "withheld": withheld,
                     "unreadable": operations["unreadable"] + delivered["unreadable"], "public_url": self.public_url()}
+
+        def release_withheld(self, kind, identifier):
+            if kind == "ask":
+                if type(identifier) is not int or not 0 < identifier < 10**18:
+                    raise StatusError("Choose a Ribbon Field ask number.")
+                listing = asks.current()
+                if not listing["available"]:
+                    raise OSError("Ribbon Field asks could not be read.")
+                ask = next((entry for entry in listing["asks"] if entry["id"] == identifier), None)
+                if ask is None:
+                    raise ResponseConflict("This ask has already moved. Refresh the page.")
+                holds.clear(kind, identifier, version=ask_version(ask))
+                return
+            if kind == "operation":
+                reports._latest_operation(identifier)
+                manifest = reports._manifest(identifier)
+            elif kind == "delivery":
+                record = deliveries.version(identifier)
+                if record["id"] != identifier or not record["latest"]:
+                    raise ResponseConflict("A newer delivery has arrived. Refresh the page.")
+                manifest = deliveries.manifest(identifier)
+            else:
+                raise StatusError("Choose a report, delivery or ask to release.")
+            holds.clear(kind, identifier, initial=manifest.get("initial_withhold"))
 
         def delivery_step(self, kind, body):
             """For Approve, Done and Reply sent with their message: the step that sends it before the response is written.
@@ -926,6 +967,9 @@ def make_server(root, port=DEFAULT_PORT, *, public_url=None, ask_reader=None, as
                     action = {"liked": "liked", "disliked": "disliked", "none": "rating_cleared"}.get(rating) or ("saved" if saved else "unsaved")
                     usage.record("mark", item_kind=item_kind, item=item, action=action, remote=self.remote())
                     self.send(200, record)
+                elif path == "/api/withhold-release":
+                    self.release_withheld(body["kind"], body["id"])
+                    self.send(200, {"released": True})
                 elif path == "/api/ask-reply":
                     if not self.local_forwarding():
                         raise PermissionError("On another device, replies require this browser's Ribbon Field pairing.")
@@ -949,6 +993,8 @@ def make_server(root, port=DEFAULT_PORT, *, public_url=None, ask_reader=None, as
                             status = cause.code if isinstance(cause, urllib.error.HTTPError) else 0 if cause or isinstance(error, OSError) else 400
                             record_ask_failure(ask_id, "dismiss", status, "loopback")
                         raise
+                    if type(body["id"]) is int and 0 < body["id"] < 10**18:
+                        holds.settle_ask(body["id"])
                     asks.invalidate()
                     self.send(200, result)
                 elif path == "/api/ask-reopen":
@@ -1007,6 +1053,9 @@ def make_server(root, port=DEFAULT_PORT, *, public_url=None, ask_reader=None, as
                         opened = reports.mark_opened(body.get("item"))
                     usage.record(body["type"], view=body.get("view"), item_kind=body.get("item_kind"), item=body.get("item"),
                                  action=body.get("action"), narrow=body.get("narrow"), remote=self.remote())
+                    if body["type"] == "ask_resolution" and body["action"] not in ("replied", "reopened"):
+                        # Paired browsers resolve at Ribbon Field. Retire the Status hold after its receipt arrives.
+                        holds.settle_ask(int(body["item"]))
                     self.send(200, {"recorded": True, "opened": opened})
             except DeliveryFailure as error:
                 self.send(502, {"error": f"Not sent to the agent, and nothing was recorded: {error}"}, cors=cors)

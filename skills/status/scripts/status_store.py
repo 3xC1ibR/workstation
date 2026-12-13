@@ -115,11 +115,12 @@ def operation_identity(manifest):
 
 class StatusReports:
     def __init__(self, root=None):
-        from item_marks import ItemMarks, Withdrawals      # that module builds on this one
+        from item_marks import ItemMarks, Withdrawals, Withholds      # that module builds on this one
 
         self.root = Path(root) if root is not None else Path(os.environ.get(
             "AGENT_STATUS_INBOX", Path.home() / ".local/state/agent-status/inbox")).expanduser()
         self.marks, self.withdrawals = ItemMarks(self.root), Withdrawals(self.root)
+        self.withholds = Withholds(self.root)
         self._asks = {}                                    # a version never changes, so what it asks is read once
 
     def _directory(self, identifier):
@@ -249,6 +250,8 @@ class StatusReports:
         marks = self.marks.read("operation", identifier)
         place = place_item(kind="operation", asks=ask is not None, response=triage, latest=latest["id"],
                            unread=unread, state=state, withdrawn=bool(withdrawn))
+        withheld = None if withdrawn or dismissed_at or (triage and place in {"closed", "not_now", "with_agent"}) else (
+            self.withholds.current("operation", latest["id"], initial=latest.get("initial_withhold"), now=now))
         asked_since = None
         if place == "needs_response":          # how long this same ask has stood, across the versions that repeat it
             asked_since = latest["received_at"]
@@ -266,7 +269,7 @@ class StatusReports:
             "needs_you_count": latest.get("needs_you_count") if type(latest.get("needs_you_count")) is int else 0,
             "unread": unread, "opened_at": opened.get("opened_at"),
             "asks": ask is not None, "ask": ask, "ask_fingerprint": fingerprint, "asked_since": asked_since,
-            "place": place, "withdrawn": withdrawn, "rating": marks["rating"],
+            "place": place, "withdrawn": withdrawn, "withheld": withheld, "rating": marks["rating"],
             "saved_at": marks["saved_at"] or saved_from_later(raw, fingerprint),
             "threads": sorted({version["origin"].get("thread_id") for version in versions} - {None}),
             "versions": [{"id": version["id"], "title": version["title"], "generated_at": version["generated_at"],
@@ -433,7 +436,10 @@ class StatusReports:
             write_json(destination, {"dismissed_at": now})
             write_json(triage_path, {"type": "dismissed", "at": now, "version": identifier, "snooze_until": None, "note": None,
                                      "ask": self._ask(identifier)[1]})
+            self.withholds.settle("operation", identifier, initial=manifest.get("initial_withhold"))
         else:
+            if manifest["dismissed_at"]:
+                self.withholds.clear("operation", identifier, initial=manifest.get("initial_withhold"), resolved=True)
             destination.unlink(missing_ok=True)
             existing = self._raw_triage(manifest["operation_id"])
             if existing and existing["type"] == "dismissed" and existing["version"] == identifier:
@@ -508,7 +514,10 @@ class StatusReports:
         now = datetime.now(timezone.utc).isoformat()
         record = {"at": now, "version": latest_id, "choice": None, "snooze_until": None, "note": note,
                   "reason": reason, "ask": self._ask(latest_id)[1]}
+        initial = self._manifest(latest_id).get("initial_withhold")
         if action == "reopen":
+            if operation["triage"] or operation["dismissed_at"]:
+                self.withholds.clear("operation", latest_id, initial=initial, resolved=True)
             dismiss_path.unlink(missing_ok=True)
             triage_path.unlink(missing_ok=True)
         elif action == "dismiss":
@@ -522,6 +531,8 @@ class StatusReports:
             dismiss_path.unlink(missing_ok=True)
             write_json(triage_path, {**record, "type": triage_type, "choice": choice if action == "accept" else None,
                                      "snooze_until": snooze_until if action == "snooze" else None})
+        if action != "reopen":
+            self.withholds.settle("operation", latest_id, initial=initial)
         return self.operation(operation["id"])
 
     def notified(self, identifier):

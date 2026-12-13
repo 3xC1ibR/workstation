@@ -26,7 +26,7 @@ def inbox_directory():
 
 
 def register(document, html, *, workspace, agent=None, provider=None, thread_id=None, root=None, viewer_url=None, operation=None,
-             interactive_document=None, embed=None, public_prefix=None):
+             interactive_document=None, embed=None, public_prefix=None, withhold=None):
     """Retain one report version; `interactive_document` (HTML text) or `embed` (a same-host path) adds an interactive document."""
     validate(document)
     interactive, retained = interactive_documents.source(interactive_document, embed, public_prefix)
@@ -56,6 +56,8 @@ def register(document, html, *, workspace, agent=None, provider=None, thread_id=
                 "summary": document["summary"], "generated_at": document["generated_at"],
                 "received_at": datetime.now(timezone.utc).isoformat(), "origin": origin,
                 "response_field_count": len(document.get("response_fields", []))}
+    if withhold is not None:
+        manifest["initial_withhold"] = withhold
     for field in METADATA_FIELDS | STRUCTURED_BRIEF_FIELDS:
         if field in document:
             manifest[field] = document[field]
