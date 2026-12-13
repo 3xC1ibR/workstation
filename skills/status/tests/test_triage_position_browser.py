@@ -265,6 +265,11 @@ class TriagePositionBrowserTests(unittest.TestCase):
         self.assert_position(keys[6], 6, 6)
 
     def test_failed_resolution_retains_selection_and_note(self):
+        # Playwright does not always intercept a request from a page that a service worker controls: about one run in
+        # fourteen the close below reached the service instead of the 503. This page therefore has no worker.
+        browser = self.page.context.browser
+        self.page.close()
+        self.page = browser.new_page(service_workers="block")
         self.populate("delivery")
         keys = self.open_queue(390)
         self.select(4)
