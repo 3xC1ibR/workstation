@@ -10,6 +10,7 @@ from urllib.parse import quote
 from delivery_store import Deliveries, series_identity
 from item_marks import Withholds, ask_version, hold_active
 from status_store import IDENTIFIER, StatusError, StatusReports, operation_identity, write_json
+from triage_metadata import response_return_time
 
 
 class StatusNotificationMonitor:
@@ -65,6 +66,18 @@ class StatusNotificationMonitor:
             identifier = report["id"]
             kind = "delivery" if collection == "deliveries" else "operation"
             hold = self.holds.record(kind, identifier, initial=report.get("initial_withhold"))
+            if hold:
+                try:
+                    if kind == "delivery":
+                        response = Deliveries(self.inbox).state(series_identity(report))["response"]
+                    else:
+                        response = StatusReports(self.inbox)._raw_triage(operation_identity(report))
+                    asks_something = bool(report.get("decision_count") or report.get("needs_you_count")
+                                          or report.get("recommended_default") or report.get("decision"))
+                    return_at = response_return_time(response, asks=asks_something)
+                    hold = self.holds.record(kind, identifier, initial=report.get("initial_withhold"), return_at=return_at)
+                except (StatusError, KeyError, TypeError, AttributeError):
+                    continue                        # one invalid saved response must not delay unrelated work
             if hold_active(hold, now):
                 continue
             if datetime.fromisoformat(report["received_at"]) > cutoff:
@@ -107,7 +120,7 @@ class StatusNotificationMonitor:
                     self.holds.clear("ask", ask["id"], version=ask_version(ask), resolved=True)
                 if identifier in asks:
                     continue
-                hold = self.holds.record("ask", ask["id"], version=ask_version(ask))
+                hold = self.holds.record("ask", ask["id"], version=ask_version(ask), return_at=ask.get("snoozed_until"))
                 if status in ("open", "snoozed") and hold_active(hold, now):
                     continue
                 created = ask.get("created_at")

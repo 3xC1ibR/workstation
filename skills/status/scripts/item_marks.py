@@ -188,7 +188,7 @@ class Withholds:
             return self.root / "withheld" / kind / (str(identifier) + ".json")
         return _path(self.root, "withheld", kind, identifier)
 
-    def record(self, kind, identifier, *, initial=None, version=None):
+    def record(self, kind, identifier, *, initial=None, version=None, return_at=None):
         version = version if version is not None else identifier
         stored = _read(self._path(kind, identifier))
         if stored and stored.get("version") == version:
@@ -201,12 +201,19 @@ class Withholds:
             moment(initial["at"])
             if initial.get("until") is not None:
                 moment(initial["until"])
+            # An earlier agent hold cannot postpone the date the owner chose.
+            # Derive the effective expiry without changing either saved record.
+            if return_at is not None:
+                deadline = moment(return_at)
+                if moment(initial["at"]) <= deadline and (
+                        not initial.get("until") or moment(initial["until"]) > deadline):
+                    initial = {**initial, "until": deadline.isoformat()}
             return {**initial, "version": version}
         except (ValueError, KeyError, TypeError, AttributeError):
             return None
 
-    def current(self, kind, identifier, *, initial=None, version=None, now=None):
-        record = self.record(kind, identifier, initial=initial, version=version)
+    def current(self, kind, identifier, *, initial=None, version=None, now=None, return_at=None):
+        record = self.record(kind, identifier, initial=initial, version=version, return_at=return_at)
         return record if hold_active(record, now or datetime.now(timezone.utc)) else None
 
     def withhold(self, kind, identifier, *, reason, until=None, version=None):

@@ -35,7 +35,8 @@ def change_item(root, kind, name, *, reason=None, until=None, release=False):
             holds.clear(kind, name, version=version)
         else:
             holds.withhold(kind, name, reason=reason, until=until, version=version)
-        return item_receipt(kind, {**item, "withheld": holds.current(kind, name, version=version)})
+        return item_receipt(kind, {**item, "withheld": holds.current(kind, name, version=version,
+                                                                 return_at=item.get("snoozed_until"))})
     if kind == "operation":
         reports = StatusReports(root)
         try:
@@ -71,7 +72,7 @@ def list_items(root):
         ("operation", StatusReports(root).operations()["operations"]), ("delivery", Deliveries(root).list()["deliveries"]),
     ) for item in items if item["withheld"]]
     for ask in reviewable_asks(listing):
-        held = holds.current("ask", ask["id"], version=ask_version(ask))
+        held = holds.current("ask", ask["id"], version=ask_version(ask), return_at=ask.get("snoozed_until"))
         if held:
             entries.append(item_receipt("ask", {**ask, "withheld": held}))
     return {"withheld": entries, "asks_available": listing["available"], "asks_unavailable_reason": listing.get("reason")}

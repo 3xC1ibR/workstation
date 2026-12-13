@@ -119,6 +119,7 @@
     const kind = ask ? (askKind ? askKind[0].toUpperCase() + askKind.slice(1) : "Request") : DOMAINS[item.domain];
     const minutes = ask ? item.effort_minutes : item.total_minutes;
     const parts = [state, kind, minutes ? `~${minutes} min` : null].filter(Boolean);
+    if (item.withheld) parts.push("Withheld");
     if (!ask && item.interactive) parts.push("Interactive");
     // The space before a separator does not break, so a wrapped line never begins with the dot.
     parts.forEach((part, index) => { if (index) line.append("\u00a0· "); line.append(part); });

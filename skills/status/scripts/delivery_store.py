@@ -39,6 +39,7 @@ from triage_metadata import (
     ask_fingerprint,
     compute_delivery_timing,
     delivery_ask,
+    response_return_time,
     enrich_delivery,
     parse_timestamp,
     place_item,
@@ -374,7 +375,8 @@ class Deliveries:
                            unread=unread, withdrawn=bool(withdrawn))
         withheld = None
         if manifest["id"] == latest["id"] and not withdrawn and not (response and place in {"closed", "with_agent"}):
-            withheld = self.withholds.current("delivery", latest["id"], initial=latest.get("initial_withhold"))
+            withheld = self.withholds.current("delivery", latest["id"], initial=latest.get("initial_withhold"),
+                                             return_at=response_return_time(raw, asks=ask is not None))
         asked_since = None
         if place == "needs_response":               # how long this same ask has stood, across the versions that repeat it
             asked_since = latest["received_at"]

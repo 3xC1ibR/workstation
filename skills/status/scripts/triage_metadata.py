@@ -555,6 +555,20 @@ def ask_fingerprint(ask):
     return hashlib.sha256(encoded).hexdigest()[:20]
 
 
+def response_return_time(response, *, asks=False):
+    """The owner's return date, including dated deferrals written as legacy Later."""
+    if not isinstance(response, dict):
+        return None
+    try:
+        if response.get("type") == "snoozed":
+            return parse_timestamp(response.get("snooze_until")).isoformat()
+        if response.get("type") == "later" and asks:
+            return (parse_timestamp(response.get("at")) + LATER_RETURNS_AFTER).isoformat()
+    except ValueError:
+        pass
+    return None
+
+
 def standing_response(response, *, latest, ask, asked, now=None):
     """The owner's response while it still stands, otherwise None.
 

@@ -33,6 +33,7 @@ from triage_metadata import (
     extract_surprisal_diff,
     parse_timestamp,
     place_item,
+    response_return_time,
     report_ask,
     saved_from_later,
     standing_response,
@@ -251,7 +252,8 @@ class StatusReports:
         place = place_item(kind="operation", asks=ask is not None, response=triage, latest=latest["id"],
                            unread=unread, state=state, withdrawn=bool(withdrawn))
         withheld = None if withdrawn or dismissed_at or (triage and place in {"closed", "with_agent"}) else (
-            self.withholds.current("operation", latest["id"], initial=latest.get("initial_withhold"), now=now))
+            self.withholds.current("operation", latest["id"], initial=latest.get("initial_withhold"), now=now,
+                                   return_at=response_return_time(raw, asks=ask is not None)))
         asked_since = None
         if place == "needs_response":          # how long this same ask has stood, across the versions that repeat it
             asked_since = latest["received_at"]

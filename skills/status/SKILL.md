@@ -59,6 +59,11 @@ has placed in **Not now**. Releasing the hold preserves his return time.
 Ask holds apply in Status. Ribbon Field keeps the ask and its normal response
 workflow.
 
+A time-specific hold ends when that window ends: use `--until` for a morning,
+meeting or other known period. An agent hold never postpones the user's Not now
+return date. All includes withheld work; withholding only removes it from active
+Triage, Brief and notification counts.
+
 Do not write a report to mark a task done, to summarize a conversation, or
 because this skill is installed. Do not publish a delivery for requested work:
 reply where it was requested. When unsure whether your work is an operation,
@@ -507,8 +512,16 @@ deferred; a version with a new or changed ask does, at once. A Not now item
 also returns on its date. So to get a new answer, change the question; to
 update evidence under an answered question, just publish.
 
-**Withdraw what no longer needs him.** When your work was superseded, another
-agent finished it, or its ask no longer applies, withdraw the latest version.
+**Withdraw only clearly superseded or fully settled work.** Close an item when
+a named successor carries its useful findings and remaining follow-up, or when
+its sole mechanical/settled fix has landed and no follow-up remains. Verify that
+evidence before withdrawing. Age, completed research, a finished agent thread,
+no approval button, and "no attention needed this morning" do not establish
+irrelevance. Keep useful unread findings, pending decisions, unresolved work
+and the user's chosen return dates. Refresh stale facts without removing live
+choices or silently converting requested work to optional reference.
+
+When those closure conditions hold, withdraw the latest version.
 The item leaves his open lists and shows your reason. It returns when you
 publish a newer version.
 

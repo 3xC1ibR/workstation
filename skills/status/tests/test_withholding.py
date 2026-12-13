@@ -120,6 +120,46 @@ class WithholdingTests(WithholdingFixture):
         self.assertIsNone(self.reports._named_operation(latest)["withheld"])
         self.assertEqual(self.reports._named_operation(latest)["place"], "needs_response")
 
+    def test_owner_return_date_bounds_an_earlier_hold_without_changing_saved_state(self):
+        now = datetime.now(timezone.utc)
+        deadline = now + timedelta(hours=1)
+        operation = self.register(report(decisions=[DECISION]), operation="return-operation")
+        delivery_id = self.publish(delivery(), key="return-delivery")
+        responses = [self.reports.triage(operation, "snooze", snooze_until=deadline.isoformat())["triage"],
+                     self.deliveries.respond(delivery_id, "snooze", snooze_until=deadline.isoformat())["response"]]
+        for kind, identifier in (("operation", operation), ("delivery", delivery_id), ("ask", 71)):
+            self.holds.withhold(kind, identifier, reason=REASON)
+            self.assertEqual(self.holds.current(kind, identifier, return_at=deadline.isoformat())["until"], deadline.isoformat())
+            self.assertIsNone(self.holds.current(kind, identifier, return_at=deadline.isoformat(), now=deadline))
+            self.assertIsNone(self.holds.record(kind, identifier)["until"])
+        self.assertEqual(self.reports._named_operation(operation)["withheld"]["until"], deadline.isoformat())
+        self.assertEqual(self.deliveries.record(delivery_id)["withheld"]["until"], deadline.isoformat())
+        with patch("item_marks.datetime", wraps=datetime) as held_clock, patch("status_store.datetime", wraps=datetime) as report_clock, patch("triage_metadata.datetime", wraps=datetime) as response_clock:
+            for clock in (held_clock, report_clock, response_clock):
+                clock.now.return_value = deadline + timedelta(seconds=1)
+            for item in (self.reports._named_operation(operation), self.deliveries.record(delivery_id)):
+                self.assertIsNone(item["withheld"])
+                self.assertEqual(item["place"], "needs_response")
+        self.assertEqual(self.reports._raw_triage(self.reports._named_operation(operation)["id"]), responses[0])
+        self.assertEqual(self.deliveries.state(self.deliveries.record(delivery_id)["series"])["response"], responses[1])
+        later = deadline + timedelta(hours=1)
+        with patch("item_marks.datetime", wraps=datetime) as clock:
+            clock.now.return_value = later
+            self.holds.withhold("ask", 72, reason="A new hold after the original return.")
+            self.assertIsNotNone(self.holds.current("ask", 72, return_at=deadline.isoformat(), now=later))
+
+    def test_legacy_later_return_date_also_bounds_a_hold(self):
+        delivery_id = self.publish(delivery(), key="legacy-return")
+        deferred = self.deliveries.respond(delivery_id, "later")
+        deadline = deferred["response"]["snooze_until"]
+        self.holds.withhold("delivery", delivery_id, reason=REASON)
+        self.assertEqual(self.deliveries.record(delivery_id)["withheld"]["until"], deadline)
+        # Legacy Later on an item with no ask means Saved, without a return date.
+        reading_id = self.publish(reading(), key="saved-reading")
+        self.deliveries.respond(reading_id, "later")
+        self.holds.withhold("delivery", reading_id, reason=REASON)
+        self.assertIsNone(self.deliveries.record(reading_id)["withheld"]["until"])
+
     def test_review_partitions_work_and_release_requires_the_owner_session(self):
         entry = self.hold_ask()
         first = self.register(report("Open work", needs_you=[{"action": "Review", "ask": str(entry["id"])}],
@@ -232,6 +272,49 @@ class WithholdingTests(WithholdingFixture):
         self.assertEqual(events.count(f"status:report:{delivery_id}:1"), 1)
         self.assertEqual(len(events), 3)
 
+    def test_notifications_release_earlier_holds_on_the_owner_return_date(self):
+        events = []
+        monitor = StatusNotificationMonitor(self.root, "https://status.example", self.reader,
+                                            lambda *args, **kwargs: events.append(kwargs["idempotency_key"]))
+        monitor.path = self.root / "notification_ledger.json"
+        monitor.scan()
+        deadline = datetime.now(timezone.utc) + timedelta(hours=1)
+        operation = self.register(report(decisions=[DECISION]), operation="return-operation")
+        delivery_id = self.publish(delivery(), key="return-delivery")
+        self.reports.triage(operation, "snooze", snooze_until=deadline.isoformat())
+        self.deliveries.respond(delivery_id, "snooze", snooze_until=deadline.isoformat())
+        self.holds.withhold("operation", operation, reason=REASON)
+        self.holds.withhold("delivery", delivery_id, reason=REASON)
+        entry = self.hold_ask()
+        entry["snoozed_until"] = deadline.isoformat()
+        self.reader.invalidate()
+        monitor.scan()
+        self.assertEqual(events, [])
+        with patch("status_notifications.datetime", wraps=datetime) as notice_clock, patch("status_store.datetime", wraps=datetime) as report_clock, patch("triage_metadata.datetime", wraps=datetime) as response_clock, patch("item_marks.datetime", wraps=datetime) as hold_clock:
+            for clock in (notice_clock, report_clock, response_clock, hold_clock):
+                clock.now.return_value = deadline + timedelta(seconds=1)
+            monitor.scan()
+            monitor.scan()
+        self.assertEqual(set(events), {f"status:report:{operation}:1", f"status:report:{delivery_id}:1", "status:ask:71"})
+        self.assertEqual(len(events), 3)
+
+    def test_invalid_held_delivery_does_not_block_other_notifications(self):
+        events = []
+        monitor = StatusNotificationMonitor(self.root, "https://status.example", self.reader,
+                                            lambda *args, **kwargs: events.append(kwargs["idempotency_key"]))
+        monitor.path = self.root / "notification_ledger.json"
+        monitor.scan()
+        invalid = self.publish(delivery(), key="invalid-held-delivery")
+        self.holds.withhold("delivery", invalid, reason=REASON)
+        series = self.deliveries.record(invalid)["series"]
+        (self.root / "delivery-state").mkdir(exist_ok=True)
+        (self.root / "delivery-state" / (series + ".json")).write_text('{"response": "unreadable"}')
+        operation = self.register(report(), operation="unrelated-operation")
+        self.open_asks.append(ask())
+        self.reader.invalidate()
+        monitor.scan()
+        self.assertEqual(set(events), {f"status:report:{operation}:1", "status:ask:71"})
+
     def test_notifications_skip_superseded_and_answered_holds(self):
         events = []
         monitor = StatusNotificationMonitor(self.root, "https://status.example", self.reader, lambda *a, **k: events.append(k))
@@ -252,6 +335,27 @@ class WithholdingTests(WithholdingFixture):
 
 @unittest.skipUnless(sync_playwright, "Install Playwright and Chromium to run browser tests")
 class WithholdingBrowserTests(WithholdingFixture):
+    def test_all_finds_withheld_work_without_increasing_triage_counts(self):
+        self.register(report(title="Active decision", decisions=[DECISION]), operation="active")
+        self.register(report(title="Held report"), operation="held", withhold=withhold_record(REASON))
+        self.publish(reading(title="Held delivery"), withhold=withhold_record(REASON))
+        self.hold_ask()
+        self.serve(ask_reader=self.reader)
+        with sync_playwright() as driver, driver.chromium.launch() as browser:
+            for width in (390, 1440):
+                with self.subTest(width=width):
+                    page = browser.new_page(viewport={"width": width, "height": 900})
+                    origin = f"http://127.0.0.1:{self.port}"
+                    for view in ("open", "all"):
+                        page.goto(origin + "/?mode=all&view=" + view)
+                        expect(page.locator("#mode-triage-count")).to_have_text("1")
+                        for title in ("Held report", "Held delivery", "Approve the budget revision"):
+                            expect(page.locator("#mode-all").get_by_text(title, exact=True)).to_be_visible()
+                        self.assertEqual(page.locator("#mode-all .metadata-tokens").get_by_text("Withheld", exact=False).count(), 3)
+                        page.locator("#review-search").fill("Held delivery")
+                        expect(page.locator("#mode-all").get_by_text("Held delivery", exact=True)).to_be_visible()
+                    page.close()
+
     def test_not_now_is_collapsed_in_all_and_returns_there_after_release(self):
         deferred_until = (datetime.now(timezone.utc) + timedelta(days=1)).isoformat()
         identifier = self.register(report(title="Deferred decision", decisions=[DECISION]))

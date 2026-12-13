@@ -321,7 +321,8 @@ margin column and the two-column Brief and All begin at 1184 px.
   One column below that in the order Needs you, Decisions, Reports, Ongoing.
 - **All:** views Open / With agents / Saved / Closed / Everything as quiet
   text tabs with a filled current view on desktop. Area and Time are themed
-  native selects in the view row. Open lists Needs you, Decisions, Reports to
+  native selects in the view row. Withheld items remain findable in these
+  views, marked Withheld in the existing metadata line. Open lists Needs you, Decisions, Reports to
   read, Ongoing and a closed Not now disclosure. On phones the toolbar mirrors
   Triage's: one native Show menu of the five views on the left and a Filters
   icon button on the right that discloses the two selects in the flow (open
@@ -503,7 +504,8 @@ Withheld items use the existing Triage sheet and response controls. The queue
 menu offers **Withheld** with a count when items are available. The sheet shows
 the agent's reason and an outlined **Release now** action. A hold ends on release, at
 its stated time, or when the owner answers or closes the item. If the owner
-already chose Not now, the sheet shows that date separately. Release clears
+already chose Not now, the sheet shows that date separately and an earlier
+agent hold ends no later than that return time. Release clears
 the hold and keeps the user's date. Unopened queues and review counts concern
 work already available for attention.
 
@@ -512,6 +514,13 @@ work already available for attention.
 Preferences opens from the review header. Active instructions are editable in place. Proposed instructions show the applicable scope and condition, with supporting evidence and counterevidence in one disclosure. Accepting a proposal preserves its evidence. Wide screens place the active list beside proposals. Phones read active instructions first.
 
 ## Decision record
+
+- 2026-12-13: **Closure requires irrelevance or a landed fix; withholding preserves access.**
+  A completed unread report can still contain useful findings and follow-up.
+  Agents withdraw only clearly superseded material or fully landed mechanical
+  work with no follow-up. All includes withheld work; Triage and Brief keep
+  their active-attention queues. An agent hold cannot postpone an existing
+  owner-selected return date.
 
 - 2026-12-13: **An approval is recorded only by the service that sends it, and a page never runs earlier code.**
   On 2026-12-13 six approvals closed with their agents never told. The service

@@ -525,7 +525,7 @@ def make_server(root, port=DEFAULT_PORT, *, public_url=None, ask_reader=None, as
             listing = dict(self.with_replies(asks.current()))
             withheld, visible = [], []
             for ask in reviewable_asks(listing):
-                hold = holds.current("ask", ask["id"], version=ask_version(ask))
+                hold = holds.current("ask", ask["id"], version=ask_version(ask), return_at=ask.get("snoozed_until"))
                 if hold:
                     withheld.append({**ask, "withheld": hold})
                 elif ask.get("status", "open") == "open":

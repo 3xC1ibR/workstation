@@ -1094,15 +1094,18 @@
 
     // Also keep All Streams DOM updated when in All mode
     if (currentMode === "all") {
+      // All is the complete inventory; holds affect attention, not findability.
+      const retainedItems = [...allItems, ...reviewItems(review.withheld || {operations: [], deliveries: []})];
+      const retainedAsks = matchingAsks.concat(matchingReviewAsks(query, review.withheld?.asks || []));
       const inView = item => show === "all" ? true
         : show === "open" ? OPEN_PLACES.has(item.place)
         : show === "waiting" ? item.place === "with_agent"
         : show === "saved" ? Boolean(item.saved_at)
         : item.place === "closed";
       const closedAsks = show === "done" || show === "all" ? matchingReviewAsks(query, review.asks.history || []) : [];
-      const asks = show === "open" || show === "all" ? matchingAsks.concat(closedAsks) : closedAsks;
-      const visible = allItems.filter(item => inView(item) && itemMatchesFilters(item, query));
-      const notNowItems = show === "open" ? allItems.filter(item => item.place === "not_now" && itemMatchesFilters(item, query)) : [];
+      const asks = show === "open" || show === "all" ? retainedAsks.concat(closedAsks) : closedAsks;
+      const visible = retainedItems.filter(item => inView(item) && itemMatchesFilters(item, query));
+      const notNowItems = show === "open" ? retainedItems.filter(item => item.place === "not_now" && itemMatchesFilters(item, query)) : [];
 
       const decisions = visible.filter(item => sectionOf(item) === "decisions");
       const reports = visible.filter(item => sectionOf(item) === "reports");
