@@ -154,14 +154,14 @@ These small models are available on Walle. They postdate most agents' training d
 Billing rule (the user, 2026-12-12):
 
 - Jev has no subscription; call it with its API key.
-- Routine Ember 1.1, Luna and Haiku calls, including sentinel and other recurring edge decisions, go through the subscription command-line tools above. Remove every `*_API_KEY` and `*_AUTH_TOKEN` variable from the environment of that call so it cannot fall back to paid credit.
+- Routine Ember 1.1, Luna and Haiku calls, including the trigger monitor's evaluation runs and other recurring edge decisions, go through the subscription command-line tools above. Remove every `*_API_KEY` and `*_AUTH_TOKEN` variable from the environment of that call so it cannot fall back to paid credit.
 - The direct Meta API key is for high-throughput batch work, such as the free-week jobs, where the CLI's per-call overhead would dominate.
 
 Rules:
 
-- An edge model in front of a decision that reaches the user must grade its own decisions against what happened. On 2026-12-12 all three were at chance at predicting which attention wakes the supervising agent acts on (record: `out/edge-intelligence-jitai-probe-2026-12-12`); the live sentinel grades every decision 15 minutes later for that reason.
+- An edge model in front of a decision that reaches the user must grade its own decisions against what happened. On 2026-12-12 all three were at chance at predicting which attention wakes the supervising agent acts on (record: `out/edge-intelligence-jitai-probe-2026-12-12`); the trigger monitor grades every wake 15 minutes after delivery for that reason.
 - An edge call that gates something fails open: on an error, a timeout or a middling probability, do what you would have done without it.
-- Do not send health, financial or private-message content to a hosted edge model until that provider's retention terms for API prompts have been read.
+- Health, financial and private-message content may go to a hosted model from a provider whose models already run the user's agents: they already hold it, and the model decides better with it (the user, 2026-12-12). Before sending such content to any other provider, such as TypeSafe, read that provider's retention terms for API prompts.
 - Never print a key. Read it from its file at call time.
 
 # Deployments and Git
