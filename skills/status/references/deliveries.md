@@ -255,3 +255,44 @@ sent to `thread` as a message when the page can reach Ribbon Field; Not now and
 Close are not, so read them here. Act on a response within your existing
 authorization. A dismissal is his decision: do not publish the same proposal
 again.
+
+## Verify pending work
+
+```sh
+python3 -B <skill-directory>/scripts/verify_pending_deliveries.py --all-agents --check-stoic --format json
+python3 -B <skill-directory>/scripts/verify_pending_deliveries.py --agent stable-agent-name --format markdown
+```
+
+`read_responses.py --deliveries --since` selects recent response activity. Use
+the verifier for the pending inventory, including deliveries that have never
+been opened. It uses the latest version in each series and the same pending
+places as the review page (`needs_response` and `unread_report`). An explicit
+`--workspace` restricts the inventory to that exact origin path.
+
+The verifier reads GitHub pull requests and local Git refs and reports the
+observed source and exact revisions. An open pull request can have a
+patch-equivalent change on local `main`. Shared file paths indicate a change
+to review. The verifier also checks explicit deadlines and dated windows
+in calendar card titles or in a Markdown `Window:` field. A past range in
+another title calls for review because it may describe the evidence period.
+Date-only windows end at local midnight in `--timezone` (default `America/Chicago`). The default age threshold
+is 14 days without a standing response. Age calls for a review.
+
+Optional Stoic checks use the installed Stoic Lite client to read explicit
+project links or `Stoic project: <exact name>` fields. The HoldCo title prefix
+also resolves to its Stoic project. If an operational decision has its own
+source, supply `--project-state-file` with an array of records containing
+`project` (exact name), `status`, `effective_at` (timezone-aware), and
+`source` (evidence citation). An optional `id` matches an explicit project link.
+Supply a later dated declaration to record a change to the operational
+decision. Both the Stoic status and the operational evidence are retained in
+the output when available.
+
+Use `--delivery <exact-version-id>` to replay an immutable record, even
+when it is closed or has newer versions. Repeat the flag for more than
+one record. `--as-of` fixes the deadline and age clock. Git, GitHub, and
+Stoic probes report observations at execution time. The verifier performs
+no Status or project writes. Failed probes appear in the output and in
+`~/.local/state/agent-status/pending-truth-failures.jsonl`. An unreadable
+record or a failed probe produces exit status 2 with the available inventory
+and evidence. A reported action is advice for the caller.
