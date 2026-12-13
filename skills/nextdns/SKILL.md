@@ -13,6 +13,7 @@ node ~/.agents/skills/nextdns/scripts/nextdns.mjs profiles
 node ~/.agents/skills/nextdns/scripts/nextdns.mjs configure --profile PROFILE_ID
 node ~/.agents/skills/nextdns/scripts/nextdns.mjs logs --from=-1h --limit 100
 node ~/.agents/skills/nextdns/scripts/nextdns.mjs logs --search example.com --status blocked
+node ~/.agents/skills/nextdns/scripts/nextdns.mjs summary --if-configured --from=-45m --limit 500
 node ~/.agents/skills/nextdns/scripts/nextdns.mjs denylist
 node ~/.agents/skills/nextdns/scripts/nextdns.mjs block example.com
 node ~/.agents/skills/nextdns/scripts/nextdns.mjs unblock example.com
@@ -39,6 +40,23 @@ When more than one profile is plausible, ask which device/profile to target.
 - Log results include the API pagination cursor. Use `--cursor VALUE` with the
   same filters for the next page. `--device ID` selects one identified device;
   omit it to read the selected profile's activity.
+- `summary` reads the last 45 minutes by default and uses the NextDNS filtered
+  log view, which groups closely repeated queries. Optional `--from`, `--to`,
+  `--limit` and `--device` select the sample. It reads at most two pages within
+  a shared seven-second request budget. `more_rows_available` signals that the
+  API had more records. The report groups commonly related domains by service,
+  counts background infrastructure separately, and includes up to 25 domains
+  for each of the 24 highest-activity devices. Times use the Chicago clock.
+- `active_minutes` counts distinct clock minutes with logged queries.
+  `recent_consecutive_active_minutes` counts consecutive occupied minutes
+  ending at the service's last query. Isolated lookups can be background app
+  refresh. Sustained queries support an inference of device use alongside
+  other activity evidence. DNS cannot establish viewing time, and an empty or
+  incomplete sample cannot establish inactivity.
+- For unattended collection, `summary --if-configured` returns
+  `status: "unconfigured"` without recording a failure while the key file or
+  selected profile is missing. Once configured, API and response failures
+  return a failure exit code and enter the local failure log.
 - An active Denylist entry applies to a domain and every subdomain, on every
   device using that profile. Block only the site the user requested or a domain
   covered by an explicit standing instruction. Setting up access does not
