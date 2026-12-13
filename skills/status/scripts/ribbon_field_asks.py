@@ -216,6 +216,30 @@ MESSAGE_LIMIT = 16000
 SESSION = re.compile(r"[^\x00-\x1f]{1,200}\Z")        # any conversation id Ribbon Field issues; the address quotes it
 
 
+def reopen_conversation(request, thread):
+    request("api/browser/threads/" + thread, {"attention": "now", "quiet": False},
+            headers={"Prefer": "return=minimal"}, read_json=False)
+
+
+def prepare_conversation_queue(request, thread, *, require_clear=True):
+    reopen_conversation(request, thread)
+    session_path = "api/browser/sessions/" + thread
+    detail = request(session_path + "?limit=1", headers={"X-Agent-Coord-History-View": "recent"})
+    rows = detail.get("queuedMessages") if isinstance(detail, dict) else None
+    if not isinstance(rows, list):
+        raise ValueError("Ribbon Field did not return the conversation's queue.")
+    if any(row["state"] == "paused" for row in rows):
+        # Resume affects the entire queue, including failures that need review.
+        def closed(row):
+            return row["state"] == "paused" and row.get("error") == "The thread closed. Reopen it to resume queued messages."
+
+        if all(row["state"] == "queued" or closed(row) for row in rows):
+            request(session_path + "/queue", {"action": "resume"}, read_json=False)
+        elif require_clear:
+            raise ValueError("Review the paused queue in Ribbon Field before sending this message.")
+    return session_path + "/queue"
+
+
 def queue_message(session_id, message, prefix="review-page-message-", *, address=None, opener=None):
     """Queue a user message in one Ribbon Field conversation, delivered when that conversation is idle."""
     import urllib.error
@@ -229,7 +253,6 @@ def queue_message(session_id, message, prefix="review-page-message-", *, address
     address = address or ribbon_field_address()
     opener = opener or urllib.request.urlopen
     thread = urllib.parse.quote(session_id, safe="")
-    session_path = "api/browser/sessions/" + thread
     body = {"message": message, "requestId": prefix + uuid.uuid4().hex}
 
     def request(path, payload=None, *, headers=None, read_json=True):
@@ -242,21 +265,7 @@ def queue_message(session_id, message, prefix="review-page-message-", *, address
     try:
         with opener(urllib.request.Request(address + "api/browser/config"), timeout=5) as response:
             token = json.load(response)["token"]
-        request("api/browser/threads/" + thread, {"attention": "now", "quiet": False},
-                headers={"Prefer": "return=minimal"}, read_json=False)
-        detail = request(session_path + "?limit=1", headers={"X-Agent-Coord-History-View": "recent"})
-        rows = detail.get("queuedMessages") if isinstance(detail, dict) else None
-        if not isinstance(rows, list):
-            raise ValueError("Ribbon Field did not return the conversation's queue.")
-        if any(row["state"] == "paused" for row in rows):
-            # Resume affects the entire queue, including failures that need review.
-            def closed(row):
-                return row["state"] == "paused" and row.get("error") == "The thread closed. Reopen it to resume queued messages."
-
-            if not all(row["state"] == "queued" or closed(row) for row in rows):
-                raise ValueError("Review the paused queue in Ribbon Field before sending this message.")
-            request(session_path + "/queue", {"action": "resume"}, read_json=False)
-        return request(session_path + "/queue", body)
+        return request(prepare_conversation_queue(request, thread), body)
     except urllib.error.HTTPError as error:
         try:
             message = json.load(error).get("error")
@@ -285,31 +294,35 @@ def resolve_ask(ask_id, body, *, snooze=False, address=None, opener=None):
         raise ValueError("Values must be an object keyed by field ID.")
     address = address or ribbon_field_address()
     opener = opener or urllib.request.urlopen
+    ask_path = f"api/browser/asks/{ask_id}"
+
+    def request(path, payload=None, *, headers=None, read_json=True):
+        req = urllib.request.Request(address + path, data=json.dumps(payload).encode() if payload is not None else None,
+                                     headers={"Content-Type": "application/json", "X-Agent-Coord-Token": token, **(headers or {})})
+        with opener(req, timeout=10) as response:
+            if read_json:
+                return json.load(response)
+
     try:
         with opener(urllib.request.Request(address + "api/browser/config"), timeout=5) as response:
             token = json.load(response)["token"]
-        if "values" in body and not snooze:
-            with opener(urllib.request.Request(address + f"api/browser/asks/{ask_id}",
-                        headers={"X-Agent-Coord-Token": token}), timeout=10) as response:
-                ask = json.load(response)
-            thread = urllib.parse.quote(ask["session_id"], safe="")
-            with opener(urllib.request.Request(address + "api/browser/threads/" + thread,
-                        data=json.dumps({"attention": "now", "quiet": False}).encode(), method="POST",
-                        headers={"Content-Type": "application/json", "X-Agent-Coord-Token": token,
-                                 "Prefer": "return=minimal"}), timeout=10):
-                pass
-        request = urllib.request.Request(
-            address + f"api/browser/asks/{ask_id}" + ("/snooze" if snooze else ""), data=json.dumps(body).encode(),
-            method="POST", headers={"Content-Type": "application/json", "X-Agent-Coord-Token": token})
-        with opener(request, timeout=10) as response:
-            return json.load(response)
+        if not snooze and (body.get("resolution") != "dismissed" or "values" in body):
+            ask = request(ask_path)
+            if ask.get("status") == "open":
+                thread = urllib.parse.quote(ask["session_id"], safe="")
+                if ask.get("thread_closed"):
+                    # Ribbon Field delivers ask resolutions through its inbox, independently of the composer queue.
+                    prepare_conversation_queue(request, thread, require_clear=False)
+                elif "values" in body:
+                    reopen_conversation(request, thread)
+        return request(ask_path + ("/snooze" if snooze else ""), body)
     except urllib.error.HTTPError as error:
         try:
             message = json.load(error).get("error")
         except (ValueError, AttributeError):
             message = None
         raise ValueError(message or f"Ribbon Field did not accept this answer (HTTP {error.code}).") from error
-    except (urllib.error.URLError, TimeoutError, ConnectionError, KeyError, ValueError) as error:
+    except (urllib.error.URLError, TimeoutError, ConnectionError, KeyError, json.JSONDecodeError, UnicodeError) as error:
         raise ValueError("Could not reach Ribbon Field on this Mac. Your text is still here; try again.") from error
 
 

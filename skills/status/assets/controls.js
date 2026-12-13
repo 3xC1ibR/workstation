@@ -115,7 +115,6 @@
     else if (item.overdue || dueTime < Date.now()) state = make("span", "Overdue", "flag-attention");
     else if (dueTime - Date.now() <= 7 * 86400e3) state = make("span", "Due " + shortDate(due), "flag-attention");
     else if (item.state === "at_risk") state = make("span", "At risk", "flag-attention");
-    else if (ask && (item.thread_closed || item.stale)) state = make("span", item.thread_closed ? "Thread closed" : "Agent inactive", "tone-quiet");
     const askKind = item.ask_kind || item.kind;
     const kind = ask ? (askKind ? askKind[0].toUpperCase() + askKind.slice(1) : "Request") : DOMAINS[item.domain];
     const minutes = ask ? item.effort_minutes : item.total_minutes;

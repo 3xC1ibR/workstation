@@ -32,7 +32,7 @@ class StructuredAskTests(unittest.TestCase):
             if request.full_url.endswith("config"):
                 result = {"token": "token"}
             elif request.get_method() == "GET":
-                result = {"session_id": "thread a/1"}
+                result = {"session_id": "thread a/1", "status": "open"}
             else:
                 result = {"values": DAILY_VALUES, "status": "resolved"}
             return io.BytesIO(json.dumps(result).encode())

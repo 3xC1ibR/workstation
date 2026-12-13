@@ -495,6 +495,10 @@ assistive technology. Errors preserve unsaved text. Reversible actions offer
 Undo or Reopen. Reduced motion removes transitions; no information depends on
 animation.
 
+Ask and item metadata reflects the work awaiting review and the user's
+response. Replies and approvals remain available when the linked Ribbon Field
+conversation is closed.
+
 Withheld items use the existing Triage sheet and response controls. The queue
 menu offers **Withheld** with a count when items are available. The sheet shows
 the agent's reason and an outlined **Release now** action. A hold ends on release, at

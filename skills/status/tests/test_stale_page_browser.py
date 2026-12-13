@@ -12,6 +12,7 @@ import tempfile
 import threading
 import time
 import unittest
+from unittest.mock import patch
 
 import test_response_browser as fixtures
 
@@ -164,12 +165,16 @@ class StalePageBrowserTests(unittest.TestCase):
     def test_the_cached_shell_is_read_only_when_the_service_cannot_be_reached(self):
         self.visit().close()
         self.deploy("second")
-        self.context.set_offline(True)
-        page = self.context.new_page()
-        page.goto(self.origin + "/")
-        self.assertEqual(self.deployment(page), "first")       # the last shell this device loaded
-        fixtures.expect(page.locator("#review-error")).to_contain_text("Could not reach the Status service")
-        self.context.set_offline(False)
+
+        def disconnect(request):
+            request.close_connection = True
+
+        # Chromium can keep a service worker online while its browser context emulates being offline.
+        with patch.object(self.server.RequestHandlerClass, "do_GET", disconnect):
+            page = self.context.new_page()
+            page.goto(self.origin + "/")
+            self.assertEqual(self.deployment(page), "first")   # the last shell this device loaded
+            fixtures.expect(page.locator("#review-error")).to_contain_text("Could not reach the Status service")
         page.reload()
         self.assertEqual(self.deployment(page), "second")
 

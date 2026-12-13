@@ -163,8 +163,10 @@ class LocalForwardingBrowserTests(unittest.TestCase):
                     if "__Host-agent-coord-device=paired" not in self.headers.get("Cookie", ""):
                         return self.answer(401, {"error": "Pair this browser."})
                     if address.path.startswith("/api/browser/asks/"):
-                        if self.headers.get("X-Agent-Coord-Token") != "csrf-token" or self.headers.get("Origin") != ORIGIN:
+                        if self.headers.get("X-Agent-Coord-Token") != "csrf-token" or (self.command == "POST" and self.headers.get("Origin") != ORIGIN):
                             return self.answer(403, {"error": "Invalid browser authorization."})
+                        if self.command == "GET" and address.path == "/api/browser/asks/7":
+                            return self.answer(200, {"status": "open", **test.ask})
                         payload = json.loads(body)
                         test.resolutions.append(payload)
                         if test.ask_reopen_capability:

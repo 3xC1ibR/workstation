@@ -277,22 +277,31 @@
     void measure({type: "ask_resolution", view: "review", item_kind: "ask", item: String(ask.id), action: "reopened"});
   }
 
-  async function queueMessage(sessionId, body) {
-    if (!sessionId) throw Error("This item has no linked Ribbon Field conversation.");
-    const id = encodeURIComponent(sessionId), session = "/api/browser/sessions/" + id;
-    await ribbonRequest("/api/browser/threads/" + id, {attention: "now", quiet: false}, {Prefer: "return=minimal"});
+  function reopenConversation(id) {
+    return ribbonRequest("/api/browser/threads/" + id, {attention: "now", quiet: false}, {Prefer: "return=minimal"});
+  }
+
+  async function prepareConversationQueue(id, {requireClear = true} = {}) {
+    const session = "/api/browser/sessions/" + id;
+    await reopenConversation(id);
     const detail = await ribbonRequest(session + "?limit=1", undefined, {"X-Agent-Coord-History-View": "recent"});
     const rows = detail?.queuedMessages;
     if (!Array.isArray(rows)) throw Error("Ribbon Field did not return the conversation's queue.");
     if (rows.some(row => row.state === "paused")) {
       // Resume affects every row. Leave failures, uncertain sends and active sends for review.
       const closed = row => row.state === "paused" && row.error === "The thread closed. Reopen it to resume queued messages.";
-      if (!rows.every(row => row.state === "queued" || closed(row))) {
+      if (rows.every(row => row.state === "queued" || closed(row))) {
+        await ribbonRequest(session + "/queue", {action: "resume"});
+      } else if (requireClear) {
         throw Error("Review the paused queue in Ribbon Field before sending this message.");
       }
-      await ribbonRequest(session + "/queue", {action: "resume"});
     }
-    return ribbonRequest(session + "/queue", body);
+    return session + "/queue";
+  }
+
+  async function queueMessage(sessionId, body) {
+    if (!sessionId) throw Error("This item has no linked Ribbon Field conversation.");
+    return ribbonRequest(await prepareConversationQueue(encodeURIComponent(sessionId)), body);
   }
 
   const LINK = /(https?:\/\/[^\s<>"')\]]+)/g;
@@ -426,9 +435,17 @@
         if (local) {
           await request("/api/ask-resolution", {id: ask.id, body: payload, snooze: payload.until !== undefined});
         } else {
-          if (payload.values) await ribbonRequest("/api/browser/threads/" + encodeURIComponent(ask.session_id),
-            {attention: "now", quiet: false}, {Prefer: "return=minimal"});
-          await ribbonRequest(payload.until === undefined ? `/api/browser/asks/${ask.id}` : `/api/browser/asks/${ask.id}/snooze`, payload);
+          const path = `/api/browser/asks/${ask.id}`;
+          if (payload.until === undefined && (payload.resolution !== "dismissed" || payload.values)) {
+            const current = await ribbonRequest(path);
+            if (current.status === "open") {
+              const thread = encodeURIComponent(current.session_id);
+              // Ask resolutions enter the inbox independently of the composer queue.
+              if (current.thread_closed) await prepareConversationQueue(thread, {requireClear: false});
+              else if (payload.values) await reopenConversation(thread);
+            }
+          }
+          await ribbonRequest(payload.until === undefined ? path : path + "/snooze", payload);
         }
         recordReading?.();
         drafts.delete(ask.id);

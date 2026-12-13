@@ -306,6 +306,10 @@ the conversation and enable reply notifications. They read the session queue,
 resume a queue blocked solely by closure, and post the message and its
 `requestId` to `/api/browser/sessions/<conversation>/queue`. A pause requiring
 review is reported before the new message is submitted.
+An answer or approval that resolves an open ask checks the ask's current
+conversation in Ribbon Field first. If closed, Status applies the same thread
+update and resumes a queue paused solely by closure. Ribbon Field then records
+the resolution and sends its message through the conversation's inbox.
 Ribbon Field delivers a queued message when the conversation is idle. The ask
 then shows "Replied" until the agent resolves, replaces or withdraws it; that
 mark is read from the usage log (an `ask_resolution` event with action

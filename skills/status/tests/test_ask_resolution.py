@@ -22,6 +22,8 @@ class RecordingOpener:
             return io.BytesIO(json.dumps({"token": "csrf-token"}).encode())
         if self.failure:
             raise self.failure
+        if request.get_method() == "GET":
+            return io.BytesIO(json.dumps({"id": 7, "status": "open", "session_id": "thread", "stale": True}).encode())
         return io.BytesIO(json.dumps({"id": 7, "status": "resolved"}).encode())
 
 
@@ -30,11 +32,29 @@ class ResolveAskTests(unittest.TestCase):
         opener = RecordingOpener()
         result = resolve_ask(7, {"resolution": "done", "note": "Uploaded"}, address=ADDRESS, opener=opener)
         self.assertEqual(result["status"], "resolved")
-        post = opener.requests[1]
+        self.assertEqual([request.get_method() for request in opener.requests], ["GET", "GET", "POST"])
+        post = opener.requests[-1]
         self.assertEqual(post.full_url, ADDRESS + "api/browser/asks/7")
         self.assertEqual(post.get_method(), "POST")
         self.assertEqual(post.get_header("X-agent-coord-token"), "csrf-token")
         self.assertEqual(json.loads(post.data), {"resolution": "done", "note": "Uploaded"})
+
+    def test_approval_reopens_and_resumes_a_closed_conversation_before_resolving(self):
+        queue = ConversationQueue("approving thread/7", paused=[ConversationQueue.closure], ask={"id": 7})
+        approval = {"resolution": "approved", "note": "Proceed with the release."}
+        result = resolve_ask(7, approval, address=ADDRESS, opener=queue.open)
+        self.assertEqual(result["status"], "resolved")
+        self.assertEqual((queue.attention, queue.quiet), ("now", False))
+        self.assertEqual(queue.operations, ["reopen", "inspect", "resume", "resolve"])
+        self.assertEqual(queue.rows, [{"state": "queued", "error": None}])
+        self.assertEqual(queue.resolutions, [approval])
+        self.assertEqual(queue.messages, [])
+
+    def test_approval_can_reach_the_inbox_without_resuming_an_unrelated_pause(self):
+        queue = ConversationQueue("approving thread", paused=[ConversationQueue.closure, "Delivery needs review."], ask={"id": 7})
+        resolve_ask(7, {"resolution": "approved"}, address=ADDRESS, opener=queue.open)
+        self.assertEqual(queue.operations, ["reopen", "inspect", "resolve"])
+        self.assertEqual([row["state"] for row in queue.rows], ["paused", "paused"])
 
     def test_snooze_uses_snooze_endpoint_and_only_until(self):
         opener = RecordingOpener()
@@ -112,12 +132,13 @@ class ReopenAskTests(unittest.TestCase):
 
 
 class AskReplyTests(unittest.TestCase):
-    ASK = {"id": 7, "session_id": "thread a/1", "title": "Which export format?"}
+    ASK = {"id": 7, "session_id": "thread a/1", "title": "Which export format?", "thread_closed": True, "stale": True}
 
     def test_reply_is_queued_as_a_user_message_in_the_asking_conversation(self):
         queue = ConversationQueue(self.ASK["session_id"], paused=[ConversationQueue.closure])
         reply_to_ask(self.ASK, "  Neither: use Parquet.  ", address=ADDRESS, opener=queue.open)
         self.assertEqual(queue.operations, ["reopen", "inspect", "resume", "enqueue"])
+        self.assertEqual((queue.attention, queue.quiet), ("now", False))
         self.assertEqual(queue.rows, [{"state": "queued", "error": None}])
         body, = queue.messages
         self.assertEqual(body["message"], reply_message(7, "Which export format?", "Neither: use Parquet."))

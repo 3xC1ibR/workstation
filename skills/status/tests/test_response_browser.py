@@ -463,8 +463,8 @@ class ReviewPageBrowserTests(unittest.TestCase):
         row.get_by_role("button", name="Approve", exact=True).click()
         expect(page.locator("#review-notice")).to_contain_text("Approved")
         self.assertEqual(self.resolutions, [(7, {"resolution": "approved", "note": "Only after Tuesday"}, False)])
-        self.assertEqual([(event["type"], event["item"], event["action"]) for event in UsageEvents(self.root).read() if event["type"] == "ask_resolution"],
-                         [("ask_resolution", "7", "approved")])
+        wait_until(page, lambda: [(event["item"], event["action"]) for event in UsageEvents(self.root).read()
+                                 if event["type"] == "ask_resolution"], lambda events: events == [("7", "approved")])
         wait_until(page, lambda: page.request.get(self.origin + "/api/reading/ask/7").json(),
                    lambda reading: reading["dwell_before_decision_ms"] is not None and reading["view_count"] > 0)
         self.assertFalse((self.root / "asks").exists())
@@ -526,6 +526,27 @@ class ReviewPageBrowserTests(unittest.TestCase):
                     row.locator(".ask-toggle").click()
         self.assertEqual(self.resolutions, [])
         self.assertEqual(self.replies, [])
+
+    def test_review_and_report_metadata_show_ask_state_without_thread_lifecycle_labels(self):
+        self.asks[0].update(blocking=False, thread_closed=True, stale=True)
+        self.asks.extend([
+            {**self.asks[0], "id": 8, "title": "Check the totals", "thread_closed": False},
+            {**self.asks[0], "id": 9, "title": "Release the funds", "blocking": True},
+        ])
+        doc = document()
+        report = register(doc, render(doc), workspace="/project", thread_id="thread-a", root=self.root)
+        self.page.route("**/*:8447/**", lambda route: route.abort())
+        for path, parent in (("/?mode=all", "#asks"), (f"/reports/{report}", "#operation-asks")):
+            with self.subTest(path=path):
+                self.page.goto(self.origin + path)
+                for identifier, expected in ((7, "Approval"), (8, "Approval"), (9, "Blocking · Approval")):
+                    row = self.page.locator(f'{parent} [data-key="ask-{identifier}"]')
+                    expect(row.locator(".metadata-tokens")).to_have_text(expected)
+                    expect(row.get_by_text("Thread closed", exact=True)).to_have_count(0)
+                    expect(row.get_by_text("Agent inactive", exact=True)).to_have_count(0)
+                    row.locator(".ask-toggle").click()
+                    expect(row.get_by_role("button", name="Reply without resolving")).to_be_enabled()
+        self.assertEqual(self.failures, [])
 
     def test_reply_keeps_the_ask_open_and_marks_it_replied(self):
         page, row = self.page, self.page.locator("#asks .row")
@@ -1100,8 +1121,8 @@ document.getElementById("copy").onclick = () => navigator.clipboard.writeText("T
         self.page.on("pageerror", lambda error: self.failures.append(str(error)))
         self.other = publish_delivery({"title": "Other delivery", "summary": "Linked from the application."}, workspace="/project", root=self.root)
 
-    def paired_queue(self, session, *, paused=()):
-        queue = ConversationQueue(session, paused=paused)
+    def paired_queue(self, session, *, paused=(), ask=None):
+        queue = ConversationQueue(session, paused=paused, ask=ask)
 
         def respond(route):
             request = route.request
@@ -1141,6 +1162,7 @@ document.getElementById("copy").onclick = () => navigator.clipboard.writeText("T
                                              (f"reports/{report}", "Approve", "Approved", "Approved: Release")]:
             with self.subTest(action=action):
                 queue.attention, queue.quiet = "archived", True
+                queue.rows = [{"state": "paused", "error": ConversationQueue.closure}]
                 page.goto(f"{SHARED}/status/{path}")
                 page.locator(".response-note").fill("Check the audit.")
                 page.get_by_role("button", name=action, exact=True).click()
@@ -1150,8 +1172,9 @@ document.getElementById("copy").onclick = () => navigator.clipboard.writeText("T
                 self.assertIn(words, queue.messages[-1]["message"])
                 self.assertIn("Check the audit.", queue.messages[-1]["message"])
                 self.assertTrue(queue.messages[-1]["requestId"].startswith("review-page-response-"))
-                self.assertFalse(queue.quiet)
-        self.assertEqual(queue.operations, ["reopen", "inspect", "enqueue"] * 3)
+                self.assertEqual((queue.attention, queue.quiet), ("now", False))
+                self.assertEqual(queue.rows, [{"state": "queued", "error": None}])
+        self.assertEqual(queue.operations, ["reopen", "inspect", "enqueue"] + ["reopen", "inspect", "resume", "enqueue"] * 2)
         self.assertTrue(Deliveries(self.root).record(delivery)["response"]["notified_at"])
         self.assertTrue(StatusReports(self.root).operations()["operations"][0]["triage"]["notified_at"])
         self.assertEqual(self.failures, [])
@@ -1161,6 +1184,7 @@ document.getElementById("copy").onclick = () => navigator.clipboard.writeText("T
         queue = self.paired_queue(session, paused=[ConversationQueue.closure])
         queue.reject_first_submission = True
         self.asks.append({"id": 7, "session_id": session, "title": "Which format?", "kind": "decision",
+                          "thread_closed": True, "stale": True,
                           "resolutions": ["answered"], "options": [], "created_at": "2026-11-22T09:00:00Z"})
         page = self.page
         page.goto(SHARED + "/status/?mode=all")
@@ -1175,6 +1199,26 @@ document.getElementById("copy").onclick = () => navigator.clipboard.writeText("T
         self.assertTrue(queue.messages[0]["requestId"].startswith("review-page-reply-"))
         self.assertIn("Use plain text.", queue.messages[0]["message"])
         self.assertFalse(queue.quiet)
+        self.assertEqual(self.failures, [])
+
+    def test_ask_approval_reopens_and_resumes_a_conversation_closed_after_page_load(self):
+        session = "approving thread/7"
+        ask = {"id": 7, "session_id": session, "title": "Release the audit?", "kind": "approval",
+               "thread_closed": False, "resolutions": ["approved"], "created_at": "2026-11-22T09:00:00Z"}
+        queue = self.paired_queue(session, ask=ask)
+        queue.attention, queue.quiet = "now", False
+        self.asks.append(ask)
+        self.page.goto(SHARED + "/status/?mode=all")
+        row = self.page.locator("#asks .row")
+        row.locator(".ask-toggle").click()
+        row.locator(".ask-note").fill("Proceed with the release.")
+        queue.attention, queue.quiet = "archived", True
+        queue.rows = [{"state": "paused", "error": ConversationQueue.closure}]
+        row.get_by_role("button", name="Approve", exact=True).click()
+        expect(self.page.locator("#review-notice")).to_contain_text("Approved")
+        self.assertEqual((queue.attention, queue.quiet), ("now", False))
+        self.assertEqual(queue.operations, ["reopen", "inspect", "resume", "resolve"])
+        self.assertEqual(queue.resolutions, [{"resolution": "approved", "note": "Proceed with the release."}])
         self.assertEqual(self.failures, [])
 
     def test_queue_errors_reach_the_paired_browser_before_submission(self):

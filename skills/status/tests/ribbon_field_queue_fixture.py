@@ -8,13 +8,15 @@ from urllib.parse import quote, urlsplit
 class ConversationQueue:
     closure = "The thread closed. Reopen it to resume queued messages."
 
-    def __init__(self, session_id, *, paused=()):
+    def __init__(self, session_id, *, paused=(), ask=None):
         session = quote(session_id, safe="")
         self.thread_path = "/api/browser/threads/" + session
         self.session_path = "/api/browser/sessions/" + session
         self.rows = [{"state": "paused", "error": reason} for reason in paused]
         self.attention, self.quiet = "archived", True
         self.messages, self.operations = [], []
+        self.ask = {**ask, "session_id": session_id, "status": "open"} if ask else None
+        self.resolutions = []
         self.reject_first_submission = False
         self.attempts = []
 
@@ -23,6 +25,14 @@ class ConversationQueue:
             return 200, {"token": "csrf-token", "askKinds": {}}
         if headers.get("x-agent-coord-token") != "csrf-token":
             return 403, {"error": "Invalid token."}
+        if self.ask and path == f"/api/browser/asks/{self.ask['id']}":
+            if method == "GET":
+                return 200, {**self.ask, "thread_closed": self.attention == "archived"}
+            if method == "POST":
+                self.operations.append("resolve")
+                self.resolutions.append(body)
+                self.ask["status"] = "resolved"
+                return 200, self.ask
         if method == "POST" and path == self.thread_path:
             if headers.get("prefer") != "return=minimal" or body != {"attention": "now", "quiet": False}:
                 return 400, {"error": "Invalid thread update."}
