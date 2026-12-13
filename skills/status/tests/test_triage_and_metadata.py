@@ -311,7 +311,7 @@ class DeliveryTriageAndApiTests(UnifiedTriageWorkspace):
         # Health identifies the build that exposes withholding.
         status, _, body = self.request("/health")
         self.assertEqual(status, 200)
-        self.assertEqual(json.loads(body)["version"], 11)
+        self.assertEqual(json.loads(body)["version"], 12)
 
         # POST /api/operation-triage: close with a reason
         status, _, body = self.request("/api/operation-triage", {"id": rep_id, "action": "absorb", "reason": "noted"})

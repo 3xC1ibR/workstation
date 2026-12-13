@@ -167,6 +167,46 @@ class WithholdingTests(WithholdingFixture):
         self.assertIsNone(self.deliveries.respond(delivery_id, "reopen")["withheld"])
         self.assertEqual(self.holds.record("ask", 71, version=ask_version(self.closed_asks[0]))["state"], "resolved")
 
+    def test_withholding_and_releasing_preserve_all_three_user_snoozes(self):
+        events = []
+        monitor = StatusNotificationMonitor(self.root, "https://status.example", self.reader, lambda *a, **k: events.append(k))
+        monitor.path = self.root / "notification_ledger.json"
+        monitor.scan()
+        deferred_until = (datetime.now(timezone.utc) + timedelta(days=1)).isoformat()
+        operation = self.register(report(decisions=[DECISION]), operation="deferred-operation")
+        delivery_id = self.publish(delivery(), key="deferred-delivery")
+        original_report_response = self.reports.triage(operation, "snooze", snooze_until=deferred_until)["triage"]
+        original_delivery_response = self.deliveries.respond(delivery_id, "snooze", snooze_until=deferred_until)["response"]
+        snoozed = ask(status="snoozed", snoozed_until=deferred_until, question="Approve the budget revision", thread_id="budget")
+        self.closed_asks.append(snoozed)
+        self.reader.invalidate()
+        listing = [{**snoozed, "status": "open", "snoozed": True}]
+        for flag, name in (("--operation", "deferred-operation"), ("--delivery", "deferred-delivery"), ("--ask", 71)):
+            result = self.cli("withhold_item.py", flag, name, "--reason", REASON, ask_listing=listing)
+            self.assertEqual(json.loads(result.stdout)["withheld"]["reason"], REASON)
+        monitor.scan()
+        self.assertEqual(events, [])
+        self.assertEqual(len(json.loads(self.cli("withhold_item.py", "--list", ask_listing=listing).stdout)["withheld"]), 3)
+        self.serve(ask_reader=self.reader)
+        held = self.review()["withheld"]
+        self.assertEqual(held["operations"][0]["triage"], original_report_response)
+        self.assertEqual(held["deliveries"][0]["response"], original_delivery_response)
+        self.assertEqual(held["asks"][0]["snoozed_until"], deferred_until)
+        self.cli("withhold_item.py", "--delivery", "deferred-delivery", "--release", ask_listing=listing)
+        for kind, identifier in (("operation", operation), ("ask", 71)):
+            code, _, payload = self.request("/api/withhold-release", {"kind": kind, "id": identifier})
+            self.assertEqual(code, 200, payload)
+        review = self.review()
+        self.assertEqual(review["withheld"], {"operations": [], "deliveries": [], "asks": []})
+        self.assertEqual((review["operations"][0]["place"], review["operations"][0]["triage"]),
+                         ("not_now", original_report_response))
+        self.assertEqual((review["deliveries"][0]["place"], review["deliveries"][0]["response"]),
+                         ("not_now", original_delivery_response))
+        self.assertEqual(review["asks"]["asks"], [])
+        self.assertEqual(self.closed_asks, [snoozed])
+        monitor.scan()
+        self.assertEqual(events, [])
+
     def test_notifications_wait_for_release_and_expiry_and_do_not_repeat(self):
         now = datetime.now(timezone.utc)
         events = []
@@ -212,6 +252,37 @@ class WithholdingTests(WithholdingFixture):
 
 @unittest.skipUnless(sync_playwright, "Install Playwright and Chromium to run browser tests")
 class WithholdingBrowserTests(WithholdingFixture):
+    def test_not_now_is_collapsed_in_all_and_returns_there_after_release(self):
+        deferred_until = (datetime.now(timezone.utc) + timedelta(days=1)).isoformat()
+        identifier = self.register(report(title="Deferred decision", decisions=[DECISION]))
+        self.reports.triage(identifier, "snooze", snooze_until=deferred_until)
+        self.serve(ask_reader=self.reader)
+        with sync_playwright() as driver, driver.chromium.launch() as browser:
+            page = browser.new_page(viewport={"width": 390, "height": 844}, reduced_motion="reduce")
+            origin = f"http://127.0.0.1:{self.port}"
+            page.goto(origin)
+            card = page.locator("#triage-card-host")
+            expect(card).to_contain_text("Nothing needs a response.")
+            page.goto(origin + "/?mode=all")
+            shelf = page.locator("#not-now details")
+            expect(shelf).to_be_visible()
+            expect(shelf).not_to_have_attribute("open", "")
+            expect(shelf.locator(".rows")).not_to_be_visible()
+            self.holds.withhold("operation", identifier, reason=REASON)
+            page.goto(origin)
+            scope = page.get_by_role("combobox", name="Queue")
+            expect(scope.locator("option[value=withheld]")).to_have_text("Withheld (1)")
+            scope.select_option("withheld")
+            expect(card).to_contain_text("Not now until")
+            expect(card.get_by_role("button", name="Approve", exact=True)).to_be_enabled()
+            card.get_by_role("button", name="Release now", exact=True).click()
+            expect(card).to_contain_text("Nothing is withheld.")
+            page.goto(origin + "/?mode=all")
+            expect(shelf).to_be_visible()
+            expect(shelf.locator(".rows")).not_to_be_visible()
+            shelf.locator("summary").click()
+            expect(shelf.get_by_text("Deferred decision")).to_be_visible()
+
     def test_phone_card_actions(self):
         with sync_playwright() as driver, driver.chromium.launch() as browser:
             self.check_queue(browser, 390)

@@ -39,7 +39,7 @@ sys.path.insert(0, str(DIRECTORY_SKILL / "scripts"))
 from application_notifications import NotificationStore
 from directory_store import default_state_home
 from notification_runtime import install_runtime
-from ribbon_field_asks import AskReader, AskReopenError, queue_message, reopen_ask, reply_to_ask, resolve_ask, ribbon_field_address
+from ribbon_field_asks import AskReader, AskReopenError, queue_message, reopen_ask, reply_to_ask, resolve_ask, reviewable_asks, ribbon_field_address
 from status_store import REPORT_CSP, ResponseConflict, StatusError, StatusReports
 from reading_store import EMPTY as EMPTY_READING, ReadingStore
 from usage_events import INTERACTIVE_OPEN, UsageEvents
@@ -48,7 +48,7 @@ ASSETS = Path(__file__).resolve().parents[1] / "assets"
 SERVICE = "workstation-status"
 LABEL = "com.workstation.status"
 DEFAULT_PORT = 8766
-VERSION = 11
+VERSION = 12
 FEEDBACK_ORIGIN = "https://rs-macbook-pro.tailffa31c.ts.net:8447"
 FEEDBACK_SCRIPT = (f'<script src="{FEEDBACK_ORIGIN}/sdk/feedback.js" data-application="status" defer></script>').encode("utf-8")
 PAGE_CSP = (f"default-src 'none'; script-src 'self' {FEEDBACK_ORIGIN}; style-src 'self' {FEEDBACK_ORIGIN}; connect-src 'self'; img-src data:; "
@@ -481,14 +481,15 @@ def make_server(root, port=DEFAULT_PORT, *, public_url=None, ask_reader=None, as
 
         def related_listing(self, operations, delivered, *, history=False):
             listing = dict(self.with_replies(asks.current()))
-            other = listing.pop("history", [])
             withheld, visible = [], []
-            for ask in listing["asks"]:
+            for ask in reviewable_asks(listing):
                 hold = holds.current("ask", ask["id"], version=ask_version(ask))
                 if hold:
                     withheld.append({**ask, "withheld": hold})
-                else:
+                elif ask.get("status", "open") == "open":
                     visible.append(ask)
+            withheld_ids = {ask["id"] for ask in withheld}
+            other = [ask for ask in listing.pop("history", []) if ask["id"] not in withheld_ids]
             linked = link_asks(visible + (other if history else []) + withheld, operations, delivered, self.addresses())
             boundary = len(linked) - len(withheld)
             listing["asks"], listing["withheld"] = linked[:boundary], linked[boundary:]
@@ -587,7 +588,7 @@ def make_server(root, port=DEFAULT_PORT, *, public_url=None, ask_reader=None, as
                 listing = asks.current()
                 if not listing["available"]:
                     raise OSError("Ribbon Field asks could not be read.")
-                ask = next((entry for entry in listing["asks"] if entry["id"] == identifier), None)
+                ask = next((entry for entry in reviewable_asks(listing) if entry["id"] == identifier), None)
                 if ask is None:
                     raise ResponseConflict("This ask has already moved. Refresh the page.")
                 holds.clear(kind, identifier, version=ask_version(ask))
@@ -973,7 +974,7 @@ def make_server(root, port=DEFAULT_PORT, *, public_url=None, ask_reader=None, as
                 elif path == "/api/ask-reply":
                     if not self.local_forwarding():
                         raise PermissionError("On another device, replies require this browser's Ribbon Field pairing.")
-                    ask = next((entry for entry in asks.current()["asks"] if entry["id"] == body["id"]), None)
+                    ask = next((entry for entry in reviewable_asks(asks.current()) if entry["id"] == body["id"]), None)
                     if ask is None:
                         raise ValueError("This ask is no longer open. Refresh the page.")
                     self.send(200, ask_replier(ask, body["text"]))

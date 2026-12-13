@@ -9,8 +9,8 @@ from pathlib import Path
 from delivery_store import Deliveries, series_identity
 from item_marks import Withholds, ask_version
 from register_status import inbox_directory
-from ribbon_field_asks import read_asks
-from status_store import IDENTIFIER, StatusError, StatusReports, operation_identity
+from ribbon_field_asks import read_asks, reviewable_asks
+from status_store import StatusError, StatusReports, operation_identity
 
 
 def item_receipt(kind, item):
@@ -27,9 +27,9 @@ def change_item(root, kind, name, *, reason=None, until=None, release=False):
         listing = read_asks()
         if not listing["available"]:
             raise StatusError(listing["reason"])
-        item = next((ask for ask in listing["asks"] if ask["id"] == name), None)
+        item = next((ask for ask in reviewable_asks(listing) if ask["id"] == name), None)
         if item is None:
-            raise StatusError("Choose an open Ribbon Field ask.")
+            raise StatusError("Choose an open or snoozed Ribbon Field ask.")
         version = ask_version(item)
         if release:
             holds.clear(kind, name, version=version)
@@ -58,7 +58,7 @@ def change_item(root, kind, name, *, reason=None, until=None, release=False):
     if release:
         holds.clear(kind, identifier, initial=manifest.get("initial_withhold"))
     else:
-        if item["place"] not in {"needs_response", "unread_report", "ongoing"}:
+        if item["place"] not in {"needs_response", "unread_report", "ongoing", "not_now"}:
             raise StatusError("Choose work that is still open for review.")
         holds.withhold(kind, identifier, reason=reason, until=until)
     return item_receipt(kind, reload())
@@ -70,7 +70,7 @@ def list_items(root):
     entries = [item_receipt(kind, item) for kind, items in (
         ("operation", StatusReports(root).operations()["operations"]), ("delivery", Deliveries(root).list()["deliveries"]),
     ) for item in items if item["withheld"]]
-    for ask in listing["asks"]:
+    for ask in reviewable_asks(listing):
         held = holds.current("ask", ask["id"], version=ask_version(ask))
         if held:
             entries.append(item_receipt("ask", {**ask, "withheld": held}))
@@ -82,7 +82,7 @@ def main():
     target = parser.add_mutually_exclusive_group(required=True)
     target.add_argument("--operation", help="Operation key, operation ID, or report ID")
     target.add_argument("--delivery", help="Delivery key, series ID, or delivery ID")
-    target.add_argument("--ask", type=int, help="Open Ribbon Field ask number")
+    target.add_argument("--ask", type=int, help="Open or snoozed Ribbon Field ask number")
     target.add_argument("--list", action="store_true", help="List currently withheld items as JSON")
     parser.add_argument("--reason", help="Short reason shown on the card")
     parser.add_argument("--until", metavar="ISO-8601", help="Automatically release at this time")

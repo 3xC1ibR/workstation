@@ -250,7 +250,7 @@ class StatusReports:
         marks = self.marks.read("operation", identifier)
         place = place_item(kind="operation", asks=ask is not None, response=triage, latest=latest["id"],
                            unread=unread, state=state, withdrawn=bool(withdrawn))
-        withheld = None if withdrawn or dismissed_at or (triage and place in {"closed", "not_now", "with_agent"}) else (
+        withheld = None if withdrawn or dismissed_at or (triage and place in {"closed", "with_agent"}) else (
             self.withholds.current("operation", latest["id"], initial=latest.get("initial_withhold"), now=now))
         asked_since = None
         if place == "needs_response":          # how long this same ask has stood, across the versions that repeat it

@@ -478,13 +478,20 @@
   function holdNotice(item) {
     const notice = make("div", null, "withhold-note");
     const reason = make("p", item.withheld.reason);
-    if (item.withheld.until) {
-      const releaseTime = make("time", moment(item.withheld.until));
-      releaseTime.dateTime = item.withheld.until;
-      releaseTime.title = time(item.withheld.until);
-      const schedule = make("small", "Releases ");
-      schedule.append(releaseTime);
+    function addDate(label, value) {
+      const schedule = make("small", label);
+      if (value) {
+        const date = make("time", moment(value));
+        date.dateTime = value;
+        date.title = time(value);
+        schedule.append(" ", date);
+      }
       reason.append(schedule);
+    }
+    if (item.withheld.until) addDate("Releases", item.withheld.until);
+    if (item.status === "snoozed" || item.place === "not_now") {
+      const until = item.kind === "ask" ? item.snoozed_until : itemResponse(item)?.snooze_until;
+      addDate(until ? "Not now until" : "Not now", until);
     }
     const button = make("button", "Release now", "secondary");
     button.type = "button";
@@ -620,7 +627,7 @@
     const disabled = pending.has(activeKey);
     // Two kinds of sheet. One asks something: approve, reply, not now or close. The other reports finished work:
     // reading it is all it needs, so it offers Next, a reply, and marks for the writers.
-    const asksSomething = active.place === "needs_response";
+    const asksSomething = Boolean(active.asks);
     const card = make("article", null, "triage-card");
     card.dataset.asks = String(asksSomething);
     arrive(card);

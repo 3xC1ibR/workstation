@@ -493,8 +493,10 @@ animation.
 Withheld items use the existing Triage sheet and response controls. The queue
 menu offers **Withheld** with a count when items are available. The sheet shows
 the agent's reason and an outlined **Release now** action. A hold ends on release, at
-its stated time, or when the owner answers or closes the item. Unopened queues
-and review counts concern work already available for attention.
+its stated time, or when the owner answers or closes the item. If the owner
+already chose Not now, the sheet shows that date separately. Release clears
+the hold and keeps the user's date. Unopened queues and review counts concern
+work already available for attention.
 
 ## Report preferences
 

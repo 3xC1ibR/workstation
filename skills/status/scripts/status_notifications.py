@@ -102,13 +102,13 @@ class StatusNotificationMonitor:
         if listing.get("available"):
             for ask in listing["asks"] + listing.get("history", []):
                 identifier = str(ask["id"])
-                open_ask = ask.get("status", "open") == "open"
-                if not open_ask:
+                status = ask.get("status", "open")
+                if status not in ("open", "snoozed"):
                     self.holds.clear("ask", ask["id"], version=ask_version(ask), resolved=True)
                 if identifier in asks:
                     continue
                 hold = self.holds.record("ask", ask["id"], version=ask_version(ask))
-                if open_ask and hold_active(hold, now):
+                if status in ("open", "snoozed") and hold_active(hold, now):
                     continue
                 created = ask.get("created_at")
                 historical = (
@@ -116,7 +116,7 @@ class StatusNotificationMonitor:
                     if isinstance(created, str)
                     else not ledger.get("asks_seeded")
                 )
-                if not first_boot and open_ask and not historical and not (hold and hold.get("state") == "resolved"):
+                if not first_boot and status == "open" and not historical and not (hold and hold.get("state") == "resolved"):
                     self.emit(
                         "Decision requested",
                         ask["title"],

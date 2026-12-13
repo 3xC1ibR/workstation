@@ -373,7 +373,7 @@ class Deliveries:
         place = place_item(kind="delivery", asks=ask is not None, response=response, latest=latest["id"],
                            unread=unread, withdrawn=bool(withdrawn))
         withheld = None
-        if manifest["id"] == latest["id"] and not withdrawn and not (response and place in {"closed", "not_now", "with_agent"}):
+        if manifest["id"] == latest["id"] and not withdrawn and not (response and place in {"closed", "with_agent"}):
             withheld = self.withholds.current("delivery", latest["id"], initial=latest.get("initial_withhold"))
         asked_since = None
         if place == "needs_response":               # how long this same ask has stood, across the versions that repeat it

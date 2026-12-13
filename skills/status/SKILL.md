@@ -54,8 +54,10 @@ python3 scripts/withhold_item.py --ask <ask-id> --release
 python3 scripts/withhold_item.py --list
 ```
 
-`--release` works with all three targets. Ask holds apply in Status. Ribbon
-Field keeps the ask and its normal response workflow.
+`--release` works with all three targets. You can also hold items the owner
+has placed in **Not now**. Releasing the hold preserves his return time.
+Ask holds apply in Status. Ribbon Field keeps the ask and its normal response
+workflow.
 
 Do not write a report to mark a task done, to summarize a conversation, or
 because this skill is installed. Do not publish a delivery for requested work:

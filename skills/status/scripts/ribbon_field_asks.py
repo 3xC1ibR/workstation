@@ -18,7 +18,7 @@ import threading
 import time
 
 FIELDS = ("id", "kind", "blocking", "context", "unblocks", "effort_minutes", "link", "due_at", "session_id",
-          "thread_id", "created_at", "thread_title", "project_label", "cwd", "stale", "overdue", "thread_closed", "options", "resolutions", "fields", "values", "answer", "note", "resolution", "resolved_at")
+          "thread_id", "created_at", "thread_title", "project_label", "cwd", "stale", "overdue", "thread_closed", "options", "resolutions", "fields", "values", "answer", "note", "resolution", "resolved_at", "snoozed_until")
 TITLE_LIMIT = 140
 SENTENCE_END = re.compile(r"(?<=[.?!])\s+")
 
@@ -83,6 +83,12 @@ def read_asks(command=None, timeout=8):
     except (ValueError, KeyError, TypeError, AttributeError):
         return {"available": False, "reason": "Ribbon Field returned an asks listing this page cannot read.", "asks": []}
     return {"available": True, "reason": None, "asks": asks, "history": history}
+
+
+def reviewable_asks(listing):
+    """Asks that are awaiting a response, including ones the owner snoozed."""
+    yield from listing["asks"]
+    yield from (ask for ask in listing.get("history", []) if ask.get("status") == "snoozed")
 
 
 class AskReader:
