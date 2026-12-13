@@ -21,7 +21,12 @@ const CHICAGO_CLOCK = new Intl.DateTimeFormat('en-US', {
 });
 const UNCONFIGURED_NOTE = 'NextDNS API key or default profile is not configured on Walle yet; absence of rows does not establish zero phone or tablet activity.';
 const INTERPRETATION_NOTE = 'Isolated one-minute lookups can reflect background app refresh. Multi-minute query and content-delivery bursts across distinct clock minutes are evidence of active device use. DNS alone cannot establish what the user viewed or how long they viewed it.';
-const INFRASTRUCTURE_DOMAINS = new Set(['icloud.com', 'apple.com', 'mzstatic.com', 'aaplimg.com', 'apple-dns.net', 'nextdns.io']);
+const INFRASTRUCTURE_DOMAINS = new Set([
+  'icloud.com', 'icloud-content.com', 'apple.com', 'cdn-apple.com', 'mzstatic.com', 'aaplimg.com',
+  'apple-dns.net', 'akadns.net', 'akamaiedge.net', 'akamai.net', 'akamaitechnologies.com', 'edgekey.net',
+  'fastly-masque.net', 'app-analytics-services.com', 'app-measurement.com', 'sentry.io', 'singular.net',
+  'doubleclick.net', 'doubleverify.com', 'cloudflareinsights.com', 'nextdns.io',
+]);
 const MULTIPART_SUFFIXES = new Set([
   'co.uk', 'org.uk', 'ac.uk', 'gov.uk', 'com.au', 'net.au', 'org.au', 'co.nz', 'org.nz',
   'co.jp', 'co.in', 'co.za', 'com.br', 'com.cn', 'com.mx', 'com.sg', 'com.tr', 'com.tw',
@@ -210,8 +215,12 @@ function summarizeDomain(row) {
   const domain = root && (host === root || host.endsWith(`.${root}`)) ? root
     : labels.slice(MULTIPART_SUFFIXES.has(suffix) ? -3 : -2).join('.');
   const subdomain = host.slice(0, -domain.length);
-  if (INFRASTRUCTURE_DOMAINS.has(domain) || /(?:^|\.)tail[0-9a-f]+\.ts\.net$/.test(host) ||
+  if (INFRASTRUCTURE_DOMAINS.has(domain) || INFRASTRUCTURE_DOMAINS.has(suffix) ||
+      /(?:^|\.)cdn\.cloudflare\.net$/.test(host) ||
+      /(?:^|\.)tail[0-9a-f]+\.ts\.net$/.test(host) ||
       /\.(?:in-addr|ip6)\.arpa$/.test(host) ||
+      /(?:^|\.)apple\.map\.fastly\.net$/.test(host) ||
+      /(?:^|\.)(?:[a-z0-9-]+-pa|firebaseremoteconfigrealtime|oauthaccountmanager|play)\.googleapis\.com$/.test(host) ||
       /(?:^|\.)(?:ocsp|crl|time|ntp|push|apns|imap|pop3?|smtp)(?:\d+|-[^.]+)?\./.test(subdomain)) {
     return { background: true };
   }
