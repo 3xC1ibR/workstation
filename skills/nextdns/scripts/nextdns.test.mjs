@@ -33,6 +33,13 @@ function summaryCLI(home, fetchSource) {
   });
 }
 
+test('the client can be imported by a standard-input script', () => {
+  const source = `import {run} from ${JSON.stringify(new URL('./nextdns.mjs', import.meta.url).href)}; console.log(typeof run);`;
+  const result = spawnSync(process.execPath, ['--input-type=module', '-'], {input: source, encoding:'utf8'});
+  assert.equal(result.status, 0, result.stderr);
+  assert.equal(result.stdout.trim(), 'function');
+});
+
 test('the installed symbolic-link entrypoint executes the command', async () => {
   const directory = await fs.mkdtemp(path.join(tmpdir(), 'nextdns-verification-'));
   try {

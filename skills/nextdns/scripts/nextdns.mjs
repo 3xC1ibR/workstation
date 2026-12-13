@@ -366,7 +366,7 @@ export async function run(argv, { stateDirectory = STATE_DIRECTORY, fetchImpl = 
   return client.setBlocked(profile, domain, command === 'block', record => appendRecord(stateDirectory, 'changes.jsonl', record));
 }
 
-if (process.argv[1] && import.meta.url === pathToFileURL(await fs.realpath(process.argv[1])).href) {
+if (process.argv[1] && process.argv[1] !== '-' && import.meta.url === pathToFileURL(await fs.realpath(process.argv[1])).href) {
   try {
     const output = await run(process.argv.slice(2));
     const isSummary = output.status === 'ok' && Array.isArray(output.devices);
