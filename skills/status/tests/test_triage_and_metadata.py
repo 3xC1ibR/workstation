@@ -116,12 +116,14 @@ class UnifiedTriageWorkspace(unittest.TestCase):
         return delivery_store.publish(document or make_delivery(), root=self.root, **arguments)
 
     def serve(self):
+        self.sent = []
         server = make_server(
             self.root,
             0,
             ask_reader=AskReader(lambda: {"available": False, "reason": "Offline", "asks": []}),
             ask_resolver=lambda *a, **k: (_ for _ in ()).throw(StatusError("no asks")),
             ask_replier=lambda *a, **k: (_ for _ in ()).throw(StatusError("no asks")),
+            message_sender=lambda session, message: self.sent.append((session, message)) or {"queued": True},   # never the real Ribbon Field
         )
         worker = threading.Thread(target=server.serve_forever, kwargs={"poll_interval": 0.01}, daemon=True)
         worker.start()
@@ -311,7 +313,7 @@ class DeliveryTriageAndApiTests(UnifiedTriageWorkspace):
         # Health identifies the build that exposes withholding.
         status, _, body = self.request("/health")
         self.assertEqual(status, 200)
-        self.assertEqual(json.loads(body)["version"], 12)
+        self.assertEqual(json.loads(body)["version"], 13)
 
         # POST /api/operation-triage: close with a reason
         status, _, body = self.request("/api/operation-triage", {"id": rep_id, "action": "absorb", "reason": "noted"})
@@ -419,9 +421,13 @@ class DeliveryTriageAndApiTests(UnifiedTriageWorkspace):
         self.assertEqual(status, 200)
         self.assertEqual(json.loads(body)["triage"]["type"], "waiting")
 
-        status, _, body = self.request("/api/delivery-response", {"id": dlv_id, "action": "hold", "note": "Resize Langfuse too"})
+        # The delivery has a conversation, so its reply is recorded only with the message that reaches the agent.
+        reply = {"id": dlv_id, "action": "hold", "note": "Resize Langfuse too"}
+        self.assertEqual(self.request("/api/delivery-response", reply)[0], 409)
+        status, _, body = self.request("/api/delivery-response", {**reply, "message": "Reply: Resize Langfuse too"})
         self.assertEqual(status, 200)
         self.assertEqual(json.loads(body)["response"]["type"], "waiting")
+        self.assertEqual(self.sent, [("thread-aws", "Reply: Resize Langfuse too")])
 
         # Publishing v2 wakes both out of waiting back into Open
         rep_v2 = self.register({**op_doc, "generated_at": "2026-12-01T10:00:00Z", "changes": [{"text": "Added D01 benchmark", "direction": "better"}]},

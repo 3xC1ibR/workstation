@@ -313,12 +313,14 @@ class DeliveryTests(Workspace):
 
     def test_responses_over_http_require_the_page_token_and_are_measured(self):
         identifier = self.publish(thread_id="thread-1")
-        self.serve()
-        body = {"id": identifier, "action": "accept", "choice": "recommended_default"}
+        sent = []
+        self.serve(message_sender=lambda session, message: sent.append((session, message)) or {"queued": True})
+        body = {"id": identifier, "action": "accept", "choice": "recommended_default", "message": "Approved."}
         for headers in ({"X-Status-Token": ""}, {"Origin": "https://elsewhere.invalid"}, {"Host": "elsewhere.invalid"}):
             self.assertEqual(self.request("/api/delivery-response", body, headers=headers)[0], 403)
         self.assertEqual(self.request("/api/delivery-response", {"id": identifier, "action": "read"})[0], 200)
         self.assertEqual(json.loads(self.request("/api/delivery-response", body)[2])["status"], "accepted")
+        self.assertEqual(sent, [("thread-1", "Approved.")])
         self.assertEqual(self.request("/api/delivery-response", {**body, "choice": "Invented"})[0], 400)
         self.assertEqual(self.request("/api/delivery-response", {**body, "extra": True})[0], 400)
         self.assertEqual(self.request("/api/events", {"type": "page_open", "view": "review", "narrow": True})[0], 200)

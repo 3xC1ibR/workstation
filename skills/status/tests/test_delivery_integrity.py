@@ -6,6 +6,7 @@ when that failed the card was gone and the agent never heard. These tests pin th
 import http.client
 import json
 from pathlib import Path
+import shutil
 import sys
 import tempfile
 import threading
@@ -127,7 +128,7 @@ class DeliveryIntegrityTests(unittest.TestCase):
                 self.assertTrue(state()["notified_at"])
 
     def test_another_device_without_forwarding_is_refused_and_nothing_is_recorded(self):
-        # Such a device sends through its own Ribbon Field pairing first, then records the response without a message.
+        # Such a device sends through its own Ribbon Field pairing first, then records the response with that request.
         for path, body, state in self.responses():
             with self.subTest(path=path, action=body["action"]):
                 self.assertEqual(self.request(path, body, remote=True, forwarded="100.64.0.99")[0], 403)
@@ -141,6 +142,168 @@ class DeliveryIntegrityTests(unittest.TestCase):
                     body = {"id": identifier, "action": action, "message": "Should not send.", **extra}
                     self.assertEqual(self.request(path, body)[0], 400)
         self.assertEqual(self.sent, [])
+
+    # --- 2026-12-13: a page running earlier code posted Approve without its message, and the service recorded it. ---
+
+    def unsent_responses(self):
+        """Approve and Reply as a page from before 2026-12-10 posted them: the response alone, nothing to send."""
+        cases = []
+        for path, identifier, state in (("/api/operation-triage", self.report, self.report_response),
+                                        ("/api/delivery-response", self.delivery, self.delivery_response)):
+            cases += [(path, {"id": identifier, "action": "accept", "choice": "recommended_default"}, state),
+                      (path, {"id": identifier, "action": "hold", "note": "Wait for the window."}, state)]
+        return cases
+
+    def failures(self):
+        log = self.root / "viewer" / "response-delivery-failures.jsonl"
+        return [json.loads(line) for line in log.read_text(encoding="utf-8").splitlines()] if log.exists() else []
+
+    def test_an_approval_or_reply_without_its_message_is_refused_and_nothing_is_recorded(self):
+        for arrival in ({}, {"remote": True, "forwarded": SELF_IPS[0]}, {"remote": True, "forwarded": "100.64.0.99"}):
+            for path, body, state in self.unsent_responses():
+                with self.subTest(path=path, action=body["action"], **arrival):
+                    status, answer = self.request(path, body, **arrival)
+                    self.assertEqual(status, 409)
+                    self.assertIn("out of date", answer["error"])
+                    self.assertIn("nothing was recorded", answer["error"])
+                    self.assertIn("Reload", answer["error"])
+                    self.assertIsNone(state())
+        self.assertEqual(self.sent, [])
+        # The items are still open, and each refusal is on record without his words.
+        review = self.request("/api/review")[1]
+        self.assertEqual({item["place"] for item in review["operations"] + review["deliveries"]}, {"needs_response"})
+        entries = self.failures()
+        self.assertEqual(len(entries), 12)
+        self.assertEqual({entry["cause"] for entry in entries}, {"outdated_page"})
+        self.assertEqual({entry["conversation"] for entry in entries}, {"publisher"})
+        self.assertEqual({entry["item"] for entry in entries}, {self.report, self.delivery})
+        self.assertEqual({entry["operation"] for entry in entries}, {"accept", "hold"})
+        self.assertEqual({entry["status"] for entry in entries}, {409})
+        self.assertNotIn("Wait for the window.", json.dumps(entries))
+
+    def test_an_item_without_a_conversation_is_recorded_for_the_agents_next_check(self):
+        delivery = publish({**DELIVERY, "title": "Unlinked work"}, workspace="/project", root=self.root)
+        status, record = self.request("/api/delivery-response", {"id": delivery, "action": "accept", "choice": "recommended_default"})
+        self.assertEqual(status, 200)
+        self.assertEqual(record["response"]["type"], "accepted")
+        self.assertIsNone(record["response"].get("notified_at"))
+        self.assertEqual(self.failures(), [])
+
+    def test_close_and_not_now_notify_no_one_and_need_no_message(self):
+        for path, identifier, state in (("/api/operation-triage", self.report, self.report_response),
+                                        ("/api/delivery-response", self.delivery, self.delivery_response)):
+            for body in ({"action": "snooze", "snooze_until": "2026-12-20T09:00:00+00:00"}, {"action": "absorb", "reason": "noted"},
+                         {"action": "dismiss", "reason": "unwanted"}):
+                with self.subTest(path=path, action=body["action"]):
+                    self.assertEqual(self.request(path, {"id": identifier, **body})[0], 200)
+                    self.assertIsNone(state().get("notified_at"))
+                    self.assertEqual(self.request(path, {"id": identifier, "action": "reopen"})[0], 200)
+        self.assertEqual(self.sent, [])
+
+    def test_a_paired_browser_records_the_response_with_its_receipt_in_one_write(self):
+        sent_request = "review-page-response-0f8fad5b-d9cb-469f-a165-70867728950e"
+        for path, body, state in self.unsent_responses():
+            with self.subTest(path=path, action=body["action"]):
+                paired = {**body, "sent_request": sent_request}
+                self.assertEqual(self.request(path, paired, remote=True, forwarded="100.64.0.99")[0], 200)
+                recorded = state()
+                self.assertEqual(recorded["type"], STORED[body["action"]])
+                self.assertTrue(recorded["notified_at"])
+                self.assertEqual(self.request(path, {"id": body["id"], "action": "reopen"}, remote=True, forwarded="100.64.0.99")[0], 200)
+        self.assertEqual(self.sent, [])                     # the browser's own pairing carried them
+
+    def test_a_receipt_claim_is_refused_where_the_service_sends_or_when_it_names_no_request(self):
+        path, body = "/api/delivery-response", {"id": self.delivery, "action": "accept", "choice": "recommended_default"}
+        named = {**body, "sent_request": "review-page-response-0f8fad5b-d9cb-469f-a165-70867728950e"}
+        self.assertEqual(self.request(path, named)[0], 400)                                        # this Mac sends it itself
+        self.assertEqual(self.request(path, named, remote=True, forwarded=SELF_IPS[0])[0], 400)
+        for value in ("", "sent", 7, None, "review-page-response-" + "0" * 36):
+            with self.subTest(value=value):
+                self.assertEqual(self.request(path, {**body, "sent_request": value}, remote=True, forwarded="100.64.0.99")[0], 400)
+        self.assertEqual(self.request(path, {**named, "message": "Approved."}, remote=True, forwarded="100.64.0.99")[0], 400)
+        self.assertIsNone(self.delivery_response())
+
+    def test_a_failed_send_is_logged_without_the_message_or_ribbon_fields_words(self):
+        self.failure = "Review the paused queue in Ribbon Field before sending this message."
+        body = {"id": self.delivery, "action": "accept", "choice": "recommended_default", "note": "Private note.", "message": "Approved secret."}
+        self.assertEqual(self.request("/api/delivery-response", body)[0], 502)
+        self.assertEqual(self.request("/api/delivery-response", body, remote=True, forwarded="100.64.0.99")[0], 403)
+        self.assertEqual(self.request("/api/item-message", {"kind": "delivery", "id": self.delivery, "message": "Question secret."})[0], 400)
+        entries = self.failures()
+        self.assertEqual([(entry["route"], entry["cause"], entry["status"]) for entry in entries],
+                         [("/api/delivery-response", "delivery_failed", 502), ("/api/delivery-response", "not_forwarding", 403),
+                          ("/api/item-message", "delivery_failed", 400)])
+        for entry in entries:
+            self.assertEqual((entry["item_kind"], entry["item"], entry["conversation"]), ("delivery", self.delivery, "publisher"))
+            self.assertRegex(entry["at"], r"^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z$")
+        text = json.dumps(entries)
+        for private in ("secret", "Private note", "paused queue"):
+            self.assertNotIn(private, text)
+        self.assertEqual((self.root / "viewer" / "response-delivery-failures.jsonl").stat().st_mode & 0o777, 0o600)
+
+    def test_the_failure_log_keeps_two_bounded_segments(self):
+        log = self.root / "viewer" / "response-delivery-failures.jsonl"
+        log.parent.mkdir(parents=True, exist_ok=True)
+        log.write_text("x" * (256 * 1024), encoding="utf-8")
+        body = {"id": self.delivery, "action": "accept", "choice": "recommended_default"}
+        self.assertEqual(self.request("/api/delivery-response", body)[0], 409)
+        self.assertEqual(len(self.failures()), 1)
+        self.assertEqual(log.with_suffix(".jsonl.1").stat().st_size, 256 * 1024)
+
+    def strand(self, at):
+        """Write an approval of the delivery with no receipt, as the service did before it refused them."""
+        state = {"read_at": at, "read_version": self.delivery, "discussed_at": None,
+                 "response": {"type": "accepted", "choice": "recommended_default", "note": None, "at": at, "version": self.delivery},
+                 "history": [{"action": "accept", "choice": "recommended_default", "note": None, "at": at, "version": self.delivery}]}
+        directory = self.root / "delivery-state"
+        directory.mkdir(exist_ok=True)
+        (directory / (self.delivery + ".json")).write_text(json.dumps(state), encoding="utf-8")
+
+    def listed(self):
+        return next(entry for entry in self.request("/api/review")[1]["deliveries"] if entry["id"] == self.delivery)
+
+    def test_the_review_list_marks_an_unsent_approval_recorded_since_responses_are_sent_first(self):
+        self.assertIs(self.listed()["response_unsent"], False)
+        self.strand("2026-12-13T08:34:11+00:00")
+        self.assertIs(self.listed()["response_unsent"], True)
+        # Sending it from the page clears the mark.
+        self.assertEqual(self.request("/api/item-message", {"kind": "delivery", "id": self.delivery, "message": "Approved."})[0], 200)
+        self.assertEqual(self.request("/api/response-receipt", {"kind": "delivery", "id": self.delivery})[0], 200)
+        self.assertIs(self.listed()["response_unsent"], False)
+        self.assertEqual(self.sent, [("publisher", "Approved.")])
+
+    def test_an_approval_from_before_responses_were_sent_is_not_marked(self):
+        self.strand("2026-12-08T22:41:22+00:00")
+        self.assertIs(self.listed()["response_unsent"], False)
+
+    def test_the_review_list_names_the_deployed_page_code(self):
+        import status_server
+        first = self.request("/api/review")[1]["assets"]
+        self.assertRegex(first, r"^[0-9a-f]{16}$")
+        self.assertEqual(self.request("/api/review")[1]["assets"], first)
+        assets = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, assets, True)
+        for path in status_server.ASSETS.iterdir():
+            if path.is_file():
+                (assets / path.name).write_bytes(path.read_bytes())
+        # The running service reads the repository's assets; a second one reads the copy, which then changes.
+        original, status_server.ASSETS = status_server.ASSETS, assets
+        self.addCleanup(setattr, status_server, "ASSETS", original)
+        other = make_server(self.root, 0, ask_reader=AskReader(lambda: {"available": True, "reason": None, "asks": []}))
+        worker = threading.Thread(target=other.serve_forever, kwargs={"poll_interval": .01}, daemon=True)
+        worker.start()
+        self.addCleanup(worker.join, 2)
+        self.addCleanup(other.server_close)
+        self.addCleanup(other.shutdown)
+
+        def tag():
+            connection = http.client.HTTPConnection("127.0.0.1", other.server_port, timeout=5)
+            self.addCleanup(connection.close)
+            connection.request("GET", "/api/review", headers={"Host": f"127.0.0.1:{other.server_port}"})
+            return json.loads(connection.getresponse().read())["assets"]
+        self.assertEqual(tag(), first)
+        (assets / "controls.js").write_text((assets / "controls.js").read_text(encoding="utf-8") + "\n// deployed change\n", encoding="utf-8")
+        self.assertNotEqual(tag(), first)
 
     def test_configuration_reports_whether_ribbon_field_answers(self):
         self.assertIs(self.request("/api/config")[1]["ribbon_field_reachable"], True)

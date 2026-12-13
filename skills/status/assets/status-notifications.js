@@ -4,7 +4,8 @@
   const sdk = window.PersonalAppNotifications;
   const hub = document.documentElement.dataset.notificationHub || ( location.protocol === "https:" ? "https://" + location.hostname + ":8447" : "http://127.0.0.1:8768");
   sdk.configure({hub,application:"tailnet:status",serviceWorker:base + "/service-worker.js",categories:["reports","asks"]});
-  navigator.serviceWorker?.register(base + "/service-worker.js").catch(() => {});
+  // The worker and the script it imports are always checked with the service, never taken from the browser's cache.
+  navigator.serviceWorker?.register(base + "/service-worker.js", {updateViaCache: "none"}).catch(() => {});
   const control = document.getElementById("status-notification-panel");
   if (control) {
     document.getElementById("notification-settings").addEventListener("click", () => {

@@ -1,7 +1,7 @@
 "use strict";
 (() => {
   const {make, reviewButton, time, moment, elapsed, shortDate, listTitle, fitTitles, conversationLink, createChevron, createReviewMetadata, reviewAge, inlineText, appendReviewContext, pathTitle,
-         base, request, measure, DOMAINS, RECOMMENDED, closeAction, choicesFor, responseTarget, respondToItem, markItem,
+         base, request, measure, DOMAINS, RECOMMENDED, closeAction, choicesFor, responseTarget, respondToItem, tellAgent, markItem,
          responseStatus, createNotNow, createClose, createResponsePanel} = window.StatusControls;
   const reading = window.StatusReading;
   const element = id => document.getElementById(id);
@@ -149,6 +149,8 @@
     const response = itemResponse(item);
     const given = item.kind === "delivery" && response && response.version !== item.id
       ? ` on version ${item.response_version_number || "an earlier one"}` : "";
+    // An approval or reply the agent was never sent is not shown as settled.
+    if (item.response_unsent) return flag(status.label + given + " · not sent", "flag-attention");
     return flag(status.label + given, status.tone === "positive" ? "outcome-accepted" : status.tone === "dismissed" ? "outcome-dismissed" : "flag-state");
   }
 
@@ -283,6 +285,7 @@
     } else if (item.place === "ongoing") {
       nodes.push(createClose(reason => act(item, closeAction(reason), {reason}), disabled));
     } else if (itemResponse(item)) {
+      if (item.response_unsent) nodes.push(makeActionButton("Send to agent", () => resend(item), "quiet", disabled));
       nodes.push(makeActionButton("Reopen", () => act(item, "reopen"), "quiet", disabled));
     } else nodes.push(save());
     return nodes;
@@ -1164,6 +1167,11 @@
     document.title = (needsQueue.length ? `(${needsQueue.length}) ` : "") + "Status";
   }
 
+  // The tag of the page code the service had when this page loaded. Nothing he has started is interrupted for it.
+  let deployedAssets = null;
+  const undisturbed = () => !pending.size && !window.StatusAsks.editing() && !document.activeElement?.matches?.("textarea, input")
+    && ![...responseStates.values()].some(state => (state.note || "").trim())
+    && !document.querySelector(".triage-snooze[open], .selection-panel:not([hidden])");
   async function load(freshAsks = false) {
     const current = ++revision;
     try {
@@ -1171,6 +1179,9 @@
       window.StatusReviewPrefetch = null;
       const result = (early && await early) || await request("/api/review" + (freshAsks ? "?fresh=asks" : ""));
       if (current !== revision) return;
+      // The service was deployed since this page loaded: load its page code before anything else is sent from here.
+      if (deployedAssets === null) deployedAssets = result.assets || "";
+      else if (result.assets && result.assets !== deployedAssets && undisturbed()) { location.reload(); return; }
       failure("");
       element("review-coverage").hidden = !result.unreadable;
       element("review-coverage").textContent = `${plural(result.unreadable, "record")} could not be read. Everything else remains available.`;
@@ -1253,6 +1264,12 @@
       if (outcome?.told === true) return {message: `${action === "hold" ? "Reply" : words} sent to ${target.agent || "the agent"}.`};
       return {message: words + ".", reverse: () => act(item, "reopen")};
     });
+  }
+
+  // Deliver an approval or reply that was recorded without reaching the agent, and record that it arrived.
+  function resend(item) {
+    const target = responseTarget(item);
+    return change(itemKey(item), () => tellAgent(target, itemResponse(item)), {message: `Sent to ${target.agent || "the agent"}.`});
   }
 
   // Reading is all a report needs. From the card or a row this records the latest version as read.

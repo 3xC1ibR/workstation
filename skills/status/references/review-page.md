@@ -124,6 +124,14 @@ says so: confirm with `lsof -nP -iTCP:8766 -sTCP:LISTEN` that it is
 `status_server.py` for this inbox, stop that specific process, and the login
 service starts by itself. Do not stop unrelated processes.
 
+The page's service worker fetches the page, its scripts and its styles from the
+service on every visit; the service answers an unchanged file with 304. The
+worker's cache is read only when the service cannot be reached, so the first
+visit after a deployment runs the deployed code. `GET /api/review` carries
+`assets`, a tag of the page code as deployed; a review page that loaded under
+another tag reloads once nothing is in progress (no pending response, no
+written note, no open menu).
+
 For development, run `serve --inbox /temporary/inbox --port 0` in a terminal. It
 prints its address and stops with Control-C. Only `install` records the public
 address used in printed links; a development `serve` never changes it. Production and test data must use
@@ -353,7 +361,7 @@ All records live under the inbox directory.
 | `delivery-state/<series>.json` | read time and version, current response, discussion time, history; each response names its version | the user |
 | `document-state/<series or operation>.json` | what an item's interactive document saved: `{state, saved_at, revision, version}` | the page, for the document |
 | `usage/<year-month>.jsonl` | usage events | the service |
-| `viewer/` | service log and the recorded public address | the service |
+| `viewer/` | service log, the recorded public address, and the bounded failure logs `ask-action-failures.jsonl` and `response-delivery-failures.jsonl` | the service |
 
 The version-1 report manifest records title, subject, summary, generation and
 receipt times, origin metadata (with the optional operation key),
@@ -402,14 +410,39 @@ message is sent **before** the response is recorded. Where the service forwards,
 the page posts the response with its `message` to `/api/delivery-response` or
 `/api/operation-triage`; the service sends it and writes the response with
 `notified_at` in the same write, or answers 502 and writes nothing. A paired
-browser on another device queues the message first and records the response and
-its receipt (`POST /api/response-receipt`) only after that. When the message
+browser on another device queues the message first and then posts the response
+with `sent_request`, the identifier of that Ribbon Field request; the service
+writes the response and its receipt in one write. When the message
 cannot be sent, nothing is recorded: the item stays open with his choice and
-note, and the error is shown as an alert. `GET /api/config` reports
+note, and the error is shown as an alert.
+
+The service enforces this, whatever code the page runs. An `accept` or `hold`
+for an item that has a conversation, posted with neither `message` nor
+`sent_request`, is answered 409 (“This page is out of date…”) and nothing is
+written. `absorb`, `dismiss` and `snooze` notify no one and need neither. An
+item without a conversation is recorded for the agent's next check. Every
+refusal and failed send is appended to
+`<inbox>/viewer/response-delivery-failures.jsonl` (two segments of at most
+256 KB): time, route, item, conversation, action, status, and the cause
+`outdated_page`, `delivery_failed` or `not_forwarding`. His words and Ribbon
+Field's reply are never written there. `GET /api/config` reports
 `ribbon_field_reachable`; when the service forwards and Ribbon Field does not
 answer, Approve, Done and Reply are disabled up front with a note saying why,
 while Not now and Close, which notify no one, still work. **Send to agent**
-remains for responses recorded unsent before 2026-12-10. The service
+remains on an item's page for a response recorded unsent. In the list, an
+approval or reply recorded since 2026-12-11 on the latest version, with a
+conversation and no receipt, carries `response_unsent`: its row reads
+“Approved · not sent” and offers **Send to agent**. To list them without the
+page:
+
+```sh
+python3 -B <skill-directory>/scripts/audit_response_delivery.py --format markdown
+```
+
+The audit reads only. It counts recorded approvals and replies by the rule in
+force when each was recorded, names the ones without a receipt, says whether
+the page recorded each, and counts the turns the agent's conversation has
+started since. It exits 1 when any response is stranded. The service
 resolves the conversation from the item; the page cannot choose another.
 Usage events record `item_message` with the action `explain` or `question`.
 

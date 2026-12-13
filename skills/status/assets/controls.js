@@ -424,15 +424,16 @@
       // The service sends it over this Mac's loopback interface and writes the response only if it arrived.
       return {record: await request(responsePath(target.kind), {...fields, message}), told: true};
     }
-    // Another device: send through this browser's Ribbon Field pairing, then record the response and its receipt.
+    // Another device: send through this browser's Ribbon Field pairing, then record the response with its receipt.
     if (connection?.state !== "ready") {
       throw Error(connection?.state === "unpaired"
         ? "This browser isn't paired with Ribbon Field, so this can't reach the agent and nothing was recorded. Pair it from Remote access in Ribbon Field on your Mac, or respond there."
         : "Ribbon Field can't be reached from this page, so this can't reach the agent and nothing was recorded. Respond on your Mac.");
     }
-    await rf.queueMessage(target.session, {message, requestId: "review-page-response-" + crypto.randomUUID()});
-    await request(responsePath(target.kind), fields);
-    return {record: await request("/api/response-receipt", {kind: target.kind, id: target.id}), told: true};
+    const requestId = "review-page-response-" + crypto.randomUUID();
+    await rf.queueMessage(target.session, {message, requestId});
+    // One write records the response with its receipt; the service refuses an Approve or Reply that names neither.
+    return {record: await request(responsePath(target.kind), {...fields, sent_request: requestId}), told: true};
   }
 
   const markItem = (target, marks) => request("/api/item-mark", {kind: target.kind, id: target.id, ...marks});
@@ -452,10 +453,11 @@
     if (item.withdrawn) return {label: "Withdrawn by the agent", tone: "quiet", detail: item.withdrawn.reason || ""};
     if (!response) return null;
     // Only a delivery this page made is claimed. An agent may also have read an unsent response on its own check.
-    const told = response.notified_at ? "Sent to the agent" : null;
-    if (response.type === "accepted") return {label: "Approved", tone: "positive", detail: told || "", told: Boolean(told)};
+    // `response_unsent` marks an Approve or Reply recorded since the service sends first that still has no receipt.
+    const told = response.notified_at ? "Sent to the agent" : item.response_unsent ? "Not sent to the agent" : null;
+    if (response.type === "accepted") return {label: "Approved", tone: "positive", detail: told || "", told: Boolean(response.notified_at)};
     if (response.type === "answered") return {label: "Answered", tone: "positive", detail: told || ""};
-    if (response.type === "waiting") return {label: told ? "With the agent" : "Reply recorded", tone: "quiet", detail: told || "", told: Boolean(told)};
+    if (response.type === "waiting") return {label: response.notified_at ? "With the agent" : "Reply recorded", tone: "quiet", detail: told || "", told: Boolean(response.notified_at)};
     if (response.type === "snoozed") return {label: `Not now until ${shortDate(response.snooze_until)}`, tone: "quiet", detail: ""};
     if (response.type === "later") return {label: "Saved", tone: "quiet", detail: ""};
     const reason = CLOSE_WORDS[response.reason] || (response.type === "dismissed" ? CLOSE_WORDS.unwanted : "");

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import argparse
+from datetime import datetime, timezone
 import gzip
 import hashlib
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -10,6 +11,7 @@ import ipaddress
 import json
 import os
 from pathlib import Path
+import re
 import secrets
 import sqlite3
 import shutil
@@ -48,7 +50,7 @@ ASSETS = Path(__file__).resolve().parents[1] / "assets"
 SERVICE = "workstation-status"
 LABEL = "com.workstation.status"
 DEFAULT_PORT = 8766
-VERSION = 12
+VERSION = 13
 FEEDBACK_ORIGIN = "https://rs-macbook-pro.tailffa31c.ts.net:8447"
 FEEDBACK_SCRIPT = (f'<script src="{FEEDBACK_ORIGIN}/sdk/feedback.js" data-application="status" defer></script>').encode("utf-8")
 PAGE_CSP = (f"default-src 'none'; script-src 'self' {FEEDBACK_ORIGIN}; style-src 'self' {FEEDBACK_ORIGIN}; connect-src 'self'; img-src data:; "
@@ -67,9 +69,9 @@ COMPRESSION_MINIMUM = 1024
 DOCUMENT_HELPER = "/document_bridge.js"            # loaded by sandboxed documents, whose origin is opaque
 POSTS = {"/api/preferences": ({"action", "revision"}, {"id", "fields"}, 24 * 1024),
          "/api/dismiss": ({"id", "dismissed"}, set(), 4096),
-         "/api/operation-triage": ({"id", "action"}, {"choice", "snooze_until", "note", "reason", "message"}, 48 * 1024),
+         "/api/operation-triage": ({"id", "action"}, {"choice", "snooze_until", "note", "reason", "message", "sent_request"}, 48 * 1024),
          "/api/responses": ({"id", "revision", "values"}, set(), 4 * 1024 * 1024),
-         "/api/delivery-response": ({"id", "action"}, {"choice", "note", "snooze_until", "reason", "message"}, 48 * 1024),
+         "/api/delivery-response": ({"id", "action"}, {"choice", "note", "snooze_until", "reason", "message", "sent_request"}, 48 * 1024),
          "/api/response-receipt": ({"kind", "id"}, set(), 4096),
          "/api/item-mark": ({"kind", "id"}, {"rating", "saved", "note"}, 8192),
          "/api/withhold-release": ({"kind", "id"}, set(), 4096),
@@ -102,6 +104,16 @@ class StaticAssets:
         with self.lock:
             self.entries[name] = (signature, content, tag)
         return content, tag
+
+    def version(self, names):
+        """One tag for the page code as deployed now. A page that loaded under another tag is running earlier code."""
+        digest = hashlib.sha256()
+        for name in sorted(names):
+            try:
+                digest.update(f"{name}={self.read(name)[1]};".encode())
+            except OSError:
+                digest.update(f"{name}=;".encode())
+        return digest.hexdigest()[:16]
 
 
 def compress(content):
@@ -252,6 +264,19 @@ class DeliveryFailure(Exception):
     """A response that was to be sent to the agent's conversation could not be; nothing was recorded."""
 
 
+class UnsentResponse(Exception):
+    """An Approve or Reply arrived without the means to reach the agent's conversation; nothing was recorded."""
+
+
+SENT_ACTIONS = frozenset({"accept", "hold"})        # Approve and Reply always go to a linked conversation
+SENT_REQUEST = re.compile(r"review-page-response-[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}")
+# Since commit 300b9bb an Approve or Reply is recorded only once it reached the agent. A later one recorded
+# without notified_at on an item with a conversation broke that rule, and the review list offers to send it.
+SENT_BEFORE_RECORDED_SINCE = datetime(2026, 12, 11, 1, 35, 56, tzinfo=timezone.utc)
+OUTDATED_PAGE = ("This page is out of date, so this was not sent to the agent and nothing was recorded. "
+                 "Reload the page, then respond again.")
+
+
 def check_ribbon_field(opener=urllib.request.urlopen):
     """Read reachability and reopen support from this Mac's Ribbon Field runtime."""
     try:
@@ -314,22 +339,39 @@ def make_server(root, port=DEFAULT_PORT, *, public_url=None, ask_reader=None, as
     tailscale_addresses = TailscaleAddressCache(tailscale_ip_reader, tailscale_ip_ttl, tailscale_ip_clock, background=warm)
     assets = StaticAssets(ASSETS)
     ask_failure_log = root / "viewer" / "ask-action-failures.jsonl"
-    ask_failure_lock = threading.Lock()
+    response_failure_log = root / "viewer" / "response-delivery-failures.jsonl"
+    failure_lock = threading.Lock()
 
-    def record_ask_failure(ask_id, action, status, source):
+    def append_failure(log_path, entry):
         # Keep two bounded segments. Record only diagnostics, never request text, tokens or upstream messages.
-        entry = {"at": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()), "route": "/api/ask-reopen" if action == "reopen" else "/api/ask-resolution",
-                 "ask_id": ask_id, "operation": action, "status": status, "source": source}
         try:
-            with ask_failure_lock:
-                ask_failure_log.parent.mkdir(parents=True, exist_ok=True)
-                if ask_failure_log.exists() and ask_failure_log.stat().st_size >= 256 * 1024:
-                    ask_failure_log.replace(ask_failure_log.with_suffix(".jsonl.1"))
-                descriptor = os.open(ask_failure_log, os.O_CREAT | os.O_APPEND | os.O_WRONLY | os.O_NOFOLLOW, 0o600)
+            with failure_lock:
+                log_path.parent.mkdir(parents=True, exist_ok=True)
+                if log_path.exists() and log_path.stat().st_size >= 256 * 1024:
+                    log_path.replace(log_path.with_suffix(".jsonl.1"))
+                descriptor = os.open(log_path, os.O_CREAT | os.O_APPEND | os.O_WRONLY | os.O_NOFOLLOW, 0o600)
                 with os.fdopen(descriptor, "a", encoding="utf-8") as log:
                     log.write(json.dumps(entry) + "\n")
         except OSError:
-            print(f"Could not write ask action failure log: {entry}", file=sys.stderr, flush=True)
+            print(f"Could not write {log_path.name}: {entry}", file=sys.stderr, flush=True)
+
+    def record_ask_failure(ask_id, action, status, source):
+        append_failure(ask_failure_log, {
+            "at": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()), "route": "/api/ask-reopen" if action == "reopen" else "/api/ask-resolution",
+            "ask_id": ask_id, "operation": action, "status": status, "source": source})
+
+    def record_response_failure(route, kind, body, status, cause, *, conversation, remote, forwarding):
+        """An Approve, Done, Reply or resend that did not reach the agent: which item, why, and how the page arrived.
+
+        Called once the item and its conversation are known, so `body` names a real item. `cause` is
+        `outdated_page` (the request lacked the means to send), `delivery_failed` (Ribbon Field refused or did
+        not answer) or `not_forwarding` (a device the service does not send for). The user's words and Ribbon
+        Field's reply are never written.
+        """
+        append_failure(response_failure_log, {
+            "at": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()), "route": route, "item_kind": kind, "item": body["id"],
+            "conversation": conversation, "operation": body.get("action", "message"), "status": status, "cause": cause,
+            "remote": remote, "local_forwarding": forwarding})
 
     class Handler(BaseHTTPRequestHandler):
         def setup(self):
@@ -552,6 +594,9 @@ def make_server(root, port=DEFAULT_PORT, *, public_url=None, ask_reader=None, as
                 path = "/deliveries/" + item["series"] if "series" in item else "/operations/" + item["id"]
                 item["open_asks"] = [{"id": ask["id"], "title": ask["title"]} for ask in related[path]]
                 item["ask_count"] = len(item["open_asks"]) if listing["available"] else None
+            for kind, entries in (("report", operations["operations"]), ("delivery", delivered["deliveries"])):
+                for item in entries:
+                    item["response_unsent"] = self.unsent(kind, item)
             for delivery in delivered["deliveries"]:
                 # The queue carries counts. The full delivery page carries the plan rows.
                 delivery.pop("plan_diff", None)
@@ -578,7 +623,7 @@ def make_server(root, port=DEFAULT_PORT, *, public_url=None, ask_reader=None, as
             for kind, entries in (("operations", operations["operations"]), ("deliveries", delivered["deliveries"])):
                 active[kind] = [item for item in entries if not item["withheld"]]
                 withheld[kind] = [item for item in entries if item["withheld"]]
-            return {**active, "asks": listing, "withheld": withheld,
+            return {**active, "asks": listing, "withheld": withheld, "assets": assets.version(name[1:] for name in FILES),
                     "unreadable": operations["unreadable"] + delivered["unreadable"], "public_url": self.public_url()}
 
         def release_withheld(self, kind, identifier):
@@ -606,27 +651,76 @@ def make_server(root, port=DEFAULT_PORT, *, public_url=None, ask_reader=None, as
             holds.clear(kind, identifier, initial=manifest.get("initial_withhold"))
 
         def delivery_step(self, kind, body):
-            """For Approve, Done and Reply sent with their message: the step that sends it before the response is written.
+            """The step that puts Approve, Done or Reply in the agent's conversation before the response is written.
 
-            The service sends it over this Mac's loopback interface. A page on another device without local forwarding
-            sends through its own Ribbon Field pairing first and records the response after that succeeds.
+            With `message`, the service sends it over this Mac's loopback interface. With `sent_request`, a page on
+            a device the service does not send for states the Ribbon Field request it queued through its own pairing.
+            Either way the response is written with `notified_at` in the same write, or not at all.
+
+            An Approve or Reply with neither, on an item that has a conversation, is refused: it comes from a page
+            running earlier code, and recording it would close the item with the agent never told. Close and
+            Not now notify no one, and an item without a conversation is recorded for the agent's next check.
             """
-            if "message" not in body:
-                return None
+            route = "/api/delivery-response" if kind == "delivery" else "/api/operation-triage"
+            forwarding = self.local_forwarding()
+
+            def failed(status, cause, conversation):
+                record_response_failure(route, kind, body, status, cause, conversation=conversation,
+                                        remote=self.remote(), forwarding=forwarding)
+
+            if "message" in body and "sent_request" in body:
+                raise ValueError("Send the message or name the Ribbon Field request that carried it, not both.")
+            if "message" not in body and "sent_request" not in body:
+                if body["action"] not in SENT_ACTIONS:
+                    return None
+                try:
+                    conversation = self.conversation(kind, body["id"])
+                except ValueError:
+                    return None
+                failed(409, "outdated_page", conversation)
+                raise UnsentResponse(OUTDATED_PAGE)
             if body["action"] not in {"accept", "hold", "absorb"}:
                 raise ValueError("Only Approve, Done and Reply are sent to the agent.")
-            if not self.local_forwarding():
+            conversation = self.conversation(kind, body["id"])
+            if "sent_request" in body:
+                if forwarding:
+                    raise ValueError("On this address the Status service sends Approve, Done and Reply itself.")
+                if not isinstance(body["sent_request"], str) or not SENT_REQUEST.fullmatch(body["sent_request"]):
+                    raise ValueError("Name the Ribbon Field request that carried this response.")
+                return lambda: None                      # this browser's pairing already queued it
+            if not forwarding:
+                failed(403, "not_forwarding", conversation)
                 raise PermissionError("On another device, Approve, Done and Reply are sent through this browser's Ribbon Field pairing.")
-            conversation, message = self.conversation(kind, body["id"]), body["message"]
+            message = body["message"]
 
             def deliver():
                 try:
                     message_sender(conversation, message)
-                except ValueError as error:
+                except (ValueError, OSError) as error:
+                    failed(502, "delivery_failed", conversation)
+                    if isinstance(error, OSError):
+                        raise DeliveryFailure("Could not reach Ribbon Field on this Mac.") from error
                     raise DeliveryFailure(str(error)) from error
-                except OSError as error:
-                    raise DeliveryFailure("Could not reach Ribbon Field on this Mac.") from error
             return deliver
+
+        def unsent(self, kind, item):
+            """True for a standing Approve or Reply recorded since the service sends first, with a conversation and no receipt.
+
+            `item` is a review-list record. The agent's next version supersedes the response, so only a response
+            on the latest version counts: a message now would name a version the agent has already replaced.
+            """
+            response = item.get("triage") if kind == "report" else item.get("response")
+            if not response or response.get("type") not in ("accepted", "waiting") or response.get("notified_at"):
+                return False
+            if kind == "report":
+                linked, latest = bool(item["origin"].get("thread_id")), item["latest"]
+            else:
+                linked, latest = (item.get("thread") or "").startswith("agentcoord://thread/"), item["version"]
+            try:
+                recent = datetime.fromisoformat(response["at"]) >= SENT_BEFORE_RECORDED_SINCE
+            except (ValueError, TypeError, KeyError):
+                return False
+            return linked and recent and response.get("version") == latest
 
         def conversation(self, kind, identifier):
             """The Ribbon Field conversation of the agent behind an item: an operation's latest publisher, a delivery's thread."""
@@ -657,7 +751,8 @@ def make_server(root, port=DEFAULT_PORT, *, public_url=None, ask_reader=None, as
             # `item` is the operation as the review list gives it, so this page responds with the same controls.
             configuration = {"report": identifier, "operation": operation["id"], "latest": latest,
                              "item": {**{key: value for key, value in operation.items() if key != "versions"},
-                                      "kind": "operation", "version_count": len(operation["versions"])} if latest else None,
+                                      "kind": "operation", "version_count": len(operation["versions"]),
+                                      "response_unsent": self.unsent("report", operation)} if latest else None,
                              "public_url": self.public_url()}
             try:
                 session = self.conversation("report", identifier)
@@ -695,6 +790,7 @@ def make_server(root, port=DEFAULT_PORT, *, public_url=None, ask_reader=None, as
                                           "resolve": lambda target: self.addresses().internal(target, identifier)}), policy
 
         def delivery_page(self, record, *, sheet=False):
+            record["response_unsent"] = self.unsent("delivery", record)
             interactive, embedded = record["interactive"], ""
             if interactive:
                 embedded = review_pages.interactive_section(
@@ -981,7 +1077,13 @@ def make_server(root, port=DEFAULT_PORT, *, public_url=None, ask_reader=None, as
                 elif path == "/api/item-message":
                     if not self.local_forwarding():
                         raise PermissionError("On another device, messages require this browser's Ribbon Field pairing.")
-                    self.send(200, message_sender(self.conversation(body["kind"], body["id"]), body["message"]))
+                    conversation = self.conversation(body["kind"], body["id"])
+                    try:
+                        self.send(200, message_sender(conversation, body["message"]))
+                    except (ValueError, OSError):
+                        record_response_failure(path, body["kind"], body, 400, "delivery_failed", conversation=conversation,
+                                                remote=self.remote(), forwarding=True)
+                        raise
                 elif path == "/api/ask-resolution":
                     if not self.local_forwarding():
                         raise PermissionError("On another device, answers require this browser's Ribbon Field pairing.")
@@ -1060,7 +1162,7 @@ def make_server(root, port=DEFAULT_PORT, *, public_url=None, ask_reader=None, as
                     self.send(200, {"recorded": True, "opened": opened})
             except DeliveryFailure as error:
                 self.send(502, {"error": f"Not sent to the agent, and nothing was recorded: {error}"}, cors=cors)
-            except ResponseConflict as error:
+            except (ResponseConflict, UnsentResponse) as error:
                 self.send(409, {"error": str(error)}, cors=cors)
             except PermissionError as error:
                 self.send(403, {"error": str(error)}, cors=cors)

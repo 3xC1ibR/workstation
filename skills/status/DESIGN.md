@@ -254,10 +254,15 @@ margin column and the two-column Brief and All begin at 1184 px.
     (Approved, With the agent, Not now until a date, Saved, Closed with its
     reason, Withdrawn by the agent), the approved choice and his note in
     full, **Reopen**, and **Send to agent** for an approval or reply
-    recorded unsent before 2026-12-10. Since then Approve, Done and Reply
-    reach the agent before they are recorded: when sending fails nothing is
-    recorded and the panel stays open with his choice and note and an alert;
-    when Ribbon Field is known not to answer they are disabled up front.
+    recorded unsent. Since 2026-12-10 Approve, Done and Reply reach the
+    agent before they are recorded: when sending fails nothing is recorded
+    and the panel stays open with his choice and note and an alert; when
+    Ribbon Field is known not to answer they are disabled up front. An
+    approval or reply recorded since then without its receipt broke that
+    rule: its row in the list reads “Approved · not sent” in the attention
+    colour and carries **Send to agent** beside Reopen, and its outcome says
+    “Not sent to the agent”. Earlier unsent responses keep their plain
+    state word, because nothing was sent then by design.
   - An ask keeps Ribbon Field's resolutions, the first solid; on an ask
     without an answer resolution, once words are written Reply without
     resolving becomes the solid button and the resolutions become outlined.
@@ -503,6 +508,25 @@ work already available for attention.
 Preferences opens from the review header. Active instructions are editable in place. Proposed instructions show the applicable scope and condition, with supporting evidence and counterevidence in one disclosure. Accepting a proposal preserves its evidence. Wide screens place the active list beside proposals. Phones read active instructions first.
 
 ## Decision record
+
+- 2026-12-13: **An approval is recorded only by the service that sends it, and a page never runs earlier code.**
+  On 2026-12-13 six approvals closed with their agents never told. The service
+  worker answered from its cache first, so a device that had last opened the
+  page on 2026-12-08 ran that day's scripts, whose Approve posted the response
+  alone; the service recorded it because the rule of 2026-12-10 was enforced
+  only by the page. The service now refuses an Approve or Reply on an item
+  with a conversation unless the request carries the message to send or names
+  the Ribbon Field request a paired browser queued, and answers that the page
+  is out of date and must be reloaded; nothing is recorded and the card stays
+  open. The worker fetches the page shell from the service and reads its
+  cache only when the service cannot be reached, and replacing a cache-first
+  worker reloads the pages it served. A page left open across a deployment
+  reloads when nothing is in progress. A cache-first shell with a version
+  number to bump was rejected: it depends on every deployment remembering
+  the bump, and the first visit still runs the previous code. Listing every
+  historical unsent approval as “not sent” was rejected: before 2026-12-09
+  nothing was sent by design, and 31 quiet rows would bury the ones that
+  need him.
 
 - 2026-12-12: **Dismissed Ribbon Field asks can return to Triage.** Not now
   keeps its place in the phone action strip and opens the time choices.
