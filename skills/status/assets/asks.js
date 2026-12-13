@@ -136,12 +136,14 @@
 
   // Whether this page sends through the Status service on this Mac or through its own Ribbon Field pairing.
   // Pages redraw on "status:ribbon-field" once it is known, so a response that cannot arrive is never offered.
-  let announcedState = "";
+  // Pairing is the exception: it tells each pairing form ("paired"), and the form replaces its own unavailable
+  // controls where they stand. A page redraw then would rebuild the list around them.
+  let announcedState = "", pairingBusy = false;
   const announce = value => {
     const next = value ? `${value.state}:${value.reachable !== false}:${value.askReopen === true}` : "";
     if (next !== announcedState) {
       announcedState = next;
-      window.dispatchEvent(new CustomEvent("status:ribbon-field"));
+      if (!pairingBusy) window.dispatchEvent(new CustomEvent("status:ribbon-field"));
     }
     return value;
   };
@@ -187,7 +189,7 @@
     if (/iPhone/i.test(platform + " " + agent)) return "Status on iPhone";
     return /Android|Mobile/i.test(agent) ? "Status mobile" : "Status browser";
   }
-  let pairingBusy = false;
+  // paired() runs once this browser is paired. It replaces the controls this form stood in for, and nothing else.
   function createPairingForm(paired) {
     const form = make("form", null, "ribbon-pairing"); form.method = "post";
     form.append(make("p", "To answer here, create a pairing link in Ribbon Field on your Mac, then paste it below."));

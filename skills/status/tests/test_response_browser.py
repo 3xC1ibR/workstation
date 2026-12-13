@@ -31,6 +31,24 @@ from test_responses import document
 from usage_events import UsageEvents
 
 
+def wait_until(page, read, accept, timeout=10_000):
+    """Poll read() from the test until accept(value) holds, then return that value.
+
+    page.wait_for_function does not poll an async predicate: it settles on the first promise, whatever it resolves
+    to. A page with an installed clock also runs no timers of its own. A condition on what the service has stored is
+    therefore polled from here, on real time.
+    """
+    waited = 0
+    while True:
+        value = read()
+        if accept(value):
+            return value
+        if waited >= timeout:
+            raise AssertionError(f"Not reached within {timeout} ms; last read: {value!r}")
+        page.wait_for_timeout(50)
+        waited += 50
+
+
 @unittest.skipUnless(sync_playwright, "Install Playwright and Chromium to run the browser regression")
 class ReviewPageBrowserTests(unittest.TestCase):
     def resolve(self, ask_id, body, *, snooze=False):
@@ -106,13 +124,8 @@ class ReviewPageBrowserTests(unittest.TestCase):
             Object.defineProperty(document, "visibilityState", {configurable: true, value: "hidden"});
             document.dispatchEvent(new Event("visibilitychange"));
         }""")
-        wait_for_reading = """async path => {
-            const reading = await fetch(path).then(response => response.json());
-            return reading.active_dwell_ms >= 4000;
-        }"""
         endpoint = self.origin + f"/api/reading/delivery/{delivery_id}"
-        page.wait_for_function(wait_for_reading, arg=endpoint)
-        before = page.request.get(endpoint).json()
+        before = wait_until(page, lambda: page.request.get(endpoint).json(), lambda reading: reading["active_dwell_ms"] >= 4000)
         self.assertEqual(before["view_count"], 1)
         page.clock.fast_forward(8 * 60 * 60 * 1000)
         self.assertEqual(page.request.get(endpoint).json(), before)
@@ -122,19 +135,16 @@ class ReviewPageBrowserTests(unittest.TestCase):
         }""")
         page.locator(".split-close-btn").click()
         page.get_by_role("button", name="Approve", exact=True).click()
-        page.wait_for_function("""async path => {
-            const reading = await fetch(path).then(response => response.json());
-            return reading.dwell_before_decision_ms !== null;
-        }""", arg=endpoint)
-        decided = page.request.get(endpoint).json()
+        decided = wait_until(page, lambda: page.request.get(endpoint).json(),
+                             lambda reading: reading["dwell_before_decision_ms"] is not None)
         self.assertEqual(decided["view_count"], 1)
         self.assertGreaterEqual(decided["dwell_before_decision_ms"], before["active_dwell_ms"])
         self.assertLess(decided["dwell_before_decision_ms"], 30_000)
         page.goto(self.origin + f"/reports/{report_id}", wait_until="domcontentloaded", timeout=60_000)
         page.clock.fast_forward(65_000)
         endpoint = self.origin + f"/api/reading/report/{report_id}"
-        page.wait_for_function(wait_for_reading, arg=endpoint)
-        self.assertLessEqual(page.request.get(endpoint).json()["active_dwell_ms"], 30_000)
+        reading = wait_until(page, lambda: page.request.get(endpoint).json(), lambda reading: reading["active_dwell_ms"] >= 4000)
+        self.assertLessEqual(reading["active_dwell_ms"], 30_000)
         page.goto(self.origin + "/preferences", wait_until="domcontentloaded", timeout=60_000)
         self.assertEqual(page.request.get(endpoint).json()["active_dwell_ms"], 30_000)
         self.assertEqual(self.failures, [])
@@ -455,10 +465,8 @@ class ReviewPageBrowserTests(unittest.TestCase):
         self.assertEqual(self.resolutions, [(7, {"resolution": "approved", "note": "Only after Tuesday"}, False)])
         self.assertEqual([(event["type"], event["item"], event["action"]) for event in UsageEvents(self.root).read() if event["type"] == "ask_resolution"],
                          [("ask_resolution", "7", "approved")])
-        page.wait_for_function("""async () => {
-            const reading = await fetch("/api/reading/ask/7").then(response => response.json());
-            return reading.dwell_before_decision_ms !== null && reading.view_count > 0;
-        }""")
+        wait_until(page, lambda: page.request.get(self.origin + "/api/reading/ask/7").json(),
+                   lambda reading: reading["dwell_before_decision_ms"] is not None and reading["view_count"] > 0)
         self.assertFalse((self.root / "asks").exists())
         self.fits()
         self.assertEqual(self.failures, [])
@@ -1274,7 +1282,7 @@ class ReportPageBrowserTests(unittest.TestCase):
         temporary = tempfile.TemporaryDirectory()
         self.addCleanup(temporary.cleanup)
         self.root = Path(temporary.name)
-        self.server = make_server(self.root / "inbox", 0)
+        self.server = make_server(self.root / "inbox", 0, ask_reader=AskReader(lambda: {"available": False, "reason": "Tests do not read Ribbon Field.", "asks": []}))
         worker = threading.Thread(target=self.server.serve_forever, kwargs={"poll_interval": .01}, daemon=True)
         worker.start()
         self.addCleanup(worker.join, 2)

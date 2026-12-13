@@ -72,10 +72,8 @@ class TriageAskInspectorBrowserTests(unittest.TestCase):
         form_box = card.locator(".ask-response").bounding_box()
         self.assertLess(link_box["y"] + link_box["height"], form_box["y"] + 1)
         # Opening the report from the ask is the report being read.
-        page.wait_for_function(f"""async () => {{
-            const review = await fetch("{self.origin}/api/review").then(response => response.json());
-            return review.operations.some(operation => operation.latest === "{self.report}" && operation.unread === false);
-        }}""")
+        browser_tests.wait_until(page, lambda: page.request.get(self.origin + "/api/review").json(), lambda review: any(
+            operation["latest"] == self.report and operation["unread"] is False for operation in review["operations"]))
 
         page.keyboard.press("Escape")
         expect(pane).to_be_hidden()

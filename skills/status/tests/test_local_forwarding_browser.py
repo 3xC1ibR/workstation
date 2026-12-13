@@ -437,13 +437,49 @@ class LocalForwardingBrowserTests(unittest.TestCase):
             document.body.append(draft);
         }""")
         fixtures.expect(self.page.locator("#asks .ribbon-pairing")).to_have_count(2)
+        row.evaluate("row => { row.dataset.preserved = 'yes'; }")
         row.get_by_label("Pairing link or token").fill("#pair=valid-pairing-token")
         # Duplicate submits must not redeem a single-use link twice.
         row.locator("form").evaluate("form => { form.requestSubmit(); form.requestSubmit(); }")
         fixtures.expect(self.page.locator(".ribbon-pairing")).to_have_count(0)
         fixtures.expect(self.page.locator('[data-key="ask-8"] .ask-response')).to_be_visible()
+        fixtures.expect(row.locator(".ask-response")).to_be_visible()
+        # Only the unavailable controls are replaced: the list is not rebuilt around them.
+        fixtures.expect(row).to_have_attribute("data-preserved", "yes")
         fixtures.expect(self.page.locator("#unrelated-draft")).to_have_value("Keep this report draft")
         self.assertEqual(len(self.pairings), 1)
+        self.assertEqual(self.failures, [])
+
+    def test_pairing_from_a_report_card_enables_its_response_in_place_and_keeps_the_note(self):
+        self.forwarded_for = ("100.64.0.99",)
+        # The link field is left by the pointer on one pass and submitted from the keyboard on the other.
+        for keyboard in (False, True):
+            with self.subTest(keyboard=keyboard):
+                self.context.clear_cookies()
+                self.pairings.clear()
+                self.page.goto(ORIGIN + "/status/?mode=triage")
+                self.page.locator('.triage-rail-item:not([data-key="ask-7"]) .triage-rail-btn').evaluate("button => button.click()")
+                card = self.page.locator("#triage-card-host .triage-card")
+                form = card.locator(".triage-action-panel .ribbon-pairing")
+                fixtures.expect(form).to_be_visible()
+                approve, reply = (card.get_by_role("button", name=name, exact=True) for name in ("Approve", "Reply"))
+                fixtures.expect(approve).to_be_disabled()
+                fixtures.expect(reply).to_be_disabled()
+                card.locator(".response-note").fill("Release after the second check.")
+                card.evaluate("card => { card.dataset.preserved = 'yes'; }")
+                link = form.get_by_label("Pairing link or token")
+                link.fill(ORIGIN + "/pair#pair=valid-pairing-token")
+                if keyboard:
+                    link.press("Enter")
+                else:
+                    form.get_by_role("button", name="Pair this browser").click()
+                fixtures.expect(self.page.locator(".ribbon-pairing")).to_have_count(0)
+                fixtures.expect(approve).to_be_enabled()
+                fixtures.expect(reply).to_be_enabled()
+                fixtures.expect(card).to_have_attribute("data-preserved", "yes")
+                fixtures.expect(card.locator(".response-note")).to_have_value("Release after the second check.")
+                self.assertEqual(len(self.pairings), 1)
+        self.assertEqual(self.forwarded, [])
         self.assertEqual(self.failures, [])
 
     def test_pairing_transport_errors_and_incomplete_success_keep_the_form(self):

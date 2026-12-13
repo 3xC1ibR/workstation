@@ -251,6 +251,7 @@ class TriagePositionBrowserTests(unittest.TestCase):
         requests = []
         self.page.route("**/api/delivery-response", lambda route: requests.append(route))
         self.close()
+        browser_tests.wait_until(self.page, lambda: len(requests), lambda held: held >= 1)
         self.assertEqual(len(requests), 1)
         route = requests.pop()
         response = route.fetch()

@@ -10,6 +10,7 @@ import unittest
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts"))
 from register_status import register
+from ribbon_field_asks import AskReader
 from status_store import StatusReports, StatusError
 from status_server import FEEDBACK_ORIGIN, FEEDBACK_SCRIPT, make_server
 
@@ -92,7 +93,9 @@ class StatusServerTests(unittest.TestCase):
         self.addCleanup(temporary.cleanup)
         self.root = Path(temporary.name)
         self.identifier = publish(self.root)
-        self.server = make_server(self.root, 0)
+        # Never the Ribbon Field running on this machine: its listing takes seconds when the machine is busy.
+        self.server = make_server(self.root, 0, ask_reader=AskReader(
+            lambda: {"available": False, "reason": "Tests do not read Ribbon Field.", "asks": []}))
         worker = threading.Thread(target=self.server.serve_forever, kwargs={"poll_interval": .01}, daemon=True)
         worker.start()
         self.addCleanup(worker.join, 2)

@@ -597,10 +597,10 @@
     const rf = window.StatusAsks?.ribbonField;
     const rfState = rf?.state;
     const unreachable = Boolean(target.session && rf?.unreachable);
-    const unpaired = Boolean(target.session && rfState === "unpaired");
+    let unpaired = Boolean(target.session && rfState === "unpaired");
     const elsewhere = Boolean(target.session && rfState === "elsewhere");
-    const blocked = unreachable || unpaired || elsewhere;
     const sync = () => {
+      const blocked = unreachable || unpaired || elsewhere;
       if (approve) approve.disabled = disabled || blocked || (choices.length > 0 && !state.chosen);
       if (reply) reply.disabled = disabled || blocked;            // with nothing written, Reply moves to the field
     };
@@ -632,7 +632,9 @@
       notice.setAttribute("role", "status");
       panel.append(notice);
     } else if (unpaired && rf?.createPairingForm) {
-      panel.append(rf.createPairingForm(() => window.dispatchEvent(new CustomEvent("status:ribbon-field"))));
+      // Pairing enables Approve, Done and Reply where they stand. The note, the choice and the sheet stay as they are.
+      const pairing = rf.createPairingForm(() => { unpaired = false; pairing.remove(); sync(); });
+      panel.append(pairing);
     } else if (elsewhere) {
       const words = choices.length ? "Approve and Reply" : needs.length ? "Done and Reply" : "Reply";
       const notice = make("p", `Ribbon Field can't be reached from this address, so ${words} are unavailable here.${asks ? " Not now and Close still work." : ""}`, "failure");

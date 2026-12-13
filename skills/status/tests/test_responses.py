@@ -13,6 +13,7 @@ SCRIPTS = Path(__file__).resolve().parents[1] / "scripts"
 sys.path.insert(0, str(SCRIPTS))
 from build_status import render, validate
 from register_status import register
+from ribbon_field_asks import AskReader
 from status_server import make_server
 from status_store import ResponseConflict, StatusError, StatusReports
 from response_access import response_key
@@ -121,7 +122,7 @@ class ResponseTests(unittest.TestCase):
         self.assertEqual(snapshot.count("</script>"), 1)
 
     def test_http_save_requires_origin_token_and_revision(self):
-        server = make_server(self.root, 0)
+        server = make_server(self.root, 0, ask_reader=AskReader(lambda: {"available": False, "reason": "Tests do not read Ribbon Field.", "asks": []}))
         worker = threading.Thread(target=server.serve_forever, kwargs={"poll_interval": .01}, daemon=True)
         worker.start()
         self.addCleanup(worker.join, 2)
@@ -172,7 +173,7 @@ class ResponseTests(unittest.TestCase):
         self.reports.save_responses(self.identifier, {"proceed": False}, 0)
         original = self.root / "reports" / self.identifier / "report.html"
         original.write_text('<script>window.compromised=true</script>')
-        server = make_server(self.root, 0)
+        server = make_server(self.root, 0, ask_reader=AskReader(lambda: {"available": False, "reason": "Tests do not read Ribbon Field.", "asks": []}))
         worker = threading.Thread(target=server.serve_forever, kwargs={"poll_interval": .01}, daemon=True)
         worker.start()
         self.addCleanup(worker.join, 2)
