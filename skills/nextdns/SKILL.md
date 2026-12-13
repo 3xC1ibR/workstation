@@ -66,6 +66,11 @@ When more than one profile is plausible, ask which device/profile to target.
   conflict with the user instead of silently removing an Allowlist entry.
 - `unblock` disables the selected Denylist entry; other filtering rules can
   still block the site. It does not add an Allowlist override.
+- Verify enforcement through the selected profile's DNS endpoint and fresh
+  query logs. With Block Page enabled, a blocked lookup can return a CNAME to
+  `blockpage.nextdns.io` and a nonzero IP address. Do not require NXDOMAIN or
+  `0.0.0.0` as the only evidence of blocking. A temporary test must restore its
+  original Denylist state, including removing a test entry that was absent.
 - Preserve the existing iPhone network exclusion for the user's Tailscale
   domain. This integration does not need phone DNS or tailnet DNS changes.
 - Preserve logging and retention preferences. If logs are disabled, report
