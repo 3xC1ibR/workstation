@@ -3,7 +3,20 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import { tmpdir } from 'node:os';
+import { fileURLToPath } from 'node:url';
+import { spawnSync } from 'node:child_process';
 import { NextDNS, normalizeDomain, run, appendRecord } from './nextdns.mjs';
+
+test('the installed symbolic-link entrypoint executes the command', async () => {
+  const directory = await fs.mkdtemp(path.join(tmpdir(), 'nextdns-verification-'));
+  try {
+    const entrypoint = path.join(directory, 'nextdns.mjs');
+    await fs.symlink(fileURLToPath(new URL('./nextdns.mjs', import.meta.url)), entrypoint);
+    const result = spawnSync(process.execPath, [entrypoint, '--help'], { encoding: 'utf8' });
+    assert.equal(result.status, 0);
+    assert.match(JSON.parse(result.stdout).usage, /block DOMAIN/);
+  } finally { await fs.rm(directory, { recursive: true, force: true }); }
+});
 
 function server(initial = []) {
   let denylist = structuredClone(initial);

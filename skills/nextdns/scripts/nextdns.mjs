@@ -189,7 +189,7 @@ export async function run(argv, { stateDirectory = STATE_DIRECTORY, fetchImpl = 
   return client.setBlocked(profile, domain, command === 'block', record => appendRecord(stateDirectory, 'changes.jsonl', record));
 }
 
-if (process.argv[1] && import.meta.url === pathToFileURL(path.resolve(process.argv[1])).href) {
+if (process.argv[1] && import.meta.url === pathToFileURL(await fs.realpath(process.argv[1])).href) {
   try { console.log(JSON.stringify(await run(process.argv.slice(2)), null, 2)); }
   catch (error) {
     const record = { surface: 'nextdns-cli', operation: process.argv[2] ?? 'startup', message: error.message, ...error.context };
