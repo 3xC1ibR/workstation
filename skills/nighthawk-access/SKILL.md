@@ -9,13 +9,14 @@ Use the same command from any agent shell on Walle.
 
 ```sh
 ctl="$HOME/.agents/skills/nighthawk-access/scripts/nighthawk-access"
+"$ctl" summary --if-configured
 "$ctl" status ipad
 "$ctl" identify fone
 "$ctl" pause ipad --minutes 10
 "$ctl" restore ipad
 ```
 
-Run the command for the requested operation. `status` reads the router's complete access list, including offline devices. `identify` also checks whether the registered Tailscale peer answers at the device's current home Wi-Fi address. A successful match saves the household identity locally. An offline saved entry can identify the last known home-network address even when a live match is unavailable.
+Run the command for the requested operation. `summary --if-configured` reads the router access table once and prints both registered devices' home Wi-Fi connection and rule status in Chicago time without MAC or IP addresses (or `status: "unconfigured"` before registration). `status` reads the router's complete access list for one device, including offline devices. `identify` also checks whether the registered Tailscale peer answers at the device's current home Wi-Fi address. A successful match saves the household identity locally. An offline saved entry can identify the last known home-network address even when a live match is unavailable.
 
 Use `pause` for a named device and finite duration covered by the user's request or standing policy. A standing policy can delegate the timing decision to the agent. Installation alone grants no standing policy. A pause covers the device's home router connection. The iPhone can use cellular. For blocking an individual domain, use the NextDNS skill when the device uses that profile.
 

@@ -57,7 +57,7 @@ def parse_policy(text, mac):
                 connected=connected_now, name=name, ip=ip)
 
 
-def read_policy(mac):
+def read_access_table():
     cookies = SimpleCookie()
     authorization = None
 
@@ -96,7 +96,11 @@ def read_policy(mac):
     if "accesscontrol_show.htm" not in page.lower():
         raise AccessError("access-list-view-unavailable")
     time.sleep(6)
-    return parse_policy(get("/AccessControl_show.htm", "/access_control.htm"), mac)
+    return get("/AccessControl_show.htm", "/access_control.htm")
+
+
+def read_policy(mac):
+    return parse_policy(read_access_table(), mac)
 
 
 def change_rule(device, rule):

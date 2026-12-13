@@ -118,5 +118,32 @@ class PauseTests(unittest.TestCase):
             access.recover()
 
 
+    def test_summary_reads_both_devices_once_without_exposing_addresses(self):
+        ipad_mac = "02:00:00:00:00:02"
+        access.save(access.DEVICES, {
+            "ipad": {"mac": ipad_mac, "name": "IPAD", "peer": "ipad-peer", "verified": True},
+            "fone": DEVICE,
+        })
+        html = table(
+            connected=f'var access_control_device0="Allowed*192.0.2.10*{ADDRESS}*x";var access_control_device_name0="TEST";',
+            offline=f'var allowed_no_connect0="IPAD {ipad_mac} Wireless";',
+            connected_count=1,
+            offline_count=1,
+        )
+        with mock.patch.object(access, "read_access_table", return_value=html) as fetch:
+            report = access.summary(if_configured=True)
+        fetch.assert_called_once()
+        self.assertEqual("ok", report["status"])
+        self.assertEqual({"connected": True, "rule": "Allowed", "home_identity_verified": True}, report["devices"]["fone"])
+        self.assertEqual({"connected": False, "rule": "Allowed", "home_identity_verified": True}, report["devices"]["ipad"])
+        serialized = json.dumps(report)
+        self.assertNotIn(ADDRESS, serialized)
+        self.assertNotIn("192.0.2.10", serialized)
+
+    def test_summary_if_configured_returns_unconfigured_when_missing(self):
+        access.DEVICES.unlink()
+        self.assertEqual({"status": "unconfigured"}, access.summary(if_configured=True))
+
+
 if __name__ == "__main__":
     unittest.main()

@@ -11,7 +11,9 @@ import sys
 import time
 from pathlib import Path
 
-from router_access import AccessError, INFRASTRUCTURE, MAC, SESSION_LOCK, SHARED_STATE, change_rule, lock, read_policy, save
+from zoneinfo import ZoneInfo
+
+from router_access import AccessError, INFRASTRUCTURE, MAC, SESSION_LOCK, SHARED_STATE, change_rule, lock, parse_policy, read_access_table, read_policy, save
 
 STATE = Path.home() / ".local/state/nighthawk-access"
 PENDING = STATE / "pending"
@@ -180,6 +182,41 @@ def recover():
         time.sleep(2)
 
 
+def summary(if_configured=False):
+    if not DEVICES.is_file():
+        if if_configured:
+            return {"status": "unconfigured"}
+        raise AccessError("unconfigured-device-registrations")
+    registered = read_json(DEVICES)
+    entries = {alias: device_for(alias) for alias in ALIASES if alias in registered}
+    if not entries:
+        if if_configured:
+            return {"status": "unconfigured"}
+        raise AccessError("unconfigured-device-registrations")
+    table_html = read_access_table()
+    devices = {}
+    master_enabled = None
+    for alias, entry in entries.items():
+        policy = parse_policy(table_html, entry["mac"])
+        master_enabled = policy["enabled"]
+        devices[alias] = {
+            "connected": policy["connected"],
+            "rule": policy["rule"],
+            "home_identity_verified": bool(entry.get("verified")),
+        }
+    return {
+        "status": "ok",
+        "sampled_ct": dt.datetime.now(ZoneInfo("America/Chicago")).strftime("%Y-%m-%d %H:%M:%S CT"),
+        "access_control_enabled": master_enabled,
+        "devices": devices,
+        "interpretation_note": (
+            "Home Wi-Fi router attachment only ('fone' is the user's iPhone; 'ipad' is the user's iPad). "
+            "Connected means associated with home Wi-Fi, not actively in hand; disconnected on 'fone' can mean "
+            "away from home or Wi-Fi turned off while on cellular."
+        ),
+    }
+
+
 def main():
     os.umask(0o077)
     parser = argparse.ArgumentParser(description=__doc__)
@@ -189,6 +226,8 @@ def main():
         cmd.add_argument("device", choices=ALIASES)
         if action == "pause":
             cmd.add_argument("--minutes", type=int, required=True)
+    summary_cmd = commands.add_parser("summary")
+    summary_cmd.add_argument("--if-configured", action="store_true")
     commands.add_parser("install-recovery")
     commands.add_parser("recover", help="launchd recovery worker")
     args = parser.parse_args()
@@ -197,10 +236,13 @@ def main():
         if args.action == "recover":
             recover()
             return 0
-        with lock(SESSION_LOCK, timeout=180):
+        lock_timeout = 15 if args.action == "summary" else 180
+        with lock(SESSION_LOCK, timeout=lock_timeout):
             if args.action == "install-recovery":
                 install_recovery()
                 result = {"recovery_job_loaded": True}
+            elif args.action == "summary":
+                result = summary(if_configured=args.if_configured)
             elif args.action == "pause":
                 result = pause(alias, args.minutes)
             elif args.action == "restore":
