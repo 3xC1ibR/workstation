@@ -1,6 +1,6 @@
 # /// script
 # requires-python = ">=3.12,<3.13"
-# dependencies = ["pychromecast==14.1.1"]
+# dependencies = ["pychromecast==14.1.1", "numpy==2.5.5", "pillow==13.0.0", "aggdraw==1.5.0"]
 # ///
 
 """Cast media to an explicitly selected Chromecast and verify receiver playback."""
@@ -34,6 +34,10 @@ DEFAULT_MEDIA_RECEIVER = "CC1AD845"
 
 class CastError(Exception):
     """An operational error that is safe to display without source credentials."""
+
+
+class ReceiverBusy(CastError):
+    """The receiver or its managed sender is already in use."""
 
 
 def timestamp():
@@ -74,7 +78,7 @@ def operation_lock(directory, name):
         try:
             fcntl.flock(handle, fcntl.LOCK_EX | fcntl.LOCK_NB)
         except BlockingIOError:
-            raise CastError("A sender is already active for this receiver; check status or stop it first.") from None
+            raise ReceiverBusy("A sender is already active for this receiver; check status or stop it first.") from None
         try:
             yield
         finally:
@@ -157,7 +161,7 @@ def request_media(device, command):
     # The high-level controller can launch its supporting app when a namespace
     # disappears. Read and stop operations must never relaunch after a takeover.
     device.media_controller.send_message_nocheck(
-        command, callback_function=received, inc_session_id=command["type"] == "STOP",
+        command, callback_function=received, inc_session_id=command["type"] != "GET_STATUS",
     )
     if not event.wait(8) or not response.get("success"):
         raise CastError("The Chromecast did not confirm the media request.")
@@ -173,6 +177,14 @@ def fresh_media(device):
     if device.status.app_id != DEFAULT_MEDIA_RECEIVER:
         return None
     return request_media(device, {"type": "GET_STATUS"})
+
+
+def receiver_idle(device, media):
+    if device.status.app_id in (None, "", "E8C28D3C"):
+        return True
+    return device.status.app_id == DEFAULT_MEDIA_RECEIVER and (
+        not media or media.get("playerState") == "IDLE"
+    )
 
 
 def stop_media(device, media):
@@ -342,6 +354,54 @@ def save_receipt(directory, info, receipt, state, **fields):
     save_json(directory, f"playback-{info.uuid}.json", receipt)
 
 
+def capture_message_sound(device, volume):
+    if device.status.volume_level is None or device.status.volume_muted is None:
+        raise CastError("The Chromecast did not report its sound settings; message sound was left alone.")
+    return {"volume": device.status.volume_level, "muted": device.status.volume_muted,
+            "applied_volume": volume, "volume_applied": False, "mute_applied": False,
+            "viewer_adjusted": False}
+
+
+def apply_message_sound(device, volume, original=None):
+    original = capture_message_sound(device, volume) if original is None else original
+    device.set_volume(volume)
+    original["volume_applied"] = True
+    device.set_volume_muted(False)
+    original["mute_applied"] = True
+    return original
+
+
+class MessageSoundObserver:
+    def __init__(self, original):
+        self.original = original
+
+    def new_cast_status(self, status):
+        if status.volume_level is not None and (
+            abs(status.volume_level - self.original["applied_volume"]) >= 0.005
+            or status.volume_muted is not False
+        ):
+            self.original["viewer_adjusted"] = True
+
+
+def restore_message_sound(device, original):
+    if original["viewer_adjusted"]:
+        return False
+    if not original["volume_applied"]:
+        return True
+    expected_mute = False if original["mute_applied"] else original["muted"]
+    unchanged = (
+        device.status.volume_level is not None
+        and abs(device.status.volume_level - original["applied_volume"]) < 0.005
+        and device.status.volume_muted == expected_mute
+    )
+    if not unchanged:
+        return False
+    # Restore mute first so returning to a louder saved level cannot make a sound.
+    device.set_volume_muted(original["muted"])
+    device.set_volume(original["volume"])
+    return True
+
+
 def verify_playback(device, url, directory, info, receipt):
     deadline = time.monotonic() + 40
     first = None
@@ -402,7 +462,8 @@ def monitor(device, directory, info, receipt, timeout):
     raise CastError("The sender reached its playback time limit and stopped its media session.")
 
 
-def play(args, directory, info):
+def play(args, directory, info, *, require_idle=False, temporary_volume=None,
+         receipt_fields=None, on_verified=None):
     if args.stdin:
         value = sys.stdin.readline().strip()
     elif args.source_file:
@@ -413,21 +474,37 @@ def play(args, directory, info):
     receipt = {
         **receiver_record(info), "title": args.title, "started_at": timestamp(),
         "local": local, "verified_playing": False,
+        **(receipt_fields or {}),
     }
     with (
         operation_lock(directory, f"playback-{info.uuid}.lock"),
         connection(info) as device,
         media_url(source, local, info, content_type, directory) as url,
     ):
+        if require_idle and not receiver_idle(device, fresh_media(device)):
+            raise ReceiverBusy("The receiver is in use. The message will wait.")
         receipt["source_digest"] = fingerprint(url)
         save_receipt(directory, info, receipt, "starting")
+        original_sound = None
         try:
             device.media_controller.play_media(
                 url, content_type, title=args.title,
                 stream_type="LIVE" if args.live else "BUFFERED",
+                autoplay=temporary_volume is None,
             )
             device.media_controller.block_until_active(timeout=20)
+            if temporary_volume is not None:
+                media = fresh_media(device)
+                if not media or media.get("media", {}).get("contentId") != url:
+                    raise CastError("The Chromecast did not confirm the prepared message.")
+                receipt.update(receiver_session=device.status.session_id, media_session=media["mediaSessionId"])
+                original_sound = capture_message_sound(device, temporary_volume)
+                apply_message_sound(device, temporary_volume, original_sound)
+                device.register_status_listener(MessageSoundObserver(original_sound))
+                request_media(device, {"type": "PLAY", "mediaSessionId": media["mediaSessionId"]})
             verify_playback(device, url, directory, info, receipt)
+            if on_verified:
+                on_verified(receipt)
             monitor(device, directory, info, receipt, args.timeout)
         except BaseException as error:
             # Close only our own session before its temporary file server exits.
@@ -439,9 +516,28 @@ def play(args, directory, info):
                 record_failure(directory, "stop_after_failure", cleanup_error, **receiver_record(info))
             save_receipt(directory, info, receipt, "failed", reason=type(error).__name__)
             raise
+        finally:
+            if original_sound:
+                try:
+                    restored = restore_message_sound(device, original_sound)
+                    save_receipt(directory, info, receipt, receipt["state"], sound_restored=restored)
+                except Exception as error:  # noqa: BLE001 - preserve delivery and record cleanup failure
+                    record_failure(directory, "restore_message_sound", error, **receiver_record(info))
+                    save_receipt(directory, info, receipt, receipt["state"], sound_restored=False)
+    return receipt
 
 
 def run(args, directory):
+    if args.command in ("message", "messages", "deliver-message"):
+        import chromecast_message
+
+        if args.command == "message":
+            chromecast_message.enqueue(args, directory)
+        elif args.command == "messages":
+            chromecast_message.list_messages(directory, args.identifier)
+        else:
+            chromecast_message.deliver(args.identifier, directory)
+        return
     if args.command == "discover":
         for item in discover(directory):
             report(state="available", **receiver_record(item))
@@ -475,7 +571,15 @@ def positive_seconds(value):
     return value
 
 
+def volume_level(value):
+    value = float(value)
+    if not 0 <= value <= 1:
+        raise argparse.ArgumentTypeError("Use a volume level from 0 to 1.")
+    return value
+
+
 def main():
+    sys.dont_write_bytecode = True
     parser = argparse.ArgumentParser(description=__doc__)
     operations = parser.add_subparsers(dest="command", required=True)
     operations.add_parser("discover")
@@ -492,6 +596,17 @@ def main():
     source.add_argument("source", nargs="?")
     source.add_argument("--stdin", action="store_true")
     source.add_argument("--source-file", help="Read a media URL or path from a private text file.")
+    message = operations.add_parser("message", help="Speak an agent message with cyan ribbon visualization.")
+    message.add_argument("--from", dest="sender", required=True)
+    message.add_argument("--receiver")
+    message.add_argument("--volume", type=volume_level, default=0.35)
+    message.add_argument("--wait-seconds", type=positive_seconds, default=600)
+    message.add_argument("--request-id")
+    text = message.add_mutually_exclusive_group(required=True)
+    text.add_argument("text", nargs="?")
+    text.add_argument("--stdin", action="store_true")
+    operations.add_parser("messages", help="Inspect recent spoken-message delivery records.").add_argument("identifier", nargs="?")
+    operations.add_parser("deliver-message", help="Deliver a queued spoken message.").add_argument("identifier")
     args = parser.parse_args()
     os.umask(0o077)
     STATE_DIRECTORY.mkdir(parents=True, exist_ok=True)
@@ -511,4 +626,5 @@ def main():
 
 
 if __name__ == "__main__":
+    sys.modules["chromecast_cast"] = sys.modules[__name__]
     raise SystemExit(main())

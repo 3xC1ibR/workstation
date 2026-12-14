@@ -2,6 +2,7 @@
 
 import importlib.util
 import json
+import sys
 import tempfile
 import unittest
 import urllib.error
@@ -13,6 +14,7 @@ SPEC = importlib.util.spec_from_file_location(
     "chromecast_cast", Path(__file__).with_name("chromecast_cast.py"),
 )
 sender = importlib.util.module_from_spec(SPEC)
+sys.modules["chromecast_cast"] = sender
 SPEC.loader.exec_module(sender)
 
 
