@@ -1,4 +1,5 @@
 from contextlib import closing
+from datetime import datetime, timezone
 import importlib.util
 import json
 from pathlib import Path
@@ -66,18 +67,129 @@ class AgentDataBackupTests(unittest.TestCase):
         self.source.mkdir()
         self.state = self.root / "state"
         self.state.mkdir()
+        # Discovery and the coverage audit read ~/.local/state; keep every test off the real one.
+        home = patch.object(backup.Path, "home", return_value=self.root / "default-home")
+        home.start()
+        self.addCleanup(home.stop)
 
-    def test_state_roots_cover_applications_and_standing_agents(self):
-        applications, state = self.root / "apps", self.root / "state"
-        for name in ("reader", ".hidden"):
-            (applications / name).mkdir(parents=True)
-        for name in ("reader", ".hidden", "agent-os", "unrelated"):
+    def test_state_roots_cover_every_directory_except_declared_exclusions(self):
+        state = self.root / "home/.local/state"
+        for name in ("reader", ".tool-runtime", "service-without-application", "agent-data-backups", "pnpm"):
             (state / name).mkdir(parents=True)
-        self.assertEqual(backup.application_state_roots(applications, state),
-                         [state / "agent-os", state / "reader"])
-        (state / "token-utilization").mkdir()
-        self.assertEqual(backup.application_state_roots(self.root / "absent", state),
-                         [state / "agent-os", state / "token-utilization"])
+        (state / "notes.txt").write_text("not a directory")
+        (state / "linked").symlink_to(self.source)
+        self.assertEqual(backup.state_roots(state),
+                         [state / ".tool-runtime", state / "reader", state / "service-without-application"])
+        self.assertEqual(backup.state_roots(self.root / "absent"), [])
+        with patch.object(backup.Path, "home", return_value=self.root / "home"):
+            self.assertEqual(backup.state_roots(), backup.state_roots(state))
+
+    def test_state_exclusions_keep_release_records_and_drop_rebuildable_trees(self):
+        home = self.root / "home"
+        state = home / ".local/state"
+        with patch.object(backup.Path, "home", return_value=home):
+            patterns, problems = backup.exclusion_patterns(self.root / "no-apps")
+        self.assertEqual(problems, [])
+        def excluded(relative):
+            return any(pattern.matches(state / relative) for pattern in patterns)
+        for relative in ["stoic/native-releases/r1/derived-device/Build/x.o",
+                         "stoic/native-releases/r1/stoic.xcarchive/Info.plist",
+                         "stoic/native-releases/r1/ci-1/signed/Payload/stoic.app/stoic",
+                         "stoic/native-releases/r1/ci-1/export/stoic.ipa",
+                         "stoic/native-releases/r1/ci-1/artifact/stoic.xcarchive.zip",
+                         "stoic/releases/r2/stoic.app/Info.plist",
+                         "agent-status/inbox-verification/Ribbon Field.app/Contents/Info.plist",
+                         "voice-audition/verification-AbC123/preferences.sqlite3",
+                         "voice-audition/version-verification-x1y2z3/history.sqlite3",
+                         "voice-audition/crt-round-verification-LGA2Bj/state.sqlite3",
+                         "walle-archives/20261210T020000Z/opt/projects/x/contents.tar.zst",
+                         "walle-archives/restore-k3j4h5g6/contents.tar.zst",
+                         "kasa-control/venv/bin/python", "netumscan-printer/scrolls/venv/pyvenv.cfg",
+                         "research-reader/__pycache__/serve.cpython-313.pyc",
+                         "forge/harness/.venv/bin/python",
+                         "film-recommender/releases/abc/node_modules/react/index.js"]:
+            with self.subTest(excluded=relative):
+                self.assertTrue(excluded(relative))
+        for relative in ["stoic/native-releases/r1/source.tar.gz",
+                         "stoic/native-releases/r1/preserved-workspace-source.tar.gz",
+                         "stoic/native-releases/r1/restoration.patch",
+                         "stoic/native-releases/r1/release-validation.json",
+                         "stoic/notes-pre-dedup-backup-2026-12-11.json",
+                         "agent-status/inbox/deliveries/a.json",
+                         "voice-audition/verification/crt-notification-round-02/receipt.json",
+                         "voice-audition/verification-2026-12-20-review/notes.json",
+                         "voice-audition/independent-verification-odc84kav/result.json",
+                         "voice-audition/preferences.sqlite3",
+                         "walle-archives/20261210T020000Z/opt/projects/x/ARCHIVE.json",
+                         "walle-archives/restore-validation/tools/py/reference",
+                         "kasa-control/venv-notes.txt", "kasa-control/recordings/a.mp4",
+                         "agent-coord/.runtime/payloads/x/runtime/lib/python3.12/venv/__init__.py",
+                         "forge/runtime/lib/python3.12/venv/scripts/common/activate"]:
+            with self.subTest(kept=relative):
+                self.assertFalse(excluded(relative))
+
+    def test_prepare_only_run_saves_every_state_directory_without_configuration(self):
+        home = self.root / "home"
+        state_home = home / ".local/state"
+        write_database(state_home / "new-service/history.sqlite3")
+        write_database(state_home / "stoic/native-releases/r1/derived-device/index.db")
+        (state_home / "stoic/native-releases/r1/source.tar.gz").write_bytes(b"source")
+        write_database(state_home / "voice-audition/verification-AbC123/preferences.sqlite3")
+        write_database(state_home / "voice-audition/preferences.sqlite3")
+        (state_home / ".tool-runtime").mkdir()
+        (state_home / "pnpm").mkdir()
+        backup_state = state_home / "agent-data-backups"
+        backup_state.mkdir()
+        original = backup.exclusion_patterns
+        with patch.object(backup.Path, "home", return_value=home), \
+                patch.object(backup, "exclusion_patterns", lambda: original(self.root / "no-apps")):
+            manifest = backup.run({"sources": [str(self.source)]}, backup_state, prepare_only=True)
+            report = backup.audit_coverage(manifest)
+        self.assertEqual(manifest["sources"], [str(self.source)] + [
+            str(state_home / name) for name in (".tool-runtime", "new-service", "stoic", "voice-audition")])
+        staged = sorted(Path(entry["source"]).relative_to(state_home).as_posix() for entry in manifest["databases"])
+        self.assertEqual(staged, ["new-service/history.sqlite3", "voice-audition/preferences.sqlite3"])
+        self.assertEqual(manifest["missed_state_directories"], [])
+        self.assertEqual(report["directories"]["missed"], [])
+        self.assertEqual(set(report["directories"]["excluded"]), {"agent-data-backups", "pnpm"})
+        restic_lines = (backup_state / "exclusions.txt").read_text().splitlines()
+        self.assertIn(str(state_home) + "/stoic/native-releases/*/derived-*", restic_lines)
+        self.assertIn(str(state_home) + "/voice-audition/verification-??????", restic_lines)
+
+    def test_audit_reports_missed_pending_and_stale_directories(self):
+        state = self.root / "home/.local/state"
+        for name in ("saved", "saved-parent/child", "unsaved", "agent-data-backups"):
+            (state / name).mkdir(parents=True)
+        def manifest(offset):
+            started = datetime.fromtimestamp(time.time() + offset, timezone.utc).isoformat()
+            return {"started_at": started, "sources": [str(state / "saved"), str(state / "saved-parent")]}
+        before = backup.audit_coverage(manifest(3600), state)
+        self.assertEqual(before["directories"]["saved"], ["saved", "saved-parent"])
+        self.assertEqual(before["directories"]["missed"], ["unsaved"])
+        self.assertEqual(before["directories"]["excluded"], {"agent-data-backups":
+                         backup.EXCLUDED_STATE_DIRECTORIES["agent-data-backups"]})
+        self.assertIn("pnpm", before["stale_exclusions"])
+        after = backup.audit_coverage(manifest(-3600), state)
+        self.assertEqual((after["directories"]["missed"], after["directories"]["pending"]), ([], ["unsaved"]))
+
+    def test_audit_coverage_command_exit_status(self):
+        home = self.root / "home"
+        state = home / ".local/state"
+        (state / "saved").mkdir(parents=True)
+        (state / "unsaved").mkdir()
+        backup_state = self.root / "backup-state"
+        backup_state.mkdir()
+        started = datetime.fromtimestamp(time.time() + 3600, timezone.utc).isoformat()
+        for sources, expected in (([state / "saved"], 1), ([state / "saved", state / "unsaved"], 0)):
+            (backup_state / "manifest.json").write_text(json.dumps(
+                {"started_at": started, "sources": [str(path) for path in sources]}))
+            output = io.StringIO()
+            with self.subTest(expected=expected), patch.object(backup.Path, "home", return_value=home), \
+                    patch.object(sys, "argv", ["backup_agent_data.py", "--state", str(backup_state), "--audit-coverage"]), \
+                    patch.object(sys, "stdout", output):
+                self.assertEqual(backup.main(), expected)
+                self.assertEqual(json.loads(output.getvalue())["counts"]["missed"], expected)
+        self.assertFalse((backup_state / "run.lock").exists())
 
     def test_online_snapshot_includes_uncheckpointed_wal(self):
         path = self.source / "history.sqlite3"
@@ -144,7 +256,7 @@ class AgentDataBackupTests(unittest.TestCase):
         return {"repository": str(self.root / "repository"), "password_file": str(self.root / "password"),
                 "restic": str(self.root / "missing-restic"), "sources": [str(self.source)]}
 
-    @patch.object(backup, "application_state_roots", return_value=[])
+    @patch.object(backup, "state_roots", return_value=[])
     def test_failed_run_removes_sqlite_staging(self, _roots):
         write_database(self.source / "history.sqlite")
         failure = subprocess.CompletedProcess([], returncode=1)
@@ -153,7 +265,7 @@ class AgentDataBackupTests(unittest.TestCase):
                 backup.run(self.failing_config(), self.state)
         self.assertFalse((self.state / "sqlite").exists())
 
-    @patch.object(backup, "application_state_roots", return_value=[])
+    @patch.object(backup, "state_roots", return_value=[])
     def test_exception_during_preparation_removes_sqlite_staging(self, _roots):
         write_database(self.source / "a.sqlite")
         write_database(self.source / "b.sqlite")
@@ -169,7 +281,7 @@ class AgentDataBackupTests(unittest.TestCase):
         self.assertEqual(len(calls), 1)
         self.assertFalse((self.state / "sqlite").exists())
 
-    @patch.object(backup, "application_state_roots", return_value=[])
+    @patch.object(backup, "state_roots", return_value=[])
     def test_prepare_only_keeps_staging_and_prepare_removes_stale_staging(self, _roots):
         stale = self.state / "sqlite/old/abandoned.sqlite"
         stale.parent.mkdir(parents=True)
@@ -326,7 +438,7 @@ class AgentDataBackupTests(unittest.TestCase):
         restic = [pattern.restic() for pattern in patterns]
         self.assertIn(str(state_home / "relay") + "/verification/*-state", restic)
         self.assertIn(str(self.root / "home") + "/.local/state/agent-coord/providers/antigravity/process-*", restic)
-        self.assertIn(str(state_home / "plain") + "/**/node_modules", restic)
+        self.assertIn(str(state_home) + "/*/**/node_modules", restic)
         self.assertNotIn(str(state_home / "broken") + "/*", restic)
         self.assertEqual(len(problems), 2)
         self.assertTrue(all("Ignored backup exclusions" in problem for problem in problems))
@@ -368,7 +480,7 @@ class AgentDataBackupTests(unittest.TestCase):
             "repository": str(self.root / "repository"), "password_file": str(password),
             "restic": shutil.which("restic"), "sources": [str(self.source)]}))
         output, errors = io.StringIO(), io.StringIO()
-        with patch.object(backup, "application_state_roots", return_value=[]), \
+        with patch.object(backup, "state_roots", return_value=[]), \
                 patch.object(sys, "argv", ["backup_agent_data.py", "--state", str(state)]), \
                 patch.object(sys, "stdout", output), patch.object(sys, "stderr", errors):
             exit_status = backup.main()
@@ -392,13 +504,18 @@ class AgentDataBackupTests(unittest.TestCase):
         (self.source / "app/node_modules/package").mkdir(parents=True)
         (self.source / "app/node_modules/package/index.js").write_text("dependency")
         (self.source / "app/node_modules_notes.txt").write_text("kept")
+        (self.source / "tests/verification-AbC123").mkdir(parents=True)
+        (self.source / "tests/verification-AbC123/scratch.txt").write_text("scratch")
+        (self.source / "tests/verification").mkdir()
+        (self.source / "tests/verification/receipt.txt").write_text("kept")
         patterns = [backup.ExclusionPattern(self.source, "providers/antigravity/process-*", "test"),
-                    backup.ExclusionPattern(self.source, "**/node_modules", "test")]
+                    backup.ExclusionPattern(self.source, "**/node_modules", "test"),
+                    backup.ExclusionPattern(self.source, "tests/verification-??????", "test")]
         password = self.root / "password"
         password.write_text("test encryption password")
         config = {"repository": str(self.root / "repository"), "password_file": str(password),
                   "restic": shutil.which("restic"), "sources": [str(self.source)]}
-        with patch.object(backup, "application_state_roots", return_value=[]), \
+        with patch.object(backup, "state_roots", return_value=[]), \
                 patch.object(backup, "exclusion_patterns", return_value=(patterns, [])):
             manifest = backup.run(config, self.state)
         environment = backup.restic_environment(config, self.state)
@@ -409,6 +526,8 @@ class AgentDataBackupTests(unittest.TestCase):
         self.assertFalse(any("/process-old/" in path for path in paths if path))
         self.assertFalse(any("/node_modules/" in path for path in paths if path))
         self.assertIn(str(self.source / "app/node_modules_notes.txt"), paths)
+        self.assertFalse(any("/verification-AbC123" in path for path in paths if path))
+        self.assertIn(str(self.source / "tests/verification/receipt.txt"), paths)
         self.assertTrue(any(path.endswith("profile/conversations/conversation.db") for path in paths if path))
         self.assertEqual([Path(entry["source"]).name for entry in manifest["databases"]], ["conversation.db"])
 
@@ -434,7 +553,7 @@ class AgentDataBackupTests(unittest.TestCase):
         self.assertEqual(retention.configure(home, self.state), [])
 
     @unittest.skipUnless(shutil.which("restic"), "Restic is required for restore verification")
-    @patch.object(backup, "application_state_roots", return_value=[])
+    @patch.object(backup, "state_roots", return_value=[])
     def test_real_restic_restore_and_previous_snapshot_survive_source_deletion(self, _roots):
         transcript = self.source / "session.jsonl"
         transcript.write_text('{"body":"original transcript"}\n')

@@ -161,7 +161,7 @@ Keys are check names: `repository`, `service`, `runtime`, `health`, `launcher`,
 backup, findability) still applies.
 
 The nightly backup includes all of `~/.local/state/<name>/` except
-`node_modules` and `.venv`. When the application writes large disposable output
+`node_modules`, `.venv` and `__pycache__`. When the application writes large disposable output
 there, such as benchmark copies of its database, declare it in the same file,
 relative to the state directory, with how to regenerate it:
 

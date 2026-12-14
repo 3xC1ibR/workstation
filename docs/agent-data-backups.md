@@ -24,10 +24,30 @@ included. Configured provider-home overrides are recognized when present in the
 job environment. A standalone Ribbon Field browser data root is included if it
 exists. Source symlinks are preserved, not followed.
 
-Each personal application's runtime data directory, `~/.local/state/<name>` for
-every repository in `/opt/projects/apps`, is added at run time, so a new
-application is backed up without configuration. `personal-applications check`
-reports an application whose data is not yet in a completed backup.
+Every directory directly under `~/.local/state/` is added at run time:
+personal applications, workstation skills and services, standing agents and
+anything else that keeps runtime data there. A new directory is backed up
+without configuration. Only `EXCLUDED_STATE_DIRECTORIES` in
+`scripts/backup_agent_data.py` is left out, each entry with its reason: this
+backup's own staging area (`agent-data-backups/`, whose `config.json` and
+`configuration-backups/` are uploaded explicitly) and tool lock and
+update-check directories. `personal-applications check` reports an application
+whose data is not yet in a completed backup.
+
+### Coverage audit
+
+```sh
+/opt/homebrew/bin/python3.13 /opt/projects/workstation/scripts/backup_agent_data.py --audit-coverage
+```
+
+The audit is read-only and does not take the run lock. It compares every
+directory under `~/.local/state/` with the last `manifest.json` and prints each
+as `saved`, `excluded` (with its reason), `pending` (created after that run
+started) or `missed`. It exits 1 when a directory was missed, which means the
+backup silently skipped data. It also lists `stale_exclusions`: excluded names
+that no longer exist. Every run records the same check in `manifest.json` as
+`missed_state_directories`, and a non-empty list appears in `last-run.json`
+under `warnings`.
 
 Every detected SQLite database is copied through SQLite's online backup API.
 Its resulting schema is read to confirm that it opens. Restic checksums and
@@ -61,7 +81,17 @@ pattern with its reason under `excluded_patterns`.
   pytest trees, Chromium profiles and probes behind. Antigravity conversations,
   `brain/`, skill snapshots and settings live in `providers/antigravity/profile/`
   and remain fully included.
-- `node_modules` and `.venv` trees inside personal application data.
+- `node_modules`, `.venv` and `__pycache__` trees anywhere below a
+  `~/.local/state/<name>/` directory. Virtual environments named `venv` are
+  listed individually, because a generic pattern would also match the Python
+  standard library's `venv` module inside bundled runtimes.
+- `STATE_EXCLUSIONS` in `scripts/backup_agent_data.py`: rebuildable or transient
+  subtrees with the evidence for each. These cover Xcode build products in
+  Stoic release records (the source tarballs, patches and validation records
+  beside them are kept), copies of the Ribbon Field build under verification,
+  Voice Audition test homes left by its browser tests, and archive payloads
+  staged by `archive_directory.py`, which are verified in the archive bucket
+  before they are removed.
 - Paths a personal application declares disposable in its repository's
   `application.toml`, relative to `~/.local/state/<name>/`:
 

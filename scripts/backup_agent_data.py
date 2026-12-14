@@ -24,6 +24,7 @@ RECOVERY_SECRET = "walle-backups/agent-data-restic-password"
 IAM_USER = "walle-agent-data-backup"
 APPLICATIONS = Path("/opt/projects/apps")
 APPLICATION_MANIFEST = "application.toml"
+STATE_HOME_RELATIVE = ".local/state"
 GLOB_CHARACTERS = "\\*?[]"
 # Home-relative scratch trees that are excluded from SQLite staging and Restic.
 # Each entry needs evidence that the tree holds no user data.
@@ -34,8 +35,54 @@ EPHEMERAL_PATTERNS = (
     # scratch. Conversations, brain and skills live in providers/antigravity/profile.
     ".local/state/agent-coord/providers/antigravity/process-*",
 )
-# Reinstallable dependency trees inside personal application data.
-APPLICATION_DEPENDENCY_PATTERNS = ("**/node_modules", "**/.venv")
+# Every directory directly under ~/.local/state is backed up except these, so
+# a new application, skill or service is covered without configuration.
+# --audit-coverage reports any directory the last run neither saved nor excluded.
+EXCLUDED_STATE_DIRECTORIES = {
+    "agent-data-backups": "this backup's staging area and Restic cache; config.json and "
+                          "configuration-backups are uploaded explicitly",
+    ".agent-coord.runtime": "Agent Coord process lock files (owner.lock, schema.lock)",
+    "claude": "Claude Code session lock files",
+    "gh": "GitHub CLI update-check state",
+    "pnpm": "pnpm update-check state",
+}
+# Rebuildable or transient subtrees, relative to ~/.local/state. Each entry
+# needs evidence that the tree is regenerated from recorded source or is scratch.
+STATE_EXCLUSIONS = (
+    # Stoic iOS release records keep Xcode build products beside the source
+    # tarballs, patches, logs and validation records of each release. The build
+    # products (DerivedData, archives, app bundles, IPA exports and downloaded CI
+    # artifact archives) are regenerated from that source; the records are kept.
+    ("stoic/native-releases/*/derived-*", "Xcode DerivedData of a recorded Stoic release"),
+    ("stoic/native-releases/**/*.xcarchive", "Xcode archive of a recorded Stoic release"),
+    ("stoic/native-releases/**/*.xcarchive.zip", "CI copy of a Stoic release archive"),
+    ("stoic/native-releases/**/*.ipa", "exported build of a recorded Stoic release"),
+    ("stoic/native-releases/**/*.app", "app bundle of a recorded Stoic release"),
+    ("stoic/releases/**/*.app", "app bundle of a recorded Stoic release"),
+    # Status and Ribbon Field verification runs copy the Ribbon Field build under test
+    # next to their screenshots and logs.
+    ("agent-status/*/Ribbon Field.app", "copy of a Ribbon Field build under verification"),
+    ("ribbon-notification-validation/**/*.app", "copy of a Ribbon Field build under verification"),
+    # Voice Audition's tests/browser.mjs, tests/history.mjs and tests/crt_rounds.mjs create
+    # fs.mkdtemp(<state>/verification-XXXXXX) (and version-verification-, crt-round-verification-)
+    # homes and never remove them. Delete these entries when the tests clean up after themselves.
+    ("voice-audition/verification-??????", "Voice Audition test home"),
+    ("voice-audition/version-verification-??????", "Voice Audition test home"),
+    ("voice-audition/crt-round-verification-??????", "Voice Audition test home"),
+    # archive_directory.py stages contents.tar.zst here and removes it after the
+    # S3 version is verified; restore-XXXXXXXX is its tempfile restore staging.
+    ("walle-archives/**/contents.tar.zst", "archive payload staged for upload to the archive bucket"),
+    ("walle-archives/restore-????????", "archive restore staging"),
+    # Python virtual environments named venv (each holds pyvenv.cfg). A generic
+    # **/venv would also match the standard library's lib/python3.*/venv module.
+    ("kasa-control/venv", "Python virtual environment"),
+    ("phomemo-printer/venv", "Python virtual environment"),
+    ("netumscan-printer/venv", "Python virtual environment"),
+    ("netumscan-printer/*/venv", "Python virtual environment"),
+    ("mandarin-live-voice/preview/venv", "Python virtual environment"),
+)
+# Reinstallable dependency trees and bytecode caches in any state directory.
+DEPENDENCY_PATTERNS = ("*/**/node_modules", "*/**/.venv", "*/**/__pycache__")
 SQLITE_BUSY, SQLITE_LOCKED = 5, 6
 # A database another process keeps locked (Chromium uses exclusive locking) is
 # archived as a raw file instead of blocking every other source.
@@ -153,18 +200,13 @@ def default_roots():
     return list(dict.fromkeys(roots))
 
 
-# Runtime data of the standing agents in /opt/projects/.agent-os: delivery journals and receipts
-# (agent-os) and the user-entered record of banked provider limit resets (token-utilization).
-STANDING_AGENT_STATE = ("agent-os", "token-utilization")
-
-
-def application_state_roots(applications=Path("/opt/projects/apps"), state=None):
-    """Runtime data directories under ~/.local/state: one per personal application in apps/, and the standing agents'."""
-    state = state or Path.home() / ".local/state"
-    names = list(STANDING_AGENT_STATE)
-    if applications.is_dir():
-        names += [app.name for app in sorted(applications.iterdir()) if app.is_dir() and not app.name.startswith(".")]
-    return [state / name for name in dict.fromkeys(names) if (state / name).is_dir()]
+def state_roots(state_home=None):
+    """Every directory directly under ~/.local/state except EXCLUDED_STATE_DIRECTORIES."""
+    state_home = Path(state_home) if state_home else Path.home() / STATE_HOME_RELATIVE
+    if not state_home.is_dir():
+        return []
+    return [path for path in sorted(state_home.iterdir())
+            if path.name not in EXCLUDED_STATE_DIRECTORIES and path.is_dir() and not path.is_symlink()]
 
 
 def escape_glob(text):
@@ -245,18 +287,51 @@ def declared_application_exclusions(application, state_directory):
 
 
 def exclusion_patterns(applications=APPLICATIONS, home=None):
-    """Return (patterns, problems) for scratch, dependency and application-declared exclusions."""
+    """Return (patterns, problems) for scratch, rebuildable, dependency and application-declared exclusions."""
     home = Path(home) if home else Path.home()
+    state_home = home / STATE_HOME_RELATIVE
     patterns = [ExclusionPattern(home, pattern, "ephemeral scratch") for pattern in EPHEMERAL_PATTERNS]
+    patterns += [ExclusionPattern(state_home, validate_relative_pattern(pattern), reason)
+                 for pattern, reason in STATE_EXCLUSIONS]
+    patterns += [ExclusionPattern(state_home, pattern, "reinstallable dependencies") for pattern in DEPENDENCY_PATTERNS]
     problems = []
-    for root in application_state_roots(applications):
-        patterns += [ExclusionPattern(root, pattern, "reinstallable dependencies")
-                     for pattern in APPLICATION_DEPENDENCY_PATTERNS]
+    for root in state_roots(state_home):
         declared, problem = declared_application_exclusions(applications / root.name, root)
         patterns += declared
         if problem:
             problems.append(problem)
     return patterns, problems
+
+
+def audit_coverage(manifest, state_home=None):
+    """Classify every directory under ~/.local/state against a backup manifest.
+
+    A directory is saved when the manifest lists it or a parent as a source,
+    excluded when EXCLUDED_STATE_DIRECTORIES names it, pending when it was
+    created after the manifest's run started, and missed otherwise. A missed
+    directory means the backup silently skipped data and is a failure.
+    """
+    state_home = Path(state_home) if state_home else Path.home() / STATE_HOME_RELATIVE
+    sources = [Path(source) for source in manifest.get("sources", [])]
+    started = datetime.fromisoformat(manifest["started_at"]).timestamp() if manifest.get("started_at") else None
+    directories = {"saved": [], "excluded": {}, "pending": [], "missed": []}
+    entries = sorted(state_home.iterdir()) if state_home.is_dir() else []
+    for path in entries:
+        if not path.is_dir() or path.is_symlink():
+            continue
+        if path.name in EXCLUDED_STATE_DIRECTORIES:
+            directories["excluded"][path.name] = EXCLUDED_STATE_DIRECTORIES[path.name]
+        elif any(path == source or path.is_relative_to(source) for source in sources):
+            directories["saved"].append(path.name)
+        elif started is not None and getattr(path.stat(), "st_birthtime", path.stat().st_ctime) > started:
+            directories["pending"].append(path.name)
+        else:
+            directories["missed"].append(path.name)
+    present = {path.name for path in entries}
+    stale = sorted(name for name in EXCLUDED_STATE_DIRECTORIES if name not in present)
+    return {"state_home": str(state_home), "manifest_started_at": manifest.get("started_at"),
+            "directories": directories, "stale_exclusions": stale,
+            "counts": {key: len(value) for key, value in directories.items()}}
 
 
 def regular_files(roots, excluded=None):
@@ -464,8 +539,8 @@ def run_restic_backup(arguments, environment, log=None, errors=None):
 
 def run(config, state, prepare_only=False):
     roots = [Path(p).expanduser().absolute() for p in config.get("sources", [])] or default_roots()
-    # Application data directories are discovered at run time so new applications need no configuration.
-    roots += [path for path in application_state_roots() if path not in roots]
+    # State directories are discovered at run time so new applications and services need no configuration.
+    roots += [path for path in state_roots() if path not in roots]
     patterns, problems = exclusion_patterns()
     for problem in problems:
         print(f"{timestamp()} {problem}", file=sys.stderr, flush=True)
@@ -473,6 +548,9 @@ def run(config, state, prepare_only=False):
     try:
         roots, manifest = prepare(roots, state, patterns)
         manifest["exclusion_problems"] = problems
+        manifest["excluded_state_directories"] = dict(EXCLUDED_STATE_DIRECTORIES)
+        manifest["missed_state_directories"] = audit_coverage(manifest)["directories"]["missed"]
+        save_json(state / "manifest.json", manifest)
         if prepare_only:
             return manifest
         binary = config.get("restic", "/opt/homebrew/bin/restic")
@@ -503,8 +581,19 @@ def main():
     parser.add_argument("--state", type=Path, default=STATE)
     parser.add_argument("--configure", action="store_true")
     parser.add_argument("--prepare-only", action="store_true")
+    parser.add_argument("--audit-coverage", action="store_true",
+                        help="Compare ~/.local/state with the last manifest; exit 1 if a directory was missed")
     parser.add_argument("--restic", nargs=argparse.REMAINDER, help="Run a Restic inspection or restore command")
     args = parser.parse_args()
+    if args.audit_coverage:
+        # Read-only: runs without the lock so it works while a backup is in progress.
+        manifest_path = args.state / "manifest.json"
+        if not manifest_path.is_file():
+            print(f"No backup manifest at {manifest_path}", file=sys.stderr)
+            return 1
+        report = audit_coverage(json.loads(manifest_path.read_text()))
+        print(json.dumps(report, indent=2))
+        return 1 if report["directories"]["missed"] else 0
     args.state.mkdir(parents=True, exist_ok=True, mode=0o700)
     with (args.state / "run.lock").open("w") as lock:
         try:
@@ -533,7 +622,8 @@ def main():
             if backup_result.get("warning_count"):
                 warnings["unreadable_source_files"] = {"count": backup_result["warning_count"],
                                                        "sample": backup_result["warning_sample"]}
-            for key in ["unsnapshotted_databases", "vanished_databases", "exclusion_problems"]:
+            for key in ["unsnapshotted_databases", "vanished_databases", "exclusion_problems",
+                        "missed_state_directories"]:
                 if manifest.get(key):
                     warnings[key] = manifest[key]
             if warnings:
