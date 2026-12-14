@@ -1,9 +1,11 @@
 ---
 name: projector-cast
-description: Send a video or a finite queue to the user's Roku-connected projector over AirPlay. Use to cast a chosen file or playable URL, put something on for a mood, or check or stop a cast started by this skill. Channel 404's CRT broadcast and Chromecast projectors have their own controls.
+description: Send a video or a finite queue to the user's Roku-connected projector over AirPlay. Use to cast a chosen file or playable URL, put something on for a mood, or check or stop a cast started by this skill. Use chromecast-cast for Den TV and other Chromecasts; Channel 404's CRT broadcast has its own controls.
 ---
 
 # Projector Cast
+
+For **Den TV** or another Chromecast, use the sibling `chromecast-cast` skill. This runner selects Roku AirPlay receivers only.
 
 Use the installed runner from the Mac on the receiver's network.
 
