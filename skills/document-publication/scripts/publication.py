@@ -54,9 +54,12 @@ def transport_origin():
 def atomic_write(path, value):
     path = Path(path)
     data = value.encode('utf-8') if isinstance(value, str) else value
+    try:
+        if path.read_bytes() == data:
+            return
+    except FileNotFoundError:
+        pass
     path.parent.mkdir(parents=True, exist_ok=True)
-    if path.exists() and path.read_bytes() == data:
-        return
     descriptor, temporary = tempfile.mkstemp(prefix='.publication-', dir=path.parent)
     try:
         with os.fdopen(descriptor, 'wb') as stream:
@@ -77,9 +80,11 @@ def save_json(path, value):
 def state_lock(state):
     state = Path(state)
     state.mkdir(parents=True, exist_ok=True)
-    with (state / '.publication.lock').open('a') as stream:
-        os.chmod(stream.name, 0o600)
+    descriptor = os.open(state / '.publication.lock', os.O_RDWR | os.O_CREAT, 0o600)
+    with os.fdopen(descriptor, 'rb') as stream:
         fcntl.flock(stream, fcntl.LOCK_EX)
+        if stat.S_IMODE(os.fstat(descriptor).st_mode) != 0o600:
+            os.fchmod(descriptor, 0o600)
         yield
 
 
@@ -159,6 +164,12 @@ def register(state, source, mode=None, title=None):
         return {**entry, **result, 'url': entry_url(registry, entry)}
 
 
+def publication_source(state, entry):
+    if entry['mode'] == 'live':
+        return Path(entry['source'])
+    return state / 'snapshots' / (entry['id'] + '.md')
+
+
 def generate_locked(state, registry):
     state = Path(state)
     site = state / 'site'
@@ -170,18 +181,12 @@ def generate_locked(state, registry):
     for entry in registry['documents']:
         output = site / entry['path']
         try:
-            source = Path(entry['source']) if entry['mode'] == 'live' else state / 'snapshots' / (entry['id'] + '.md')
-            data, text = read_source(source)
+            data, text = read_source(publication_source(state, entry))
             body = render(Path(entry['source']), text, available)
             collection_url = BASE + quote(entry['collection']) + '/'
             nav = f'<a href="{collection_url}">{html.escape(entry["collection_title"])}</a>'
             # Every publication uses the shared reader presentation.
             output_html = page(entry['title'], body, nav)
-            atomic_write(output, output_html)
-            source_hash = digest(data)
-            old = previous.get(entry['id'], {})
-            results[entry['id']] = {'source_sha256': source_hash, 'html_sha256': digest(output_html.encode()),
-                                    'rendered_at': old.get('rendered_at', timestamp()) if old.get('source_sha256') == source_hash else timestamp()}
         except (OSError, ValueError, UnicodeError) as exc:
             # Retain the last rendered page; diagnostics must disclose stale live sources.
             results[entry['id']] = {**previous.get(entry['id'], {}), 'error': str(exc)}
@@ -196,6 +201,12 @@ def generate_locked(state, registry):
                 saved = refreshed
                 atomic_write(output, saved)
             results[entry['id']]['html_sha256'] = digest(saved.encode())
+        else:
+            atomic_write(output, output_html)
+            source_hash = digest(data)
+            old = previous.get(entry['id'], {})
+            results[entry['id']] = {'source_sha256': source_hash, 'html_sha256': digest(output_html.encode()),
+                                    'rendered_at': old.get('rendered_at', timestamp()) if old.get('source_sha256') == source_hash else timestamp()}
         expected.add(entry['path'])
         label = entry['collection_title']
         group = collections.setdefault(entry['collection'], {'title': label, 'cards': []})
@@ -227,6 +238,49 @@ def generate_locked(state, registry):
 def generate(state=DEFAULT_STATE):
     with state_lock(state):
         return generate_locked(state, read_registry(state))
+
+
+def file_metadata(path):
+    try:
+        metadata = path.lstat()
+    except OSError as error:
+        return error.errno
+    return (metadata.st_dev, metadata.st_ino, metadata.st_mode, metadata.st_size,
+            metadata.st_mtime_ns, metadata.st_ctime_ns)
+
+
+class PublicationRefresh:
+    """Regenerate after a change to the registry, a source, or a generated file."""
+
+    def __init__(self, state):
+        self.state = Path(state)
+        self.sources = ()
+        self.outputs = ()
+        self.metadata = None
+
+    def refresh(self):
+        state = self.state
+        with state_lock(state):
+            registry_metadata = file_metadata(state / 'registry.json')
+            if self.metadata == (registry_metadata, tuple(map(file_metadata, self.sources)),
+                                 tuple(map(file_metadata, self.outputs))):
+                return False
+
+            registry = read_registry(state)
+            documents = registry['documents']
+            sources = tuple(publication_source(state, entry) for entry in documents)
+            site = state / 'site'
+            outputs = {state / 'rendered.json', state / 'manifest.json', site / 'index.html'}
+            outputs.update(site / entry['path'] for entry in documents)
+            outputs.update(site / entry['collection'] / 'index.html' for entry in documents)
+            outputs = tuple(sorted(outputs))
+            # A source edit during rendering must still be visible on the next pass.
+            source_metadata = tuple(map(file_metadata, sources))
+            generate_locked(state, registry)
+            self.sources = sources
+            self.outputs = outputs
+            self.metadata = (registry_metadata, source_metadata, tuple(map(file_metadata, outputs)))
+            return True
 
 
 def verify(url, expected_hash):

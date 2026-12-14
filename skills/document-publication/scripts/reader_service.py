@@ -1,16 +1,49 @@
 """Loopback-only service for generated publication pages."""
+from contextlib import contextmanager
 import functools
 from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
+import logging
+from logging.handlers import RotatingFileHandler
 from pathlib import Path
+import sys
 import threading
 import traceback
 from urllib.parse import unquote, urlsplit
 
-from publication import DEFAULT_STATE, generate, read_registry
+from publication import DEFAULT_STATE, PublicationRefresh, read_registry
 from reader_presentation import FEEDBACK_ORIGIN
+
+CLIENT_DISCONNECTS = (BrokenPipeError, ConnectionResetError)
+
+
+@contextmanager
+def failure_logging(state):
+    logger = logging.Logger('research-reader')
+    handler = RotatingFileHandler(state / 'reader-failures.log', maxBytes=256 * 1024,
+                                  backupCount=1, delay=True, encoding='utf-8')
+    handler.setFormatter(logging.Formatter('%(asctime)s %(levelname)s %(name)s %(message)s'))
+    logger.addHandler(handler)
+    try:
+        yield logger
+    finally:
+        handler.close()
+
+
+def record_failure(logger, operation, error):
+    # Request targets and exception text can contain URLs with credentials.
+    frames = traceback.extract_tb(error.__traceback__, limit=-8)
+    location = ' '.join(f'{Path(frame.filename).name}:{frame.lineno}:{frame.name}' for frame in frames)
+    logger.error('operation=%s status=%s errno=%s location=%s',
+                 operation, type(error).__name__, getattr(error, 'errno', None), location)
 
 
 class ReaderHandler(SimpleHTTPRequestHandler):
+    def handle(self):
+        try:
+            super().handle()
+        except CLIENT_DISCONNECTS:
+            self.close_connection = True
+
     def do_GET(self):
         path = unquote(urlsplit(self.path).path)
         if path == '/reader' or path.startswith('/reader/'):
@@ -40,27 +73,55 @@ class ReaderHandler(SimpleHTTPRequestHandler):
         super().end_headers()
 
     def log_message(self, format, *args):
-        if args and str(args[1] if len(args) > 1 else '').startswith(('4', '5')):
-            super().log_message(format, *args)
+        pass
+
+    def log_request(self, code='-', size='-'):
+        logger = getattr(self.server, 'failure_log', None)
+        if logger is not None and isinstance(code, int) and code >= 400:
+            logger.warning('operation=request status=%d', code)
+
+
+class ReaderServer(ThreadingHTTPServer):
+    def __init__(self, address, state, failure_log):
+        self.failure_log = failure_log
+        super().__init__(address, functools.partial(ReaderHandler, directory=str(state / 'site')))
+
+    def handle_error(self, request, client_address):
+        error = sys.exc_info()[1]
+        if not isinstance(error, CLIENT_DISCONNECTS):
+            record_failure(self.failure_log, 'request', error)
+
+
+def refresh_publications(publications, interval, stopped, logger):
+    while not stopped.wait(interval):
+        try:
+            publications.refresh()
+        except Exception as error:
+            record_failure(logger, 'refresh', error)
 
 
 def main(state=DEFAULT_STATE):
     state = Path(state)
-    generate(state)
-    interval = read_registry(state).get('refresh_seconds', 30)
-    server = ThreadingHTTPServer(('127.0.0.1', 8767), functools.partial(ReaderHandler, directory=str(state / 'site')))
+    with failure_logging(state) as logger:
+        try:
+            publications = PublicationRefresh(state)
+            publications.refresh()
+            interval = read_registry(state).get('refresh_seconds', 30)
+            stopped = threading.Event()
 
-    def refresh():
-        while True:
-            threading.Event().wait(interval)
-            try:
-                generate(state)
-            except Exception:
-                traceback.print_exc()
-
-    threading.Thread(target=refresh, name='document-refresh', daemon=True).start()
-    print('Research reader listening on 127.0.0.1:8767', flush=True)
-    server.serve_forever()
+            with ReaderServer(('127.0.0.1', 8767), state, logger) as server:
+                worker = threading.Thread(target=refresh_publications, name='document-refresh',
+                                          args=(publications, interval, stopped, logger), daemon=True)
+                worker.start()
+                try:
+                    print('Research reader listening on 127.0.0.1:8767', flush=True)
+                    server.serve_forever()
+                finally:
+                    stopped.set()
+                    worker.join()
+        except Exception as error:
+            record_failure(logger, 'service', error)
+            raise SystemExit(1) from None
 
 
 if __name__ == '__main__':
