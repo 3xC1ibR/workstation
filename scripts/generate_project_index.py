@@ -84,6 +84,7 @@ class Entry:
     addresses: list[str] = field(default_factory=list)
     done: str = ""
     last_opened: str = ""
+    state_written: str = ""
 
 
 def github_repositories() -> dict[str, dict]:
@@ -343,6 +344,71 @@ def collect(root: Path) -> tuple[list[Entry], dict]:
                      "usage_since": usage_since}
 
 
+STATE_HOME = HOME / ".local/state"
+# Runtime state that automation writes, not the user: logs, diagnostics,
+# locks, caches, verification output and database journals.
+AUTOMATED_DIRECTORY_MARKERS = (
+    "log", "cache", "tmp", "temp", "verification", "validation", "backup",
+    "screens", "screenshot", "failure", "heartbeat", "health", "lock",
+)
+AUTOMATED_FILE_MARKERS = ("fail", "error", "heartbeat", "health", "lock", "cache")
+AUTOMATED_FILE_SUFFIXES = (
+    ".log", ".err", ".lock", ".pid", ".sock", ".tmp", ".swp", ".partial",
+    "-wal", "-shm", "-journal",
+)
+DORMANCY_DAYS = 30
+
+
+def application_state_activity(name: str, state_home: Path | None = None) -> datetime | None:
+    """Return the newest modification time of an application's runtime state,
+    ignoring files that daemons, logging and verification write on their own."""
+    base = (state_home or STATE_HOME) / name
+    if not base.is_dir():
+        return None
+    newest = 0.0
+    for directory, subdirectories, files in os.walk(base):
+        subdirectories[:] = [
+            d for d in subdirectories
+            if not d.startswith(".") and not any(m in d.lower() for m in AUTOMATED_DIRECTORY_MARKERS)
+        ]
+        for file in files:
+            lowered = file.lower()
+            if file.startswith(".") or lowered.endswith(AUTOMATED_FILE_SUFFIXES) \
+                    or any(m in lowered for m in AUTOMATED_FILE_MARKERS):
+                continue
+            try:
+                newest = max(newest, (Path(directory) / file).stat().st_mtime)
+            except OSError:
+                continue
+    return datetime.fromtimestamp(newest).astimezone() if newest else None
+
+
+def describe_application_usage(
+    has_interface: bool, launcher_opened: str | None, state_activity: datetime | None,
+) -> tuple[str, str]:
+    """Return the (launcher opens, state written) table cells.
+
+    A missing launcher open is "none recorded", never "never": the launcher
+    cannot see direct tailnet routes, bookmarks or installed web apps."""
+    state = state_activity.strftime("%Y-%m-%d") if state_activity else "none"
+    if not has_interface:
+        return "n/a", state
+    return ((launcher_opened or "")[:10] or "none recorded"), state
+
+
+def is_dormancy_candidate(
+    launcher_opened: str | None, state_activity: datetime | None,
+    tracked_long_enough: bool, now: datetime,
+) -> bool:
+    """True only when neither launcher opens nor runtime state show use in 30 days."""
+    if not tracked_long_enough:
+        return False
+    for moment in (datetime.fromisoformat(launcher_opened) if launcher_opened else None, state_activity):
+        if moment and (now - moment).days < DORMANCY_DAYS:
+            return False
+    return True
+
+
 def assess_applications(entries: list[Entry], attention: dict[str, list[str]]) -> str:
     """Run `personal-applications check` on every app and record launcher usage.
 
@@ -376,15 +442,18 @@ def assess_applications(entries: list[Entry], attention: dict[str, list[str]]) -
             exempt = [c.name for c in report.checks if c.status == "EXEMPT"]
             if exempt and not failures:
                 entry.done += f" (exception: {', '.join(exempt)})"
-            entry.last_opened = ((report.last_opened_at or "")[:10] or "never") if report.launcher_ids else "n/a"
+            activity = application_state_activity(Path(report.path).name)
+            entry.last_opened, entry.state_written = describe_application_usage(
+                bool(report.launcher_ids), report.last_opened_at, activity)
         if failures:
             attention["Apps failing their definition of done"].append(shorten(
                 f"{report.name}: " + "; ".join(f"{c.name}: {c.detail}" for c in failures), 240))
-        if tracked_long_enough and report.launcher_ids:
+        if report.launcher_ids and is_dormancy_candidate(
+                report.last_opened_at, application_state_activity(Path(report.path).name), tracked_long_enough, now):
             last = report.last_opened_at
-            if not last or (now - datetime.fromisoformat(last)).days >= 30:
-                attention["Apps unopened for 30 days"].append(
-                    f"{report.name} (last opened {last[:10] if last else 'never'}; candidate for .dormant/)")
+            attention["Apps unopened for 30 days"].append(
+                f"{report.name} (no launcher open recorded{' since ' + last[:10] if last else ''} and no "
+                f"user state written in {DORMANCY_DAYS} days; candidate for .dormant/)")
     return usage_since
 
 
@@ -427,11 +496,15 @@ def render(root: Path, entries: list[Entry], extra: dict) -> str:
         applications = category == "Apps"
         if applications:
             lines += [
-                "Done is the result of `personal-applications check`. Last opened comes from the launcher"
-                + (f", which has recorded opens since {extra['usage_since']}." if extra.get("usage_since") else "."),
+                "Done is the result of `personal-applications check`. Launcher opens counts only clicks on"
+                + (f" the :8447 launcher card (recorded since {extra['usage_since']})" if extra.get("usage_since") else " the :8447 launcher card")
+                + "; it cannot see direct tailnet routes, bookmarks or installed web apps, so `none recorded`",
+                "does not mean unused. State written is the newest modification of a file in",
+                "`~/.local/state/<app>/`, excluding logs, caches, locks, diagnostics and verification output; it can",
+                "still include writes by scheduled jobs, so it shows the app's data is live, not that the user opened it.",
                 "",
-                "| Path | Description | Repository | Last change | Runs as | Done | Last opened |",
-                "|---|---|---|---|---|---|---|",
+                "| Path | Description | Repository | Last change | Runs as | Done | Launcher opens | State written |",
+                "|---|---|---|---|---|---|---|---|",
             ]
         else:
             lines += ["| Path | Description | Repository | Last change | Runs as |", "|---|---|---|---|---|"]
@@ -444,7 +517,7 @@ def render(root: Path, entries: list[Entry], extra: dict) -> str:
             path = str(e.path.relative_to(root)) + ("/ (worktree)" if e.worktree else "/")
             row = f"| `{path}` | {e.description} | {e.repository} | {e.last_change} | {'<br>'.join(runs_as)} |"
             if applications:
-                row += f" {e.done} | {e.last_opened} |"
+                row += f" {e.done} | {e.last_opened} | {e.state_written} |"
             lines.append(row)
         lines.append("")
 
