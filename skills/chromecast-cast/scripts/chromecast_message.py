@@ -151,12 +151,13 @@ def prepare_audio(source, destination):
 
 
 def prepare_message(entry, directory, path):
+    spoken = speech_text(entry["text"])
+    spoken_digest = hashlib.sha256(spoken.encode()).hexdigest()
     video = path / "message.mp4"
     prepared = sender.read_json(path, "render.json")
-    if video.is_file() and prepared:
+    if video.is_file() and prepared and prepared.get("spoken_digest") == spoken_digest:
         return video, prepared["seconds"]
     update_message(path, "preparing")
-    spoken = f"Message from {entry['sender']}. {speech_text(entry['text'])}"
     source = synthesize(spoken, directory)
     audio = path / "speech.wav"
     level = prepare_audio(source, audio)
@@ -166,7 +167,8 @@ def prepare_message(entry, directory, path):
     render_seconds = time.monotonic() - started
     temporary.replace(video)
     sender.save_json(path, "render.json", {"seconds": seconds, "render_seconds": render_seconds,
-                                          "normalization": level, "voice": VOICE})
+                                          "normalization": level, "voice": VOICE,
+                                          "spoken_digest": spoken_digest})
     update_message(path, "ready", seconds=seconds)
     return video, seconds
 

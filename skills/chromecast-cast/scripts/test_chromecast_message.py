@@ -28,6 +28,32 @@ class SoundDevice:
 
 
 class MessageTests(unittest.TestCase):
+    def test_prepared_message_speaks_only_the_supplied_text_and_replaces_an_old_render(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            directory = Path(temporary)
+            path = directory / "message"
+            path.mkdir()
+            entry = {"sender": "Rook", "text": "Hello Ronnie.", "state": "ready"}
+            sender.save_json(path, "message.json", entry)
+            sender.save_json(path, "render.json", {"seconds": 9})
+            (path / "message.mp4").write_bytes(b"old-recording-with-sender-introduction")
+
+            def render(_audio, destination, _sender):
+                destination.write_bytes(b"new-recording")
+                return 3.0
+
+            with (
+                patch.object(messages, "synthesize", return_value=directory / "speech.mp3") as speech,
+                patch.object(messages, "prepare_audio", return_value={}),
+                patch.object(messages, "render_video", side_effect=render),
+            ):
+                video, seconds = messages.prepare_message(entry, directory, path)
+                self.assertEqual(video.read_bytes(), b"new-recording")
+                self.assertEqual(seconds, 3.0)
+                speech.assert_called_once_with("Hello Ronnie.", directory)
+                messages.prepare_message(entry, directory, path)
+                self.assertEqual(speech.call_count, 1)
+
     def test_same_delivery_request_launches_once_and_cannot_change_its_text(self):
         with tempfile.TemporaryDirectory() as temporary:
             directory = Path(temporary)
