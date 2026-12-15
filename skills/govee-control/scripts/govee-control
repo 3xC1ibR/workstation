@@ -1,0 +1,4 @@
+#!/bin/sh
+set -eu
+source_directory="$(dirname "$(realpath "$0")")"
+exec "$HOME/.pyenv/versions/3.12.7/bin/python3" -B "$source_directory/govee_control.py" "$@"
