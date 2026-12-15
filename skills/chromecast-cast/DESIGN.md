@@ -36,3 +36,8 @@ Process reference: the public techniques 1–6 in Anshu Chimala's
 [design workflow article](https://www.lennysnewsletter.com/p/how-to-turn-your-ai-into-a-world)
 were accessible; technique 7 was subscription-gated. The supplied image remains
 the visual brief.
+
+2026-12-14: The user requested more prominent ribbons across devices.
+The finite message renderer uses more vertical space, thicker cyan
+strands and a square-root response for quieter speech. The sender,
+black background and motion cadence remain unchanged.

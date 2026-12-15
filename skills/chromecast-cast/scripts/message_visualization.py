@@ -11,13 +11,13 @@ import numpy as np
 from PIL import Image, ImageChops, ImageDraw, ImageFilter, ImageFont
 
 STYLE = {
-    "width": 1280, "height": 720, "fps": 30, "render_scale": 1, "strand_width": 1.15,
-    "background": (0, 0, 0), "cyan": (38, 211, 242), "blue": (21, 121, 184),
+    "width": 1280, "height": 720, "fps": 30, "render_scale": 1, "strand_width": 1.55,
+    "background": (0, 0, 0), "cyan": (58, 227, 255), "blue": (21, 149, 212),
     "label_color": (182, 198, 207), "label_size": 25, "inset": 52,
     "lead_seconds": 0.8, "tail_seconds": 0.8,
     "ribbon_count": 4, "strands": 30, "points": 420,
-    "ribbon_emphasis": (1.0, 0.72, 0.63, 0.56),
-    "amplitude": 145, "spread": 76, "center": 0.53,
+    "ribbon_emphasis": (1.0, 0.82, 0.73, 0.67),
+    "amplitude": 165, "spread": 91, "center": 0.53,
     "bloom_radius": 1.4, "bloom_amount": 0.28,
     "attack": 0.045, "release": 0.55,
 }
@@ -87,19 +87,19 @@ def render_frame(seconds, features, sender):
         layer = Image.new("RGB", (width, height), STYLE["background"])
         pen = aggdraw.Draw(layer)
         spectral = float(features[1 + ribbon])
-        amplitude = scale * STYLE["amplitude"] * (0.23 + 0.77 * energy) * (0.72 + ribbon * 0.09)
+        amplitude = scale * STYLE["amplitude"] * (0.36 + 0.64 * math.sqrt(energy)) * (0.72 + ribbon * 0.09)
         phase = x * math.pi * (2.2 + ribbon * 0.3) + seconds * (0.48 + ribbon * 0.12)
         phase += ribbon * 1.67
         carrier = np.sin(phase) + 0.32 * np.sin(phase * 1.7 - seconds * 0.21 + ribbon)
         center = height * STYLE["center"] + amplitude * carrier
-        spread = scale * STYLE["spread"] * (0.36 + 0.64 * energy) * (0.7 + 0.3 * spectral)
+        spread = scale * STYLE["spread"] * (0.45 + 0.55 * math.sqrt(energy)) * (0.7 + 0.3 * spectral)
         taper = 0.32 + 0.68 * np.sin(phase * 0.63 + ribbon) ** 2
         for strand in range(STYLE["strands"]):
             depth = strand / (STYLE["strands"] - 1)
             position = depth * 2 - 1
             y = center + position * spread * taper
             y += np.sin(phase * 1.1 + position * 1.7 + seconds * 0.18) * spread * 0.19
-            luminosity = (0.2 + 0.8 * math.sin(math.pi * depth) ** 0.7) * (0.12 + 0.88 * energy)
+            luminosity = (0.2 + 0.8 * math.sin(math.pi * depth) ** 0.7) * (0.27 + 0.73 * math.sqrt(energy))
             luminosity *= STYLE["ribbon_emphasis"][ribbon] * 0.95
             mix = 0.5 + 0.5 * math.sin(ribbon * 1.5 + depth * math.pi)
             color = tuple(round((a * mix + b * (1 - mix)) * luminosity)
