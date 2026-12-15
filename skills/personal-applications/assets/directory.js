@@ -53,6 +53,7 @@
     more: [["circle", { cx: 3.5, cy: 8, r: 1.4 }], ["circle", { cx: 8, cy: 8, r: 1.4 }], ["circle", { cx: 12.5, cy: 8, r: 1.4 }]],
     pin: [["path", { d: "M6 2.5h4l-.5 4 2.5 2.5H4l2.5-2.5z" }], ["path", { d: "M8 9v4.5" }]],
     unpin: [["path", { d: "M6 2.5h4l-.5 4 2.5 2.5H4l2.5-2.5z" }], ["path", { d: "M8 9v4.5" }], ["path", { d: "M2.5 2.5l11 11" }]],
+    install: [["path", { d: "M3 6H1.5v8h13V6H13M8 10V1M5 4l3-3 3 3" }]],
     direct: [["path", { d: "M6 3.5H3.5v9h9V10" }], ["path", { d: "M9 3h4v4" }], ["path", { d: "M13 3 7.5 8.5" }]],
     rename: [["path", { d: "M10.5 3 13 5.5 6 12.5H3.5V10z" }]],
     link: [["path", { d: "M7 9a2.5 2.5 0 0 0 3.5 0l2-2A2.5 2.5 0 0 0 9 3.5l-.75.75" }], ["path", { d: "M9 7a2.5 2.5 0 0 0-3.5 0l-2 2A2.5 2.5 0 0 0 7 12.5l.75-.75" }]],
@@ -549,6 +550,39 @@
     return rect;
   }
 
+  function showInstallation(item) {
+    const dialog = document.getElementById("installation");
+    const link = document.getElementById("installation-link");
+    const copy = document.getElementById("installation-copy");
+    const address = document.getElementById("installation-address");
+    const appleMobile = /iPhone|iPad|iPod/.test(navigator.userAgent) ||
+      (navigator.platform === "MacIntel" && navigator.maxTouchPoints > 1);
+    document.getElementById("installation-title").textContent = item.title;
+    const steps = document.getElementById("installation-steps");
+    if (appleMobile) {
+      steps.textContent = "Open the app in Safari. Tap Share, then Add to Home Screen. Leave Open as Web App on and tap Add.";
+    } else if (/Android/.test(navigator.userAgent)) {
+      steps.textContent = "Open the app, tap ⋮, then choose Install and create shortcut or Add to Home screen. Tap Install.";
+    } else {
+      steps.textContent = "Open the app in your browser, then choose Install from the address bar or browser menu.";
+    }
+    document.getElementById("installation-close").onclick = () => dialog.close();
+    link.href = item.direct_url || item.url;
+    address.value = link.href;
+    address.hidden = true;
+    copy.textContent = "Copy link";
+    copy.onclick = async () => {
+      try {
+        await navigator.clipboard.writeText(link.href);
+        copy.textContent = "Copied";
+      } catch {
+        address.hidden = false;
+        address.select();
+      }
+    };
+    dialog.showModal();
+  }
+
   function openActionMenu(item, anchor, { toggle = true, point = null, touch = false } = {}) {
     if (state.activeMenuId === item.id) {
       if (toggle) closeActionMenu();
@@ -564,6 +598,7 @@
     const inactive = item.archived || item.availability === "offline";
 
     if (!inactive) {
+      addMenuItem("Add to Home Screen…", "install", () => showInstallation(item));
       addMenuItem(item.pinned ? "Unpin" : "Pin", item.pinned ? "unpin" : "pin", async () => {
         await mutate("/api/pin", { id: item.id, pinned: !item.pinned });
         showToast(item.pinned ? "Unpinned" : "Pinned");
@@ -679,17 +714,24 @@
     }
     const link = event.target.closest(".tile-link");
     if (!link) return;
-    if (state.suppressClick) {
-      state.suppressClick = false;
-      event.preventDefault();
-      event.stopPropagation();
-      return;
-    }
     const item = itemFor(link);
     if (item && !item.url.startsWith("/open/")) {
       mutate("/api/open", { id: item.id }, { keepalive: true }).catch(() => {});
     }
   });
+
+  // A release can be retargeted to the overlay, including a menu item under the finger.
+  // Ignore it in capture, but never discard the next deliberate tap or keyboard action.
+  document.addEventListener("pointerdown", () => {
+    state.suppressClick = false;
+    cancelPress();
+  }, true);
+  document.addEventListener("click", (event) => {
+    if (!state.suppressClick || event.detail === 0) return;
+    state.suppressClick = false;
+    event.preventDefault();
+    event.stopPropagation();
+  }, true);
 
   els.catalogRoot.addEventListener("contextmenu", (event) => {
     const link = event.target.closest(".tile-link");
@@ -697,14 +739,15 @@
     const item = itemFor(link);
     if (!item) return;
     event.preventDefault();
-    if (state.press?.fired) return;
+    if (state.suppressClick) return;
     cancelPress();
-    // A mouse right-click opens at the pointer; touch and the keyboard Menu key anchor to the icon.
+    const touch = state.lastPointer !== "mouse" && event.button !== 2;
     const atPointer = state.lastPointer === "mouse" && event.button === 2;
+    state.suppressClick = touch;
     openActionMenu(item, link, {
       toggle: false,
       point: atPointer ? { x: event.clientX, y: event.clientY } : null,
-      touch: state.lastPointer === "touch",
+      touch,
     });
   });
 
@@ -715,34 +758,33 @@
 
   els.catalogRoot.addEventListener("pointerdown", (event) => {
     state.lastPointer = event.pointerType || "mouse";
-    if (state.lastPointer === "mouse") return;
+    if (state.lastPointer === "mouse" || !event.isPrimary) return;
     const link = event.target.closest(".tile-link");
     if (!link) return;
-    cancelPress();
-    const press = { x: event.clientX, y: event.clientY, fired: false };
+    const press = { id: event.pointerId, x: event.clientX, y: event.clientY };
     press.timer = setTimeout(() => {
+      cancelPress();
       const item = itemFor(link);
-      if (!item) return;
-      press.fired = true;
+      if (!link.isConnected || !item) return;
       state.suppressClick = true;
-      if (navigator.vibrate) navigator.vibrate(8);
       openActionMenu(item, link, { toggle: false, touch: true });
+      navigator.vibrate?.(8);
     }, LONG_PRESS_MS);
     state.press = press;
   });
 
-  els.catalogRoot.addEventListener("pointermove", (event) => {
-    if (!state.press || state.press.fired) return;
+  document.addEventListener("pointermove", (event) => {
+    if (state.press?.id !== event.pointerId) return;
     if (Math.hypot(event.clientX - state.press.x, event.clientY - state.press.y) > LONG_PRESS_SLOP) cancelPress();
-  });
+  }, true);
 
-  ["pointerup", "pointercancel"].forEach((type) => {
-    els.catalogRoot.addEventListener(type, () => {
-      const fired = state.press?.fired;
-      cancelPress();
-      if (fired) setTimeout(() => (state.suppressClick = false), 400);
-    });
-  });
+  for (const type of ["pointerup", "pointercancel"]) {
+    document.addEventListener(type, cancelPress, true);
+  }
+  document.addEventListener("touchend", (event) => {
+    if (state.suppressClick && event.cancelable) event.preventDefault();
+  }, { capture: true, passive: false });
+  window.addEventListener("blur", cancelPress);
 
   /* Rename */
   function openRenameDialog(item) {
@@ -804,18 +846,9 @@
     }
   });
 
-  // The click that ends a long-press lands on the scrim; it must not dismiss the menu it just opened.
-  els.scrim.addEventListener("click", (event) => {
-    event.stopPropagation();
-    if (state.suppressClick) {
-      state.suppressClick = false;
-      return;
-    }
-    closeActionMenu({ restoreFocus: false });
-  });
   els.scrim.addEventListener("contextmenu", (event) => {
     event.preventDefault();
-    closeActionMenu({ restoreFocus: false });
+    if (!state.suppressClick) closeActionMenu({ restoreFocus: false });
   });
 
   document.addEventListener("click", (event) => {
@@ -841,7 +874,10 @@
     }
   });
 
-  window.addEventListener("scroll", () => closeActionMenu({ restoreFocus: false }), { passive: true });
+  window.addEventListener("scroll", () => {
+    cancelPress();
+    closeActionMenu({ restoreFocus: false });
+  }, { passive: true });
 
   if ("serviceWorker" in navigator) {
     navigator.serviceWorker.register("/service-worker.js").catch(() => {});

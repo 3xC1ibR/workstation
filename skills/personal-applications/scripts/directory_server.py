@@ -57,7 +57,7 @@ DIRECTORY_CSP = (
 )
 VIEWER_CSP = (
     "default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' data:; "
-    "frame-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'"
+    "frame-src 'self'; manifest-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'"
 )
 
 STATIC_ASSETS = {
@@ -179,14 +179,16 @@ def render_viewer_page(identifier: str, title: str, target_path: str) -> str:
   <meta name="theme-color" content="#f6f5f1" media="(prefers-color-scheme: light)">
   <meta name="theme-color" content="#141416" media="(prefers-color-scheme: dark)">
   <meta name="apple-mobile-web-app-capable" content="yes">
-  <title>{safe_title} · Applications</title>
-  <link rel="icon" href="/favicon.svg" type="image/svg+xml">
+  <meta name="apple-mobile-web-app-title" content="{safe_title}">
+  <title>{safe_title}</title>
+  <link rel="manifest" href="{safe_target}manifest.webmanifest">
+  <link rel="icon" href="/api/icons/{safe_id}?fallback=application">
   <link rel="stylesheet" href="/tokens.css">
   <link rel="stylesheet" href="/viewer.css">
 </head>
 <body class="viewer-body" data-application-id="{safe_id}">
   <header class="viewer-bar">
-    <a class="viewer-back" href="/">&#8592; Applications</a>
+    <a class="viewer-back" href="/open/">&#8592; Applications</a>
     <h1 class="viewer-title">{safe_title}</h1>
     <a class="viewer-direct" href="{safe_target}" target="_blank" rel="noopener">Direct &#8599;</a>
   </header>
@@ -229,8 +231,10 @@ def manifest_bytes() -> bytes:
         "name": "Applications",
         "short_name": "Apps",
         "description": "Personal web application directory for this workstation.",
-        "start_url": "/",
-        "scope": "/",
+        # Preserve the original implicit identity while excluding installed applications.
+        "id": "/",
+        "start_url": "/open/",
+        "scope": "/open/",
         "display": "standalone",
         "background_color": "#f6f5f1",
         "theme_color": "#f6f5f1",
@@ -363,9 +367,14 @@ def make_server(
             start = f"/{prefix}/{identifier}/"
             manifest = json.loads(manifest_bytes())
             manifest.update(id=start, name=entry.get("title") or identifier, short_name=entry.get("title") or identifier,
-                            start_url=start, scope=start)
-            if store.icon_bytes(identifier):
-                manifest["icons"].insert(0, {"src":f"/api/icons/{identifier}","sizes":"any"})
+                            start_url=start, scope=start, description=entry.get("summary") or "")
+            icon = store.icon_bytes(identifier)
+            if icon:
+                # Chrome prefers fixed-size launcher PNGs over an application's scalable icon.
+                # Keep fallbacks for rasters that might be too small to install.
+                if icon[1] == "image/svg+xml":
+                    manifest["icons"] = []
+                manifest["icons"].insert(0, {"src": f"/api/icons/{identifier}", "type": icon[1], "sizes": "any"})
             self.send_payload(200, manifest, "application/manifest+json")
 
         def _serve_hosted_application(self, raw_path: str) -> None:
@@ -524,7 +533,7 @@ def make_server(
             parsed = urlsplit(self.path)
             path = parsed.path
 
-            if path == "/":
+            if path in ("/", "/open/"):
                 html_bytes = (ASSETS_DIR / "directory.html").read_bytes()
                 html_bytes = attach_feedback(html_bytes, "personal-applications")
                 self.send_payload(200, html_bytes, "text/html; charset=utf-8")
@@ -578,6 +587,11 @@ def make_server(
                     return
                 store.record_open(identifier)
                 target = f"/applications/{identifier}/" if entry["kind"] == "hosted_static" else f"/proxy/{identifier}/"
+                # Android Chrome checks the top-level URL against installed scopes before
+                # reading the manifest. A framed app under /open/ matches the launcher.
+                if "Android" in self.headers.get("User-Agent", "") or self.headers.get("Sec-CH-UA-Platform") == '"Android"':
+                    self.send_payload(302, b"", location=target)
+                    return
                 page = render_viewer_page(identifier, entry.get("title") or identifier, target)
                 self.send_payload(200, page.encode("utf-8"), "text/html; charset=utf-8", csp=VIEWER_CSP)
             elif path.startswith("/applications/"):

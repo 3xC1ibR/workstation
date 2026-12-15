@@ -90,6 +90,18 @@
     </div>
   </div>
 
+  <dialog id="installation" class="dialog-panel installation" aria-labelledby="installation-title">
+    <h2 id="installation-title" class="dialog-title"></h2>
+    <p id="installation-steps"></p>
+    <p id="installation-fallback">If the link stays in Apps, copy it and paste it into your browser.</p>
+    <input id="installation-address" class="field-input" aria-label="Direct link" readonly hidden>
+    <div class="dialog-actions">
+      <button type="button" class="bar-button" id="installation-close">Close</button>
+      <button type="button" class="bar-button" id="installation-copy">Copy link</button>
+      <a class="primary-button" target="_blank" rel="noopener" id="installation-link">Open app ↗</a>
+    </div>
+  </dialog>
+
   <dialog class="notification-drawer" id="notification-drawer" aria-labelledby="notifications-title">
     <header><h2 class="dialog-title" id="notifications-title">Notifications</h2>
       <form method="dialog"><button class="bar-button" type="submit">Close</button></form></header>

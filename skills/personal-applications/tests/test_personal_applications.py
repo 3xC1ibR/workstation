@@ -330,6 +330,11 @@ class ApplicationIconTests(unittest.TestCase):
             self.assertEqual(status, 200)
             icon_url = {item["id"]: item for item in json.loads(catalog_body)["active"]}["iconic"]["icon_url"]
 
+            _, payload, _ = http_request(f"{base}/applications/iconic/manifest.webmanifest")
+            self.assertEqual(json.loads(payload)["icons"], [
+                {"src": "/api/icons/iconic", "type": "image/svg+xml", "sizes": "any"}
+            ])
+
             status, body, headers = http_request(f"{base}{icon_url}")
             self.assertEqual(status, 200)
             self.assertEqual(body, SVG_ICON)
@@ -357,6 +362,9 @@ class DirectoryServerTests(unittest.TestCase):
                 pass
 
             def do_GET(self):
+                if self.path == "/manifest.webmanifest":
+                    self.send_error(404)
+                    return
                 if self.path == "/slow":
                     time.sleep(1.5)
                 body = f"upstream:{self.path}".encode("utf-8")
@@ -411,6 +419,29 @@ class DirectoryServerTests(unittest.TestCase):
         status, app_html, _ = http_request(f"{self.base}/applications/demo-tool/")
         self.assertEqual(status, 200)
         self.assertIn(b"Demo body", app_html)
+
+    def test_launcher_and_applications_have_independent_installation_scopes(self):
+        launcher = json.loads(http_request(f"{self.base}/manifest.webmanifest")[1])
+        self.assertEqual(launcher["id"], "/")  # Original implicit identity.
+        self.assertEqual(launcher["start_url"], launcher["scope"])
+        status, page, _ = http_request(self.base + launcher["start_url"])
+        self.assertEqual(status, 200)
+        self.assertIn(b'id="catalog-root"', page)
+        for prefix, identifier in (("applications", "demo-tool"), ("proxy", "backend-tool")):
+            start = f"/{prefix}/{identifier}/"
+            self.assertFalse(start.startswith(launcher["scope"]))
+            request = urllib.request.Request(f"{self.base}/open/{identifier}", headers={"User-Agent": "Android"})
+            with urllib.request.urlopen(request, timeout=5) as response:
+                self.assertEqual(response.geturl(), self.base + start)
+            status, viewer, headers = http_request(f"{self.base}/open/{identifier}")
+            self.assertEqual(status, 200)
+            self.assertIn("manifest-src 'self'", headers["Content-Security-Policy"])
+            self.assertIn(f'rel="manifest" href="{start}manifest.webmanifest"'.encode(), viewer)
+            status, body, _ = http_request(f"{self.base}{start}manifest.webmanifest")
+            self.assertEqual(status, 200)
+            manifest = json.loads(body)
+            for key in ("id", "start_url", "scope"):
+                self.assertEqual(manifest[key], start)
 
     def test_state_api_and_csrf_protected_mutations(self):
         # Per-app state PUT & GET

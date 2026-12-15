@@ -384,7 +384,7 @@ svg {
   background: var(--surface-quiet);
 }
 
-/* Actions button: revealed on hover and keyboard focus (desktop); touch uses long-press */
+/* Desktop reveals actions on hover or focus. Touch also has a visible alternative to holding. */
 .tile-actions {
   position: absolute;
   top: calc(var(--tile-plate-pad) - var(--badge-size) / 4);
@@ -428,6 +428,19 @@ svg {
   opacity: 1;
   transform: none;
   transition-delay: 0s;
+}
+
+@media (any-pointer: coarse) {
+  .tile-actions {
+    visibility: visible;
+    opacity: 1;
+    transform: none;
+  }
+  .tile-actions::before { inset: -5px; }
+  .tile-link .notification-count {
+    left: auto;
+    right: calc(50% + var(--icon-size) / 2 - var(--badge-size) / 2);
+  }
 }
 
 @media (hover: hover) {
@@ -599,7 +612,9 @@ svg {
   z-index: var(--layer-popover);
   width: var(--popover-width);
   max-width: calc(100vw - 24px);
-  overflow: hidden;
+  max-height: calc(100dvh - 24px - env(safe-area-inset-top) - env(safe-area-inset-bottom));
+  overflow-y: auto;
+  overscroll-behavior: contain;
   border: var(--stroke) solid var(--rule);
   border-radius: var(--popover-radius);
   background: var(--surface);
@@ -687,6 +702,20 @@ svg {
   margin: var(--space-1) 0;
   background: var(--rule);
 }
+
+body:has(.action-popover:not([hidden]), .installation[open]) personal-app-feedback { visibility: hidden; }
+
+.dialog-panel.installation {
+  width: min(var(--dialog-width), calc(100% - 24px));
+  color: var(--ink);
+  overflow-wrap: anywhere;
+}
+.installation::backdrop { background: var(--scrim); }
+.installation .field-input { width: 100%; }
+.installation .dialog-actions { flex-wrap: wrap; }
+.installation .primary-button { display: inline-flex; align-items: center; }
+.installation .dialog-actions > * { min-height: var(--touch-height); }
+#installation-fallback { font-size: var(--text-secondary); color: var(--ink-secondary); }
 
 /* Rename dialog */
 .dialog-backdrop {
@@ -837,11 +866,12 @@ svg {
   }
 
   .dock .tile {
+    --icon-size: var(--icon-size-dock);
+    --tile-plate-pad: 0px;
     width: 20%;
   }
 
   .dock .tile-link {
-    --icon-size: var(--icon-size-dock);
     gap: var(--dock-label-gap);
     width: 100%;
     min-width: 0;
