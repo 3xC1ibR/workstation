@@ -1,0 +1,24 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+  <key>Label</key><string>com.rquinonez.subscription-capacity</string>
+  <key>ProgramArguments</key>
+  <array>
+    <string>/Users/walle/.pyenv/versions/3.12.7/bin/python3</string>
+    <string>-B</string>
+    <string>/opt/projects/workstation/scripts/guard_subscription_capacity.py</string>
+    <string>--apply</string>
+  </array>
+  <key>RunAtLoad</key><true/>
+  <key>StartInterval</key><integer>600</integer>
+  <key>ProcessType</key><string>Background</string>
+  <key>Nice</key><integer>10</integer>
+  <key>LowPriorityIO</key><true/>
+  <key>EnvironmentVariables</key>
+  <dict>
+    <key>AGENT_COORD_SESSION_ID</key><string>subscription-capacity-guard</string>
+    <key>PATH</key><string>/Users/walle/.pyenv/versions/3.12.7/bin:/Users/walle/.local/bin:/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin</string>
+  </dict>
+</dict>
+</plist>
