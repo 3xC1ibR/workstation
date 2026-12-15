@@ -328,6 +328,13 @@ icon so it is recognizable at a glance:
 The directory fetches, validates, and serves icons from its own origin at
 `/api/icons/<identifier>`. Applications without an icon get a generated monogram tile.
 
+iOS ignores SVG when a page is added to the Home Screen and falls back to the
+directory's own icon. An application that only has an SVG mark therefore needs a
+PNG. A bundled mark in `assets/icons/<identifier>.svg` needs a 180x180 PNG beside
+it; render both with `swift scripts/render_application_icon_rasters.swift assets/icons`.
+The directory then adds an `apple-touch-icon` to the application's pages and its
+manifest. A page that declares its own `apple-touch-icon` keeps it.
+
 ## Register a backend-served application
 
 When an application genuinely needs its own local HTTP server (for example a

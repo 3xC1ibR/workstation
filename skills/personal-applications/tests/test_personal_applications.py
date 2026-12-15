@@ -346,6 +346,14 @@ class ApplicationIconTests(unittest.TestCase):
             self.assertEqual(status, 404)
             status, _, _ = http_request(f"{base}/api/icons/missing-app")
             self.assertEqual(status, 404)
+
+            # Home Screen rasters exist only for bundled marks.
+            status, body, headers = http_request(f"{base}/api/icons/kitchen-music?format=png")
+            self.assertEqual(status, 200)
+            self.assertEqual(headers["Content-Type"], "image/png")
+            self.assertEqual(body[:8], b"\x89PNG\r\n\x1a\n")
+            status, _, _ = http_request(f"{base}/api/icons/iconic?format=png")
+            self.assertEqual(status, 404)
         finally:
             server.shutdown()
             server.server_close()

@@ -60,6 +60,12 @@ APPLICATION_ICONS = {
     path.stem.replace("tailnet--", "tailnet:", 1): path.read_bytes()
     for path in (Path(__file__).resolve().parents[1] / "assets" / "icons").glob("*.svg")
 }
+# iOS ignores SVG for Home Screen icons, so each local mark ships a 180x180 PNG rendered by
+# scripts/render_application_icon_rasters.swift; it backs the injected apple-touch-icon.
+APPLICATION_ICON_RASTERS = {
+    path.stem.replace("tailnet--", "tailnet:", 1): path.read_bytes()
+    for path in (Path(__file__).resolve().parents[1] / "assets" / "icons").glob("*.png")
+}
 
 
 class DirectoryError(ValueError):

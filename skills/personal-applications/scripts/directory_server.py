@@ -34,6 +34,7 @@ from display_profile import DisplayProfile, attach_display
 from directory_icons import ICON_RESPONSE_CSP
 from directory_store import (
     APPLICATION_ICONS,
+    APPLICATION_ICON_RASTERS,
     DirectoryError,
     DirectoryStore,
     IDENTIFIER_PATTERN,
@@ -207,6 +208,12 @@ def attach_manifest(document, prefix, identifier):
         icon = f'<link rel="icon" type="image/svg+xml" href="/api/icons/{identifier}">'.encode()
         document = document[:end] + icon + document[end:]
         end += len(icon)
+    declared = re.search(br"""<link\b[^>]*\brel\s*=\s*["']?apple-touch-icon""", document[:end or 65536], re.I)
+    if identifier in APPLICATION_ICON_RASTERS and not declared:
+        # Without this, iOS uses the directory origin's apple-touch-icon for every application.
+        touch = f'<link rel="apple-touch-icon" sizes="180x180" href="/api/icons/{identifier}?format=png">'.encode()
+        document = document[:end] + touch + document[end:]
+        end += len(touch)
     if re.search(br"""<link\b[^>]*\brel\s*=\s*["']?manifest\b""", document[:end or 65536], re.I):
         return document
     link = f'<link rel="manifest" href="/{prefix}/{identifier}/manifest.webmanifest">'.encode()
@@ -351,6 +358,14 @@ def make_server(
             if not application_id or len(application_id) > 200:
                 self.send_payload(404, {"error": "Icon not found."})
                 return
+            if parse_qs(urlsplit(self.path).query).get("format") == ["png"]:
+                raster = APPLICATION_ICON_RASTERS.get(application_id)
+                if raster is None:
+                    self.send_payload(404, {"error": "Icon not found."})
+                    return
+                self.send_payload(200, raster, "image/png", csp=ICON_RESPONSE_CSP,
+                                  cache_control="public, max-age=86400")
+                return
             icon = store.icon_bytes(application_id)
             if icon is None:
                 fallback = parse_qs(urlsplit(self.path).query).get("fallback", [])
@@ -385,6 +400,9 @@ def make_server(
                 if icon[1] == "image/svg+xml":
                     manifest["icons"] = []
                 manifest["icons"].insert(0, {"src": f"/api/icons/{identifier}", "type": icon[1], "sizes": "any"})
+            if identifier in APPLICATION_ICON_RASTERS:
+                manifest["icons"].append({"src": f"/api/icons/{identifier}?format=png", "type": "image/png",
+                                          "sizes": "180x180"})
             self.send_payload(200, manifest, "application/manifest+json")
 
         def _serve_hosted_application(self, raw_path: str) -> None:

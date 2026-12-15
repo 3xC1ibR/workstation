@@ -22,3 +22,21 @@ def test_existing_manifest_and_unrelated_sites_are_preserved():
     output = attach_manifest(page, "proxy", "kitchen-music")
     assert b"/api/icons/kitchen-music" in output
     assert output.count(b'rel="manifest"') == 1
+
+
+def test_every_bundled_icon_has_a_home_screen_raster():
+    from directory_store import APPLICATION_ICON_RASTERS
+
+    assert APPLICATION_ICON_RASTERS.keys() == APPLICATION_ICONS.keys()
+    for raster in APPLICATION_ICON_RASTERS.values():
+        assert raster[:8] == b"\x89PNG\r\n\x1a\n"
+        assert raster[16:24] == (180).to_bytes(4, "big") * 2
+
+
+def test_home_screen_icon_is_declared_once():
+    page = b"<html><head><title>Kitchen</title></head><body></body></html>"
+    output = attach_manifest(page, "proxy", "kitchen-music")
+    assert b'rel="apple-touch-icon" sizes="180x180" href="/api/icons/kitchen-music?format=png"' in output
+    declared = b'<head><link rel="apple-touch-icon" href="touch.png"></head>'
+    assert attach_manifest(declared, "proxy", "kitchen-music").count(b"apple-touch-icon") == 1
+    assert b"apple-touch-icon" not in attach_manifest(page, "proxy", "sample")
