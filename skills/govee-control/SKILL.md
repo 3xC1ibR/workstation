@@ -30,10 +30,16 @@ identify them without a request for a visible test.
   Brightness is 1–100 percent. Use six hex digits without # or 2000–9000 K
   within the device's range. Include `--power on` to light an off bulb. Use
   `--power off` alone to turn it off.
-- The H6076 floor lamps here report unreliable RGB and white temperatures.
-  Their visible color is unknown. Identify them by a distinct brightness
-  change or device ID. A requested color command is sent once and marked
-  unverified. Do not repeat it solely because color cannot be confirmed.
+- On H6076 floor lamps, `color: unknown` includes active effects. We observed
+  identical white RGB values while three different effects were running.
+  The [LAN status reply](https://app-h5.govee.com/user-manual/wlan-guide)
+  has no active scene name or per-segment colors. Use a distinct brightness
+  change or device ID for identification.
+- For a brightness request, send only brightness to an already lit lamp.
+  Setting RGB or white temperature can replace an effect that the controller
+  cannot reconstruct from status. Avoid color changes as a diagnostic.
+  A requested color command is sent once and marked unverified. Do not
+  repeat it solely because color cannot be confirmed.
 - The command checks every target before sending changes. A failure during
   application can leave a group partly changed. Check JSON and exit status,
   report any unconfirmed lights and read status before retrying. Verification relies on
