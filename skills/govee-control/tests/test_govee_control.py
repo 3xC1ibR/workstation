@@ -21,6 +21,7 @@ THIRD = "01:02:03:04:05:06:07:10"
 
 class SimulatedNetwork:
     def __init__(self):
+        self.model = "H6008"
         self.hosts = {FIRST: "192.168.2.10", SECOND: "192.168.2.11", THIRD: "192.168.2.12"}
         self.states = {
             key: {"onOff": 1, "brightness": 25, "colorTemInKelvin": 3000} for key in self.hosts
@@ -49,7 +50,7 @@ class SimulatedNetwork:
             assert destination == ("239.255.255.250", 4001)
             assert data == {"account_topic": "reserve"}
             for key, host in self.hosts.items():
-                self.respond(host, "scan", {"ip": host, "device": key, "sku": "H6008"})
+                self.respond(host, "scan", {"ip": host, "device": key, "sku": self.model})
             return
         address, port = destination
         assert port == 4003
@@ -120,6 +121,30 @@ class CommandTests(unittest.TestCase):
         self.assertEqual(
             [json.loads(line)["operation"] for line in log.splitlines()], ["discover", "set"]
         )
+
+    def test_floor_lamp_reports_only_reliable_fields(self):
+        self.transport.model = "H6076"
+        self.transport.states[FIRST].update(
+            color={"r": 255, "g": 255, "b": 255}, colorTemInKelvin=0
+        )
+        for device in self.invoke("discover")["devices"]:
+            self.assertEqual(device["state"], {"power": "on", "brightness": 25, "color": "unknown"})
+        self.register_pair()
+        result = self.invoke("set", "desk", "--brightness", "1")
+        self.assertTrue(result["lights"]["desk"]["verified"])
+        self.assertEqual(self.invoke("status")["lights"]["desk"]["state"]["brightness"], 1)
+        self.assertEqual(self.invoke("status")["lights"]["shelf"]["state"]["color"], "unknown")
+
+    def test_floor_lamp_does_not_skip_or_claim_matching_color(self):
+        self.transport.model = "H6076"
+        self.register_pair()
+        for field, value in (("kelvin", "3000"), ("rgb", "FFFFFF")):
+            self.transport.writes.clear()
+            result = self.invoke("set", "desk", "--" + field, value, success=False)
+            self.assertEqual(len(self.transport.writes), 1)
+            self.assertEqual(self.transport.writes[0][1], "colorwc")
+            self.assertFalse(result["lights"]["desk"]["verified"])
+            self.assertEqual(result["lights"]["desk"]["unverified"], [field])
 
     def test_duplicate_names_are_rejected(self):
         self.register_pair()

@@ -90,6 +90,16 @@ def read_registry():
     return registry
 
 
+def read_state(network, identifier, model):
+    state = network.status(identifier)
+    if model == "H6076":
+        # The lamps can return white and a temperature unrelated to the visible color.
+        state.pop("rgb", None)
+        state.pop("kelvin", None)
+        state["color"] = "unknown"
+    return state
+
+
 def register(network, models, registry, options):
     identifier = options.identifier
     if identifier not in models:
@@ -100,7 +110,7 @@ def register(network, models, registry, options):
     previous = registry.get(identifier, {})
     if previous.get("model", models[identifier]) != models[identifier]:
         raise ControlError("Model differs from registration")
-    state = network.status(identifier)
+    state = read_state(network, identifier, models[identifier])
     if "brightness" not in state:
         raise ControlError("This device did not report a light brightness")
     light = {"name": options.name, "model": models[identifier], "room": options.room}
@@ -131,14 +141,22 @@ def select(registry, targets):
     return selected
 
 
-def apply_changes(network, identifier, current, changes):
+def apply_changes(network, identifier, model, current, changes):
     for setting, value in changes.items():
         if current.get(setting) != value:
             network.change(identifier, setting, value)
+    unverified = set(changes) & {"rgb", "kelvin"} if model == "H6076" else set()
     for delay in (0.1, 0.35, 0.7):
         time.sleep(delay)
-        state = network.status(identifier)
-        if all(state.get(key) == value for key, value in changes.items()):
+        state = read_state(network, identifier, model)
+        if all(state.get(key) == changes[key] for key in changes.keys() - unverified):
+            if unverified:
+                return {
+                    "state": state,
+                    "verified": False,
+                    "unverified": sorted(unverified),
+                    "error": "Color command sent. H6076 color cannot be verified over LAN.",
+                }
             return {"state": state, "verified": True}
     return {"state": state, "verified": False, "error": "Reported state differs from request"}
 
@@ -178,7 +196,7 @@ def execute(network, options):
         for device in devices:
             if device["reachable"]:
                 try:
-                    device["state"] = network.status(device["id"])
+                    device["state"] = read_state(network, device["id"], device["model"])
                 except (ControlError, OSError) as error:
                     device["error"] = diagnostic(error)
                     result["error"] = "Discovery succeeded but some status requests failed"
@@ -195,7 +213,7 @@ def execute(network, options):
                 raise ControlError("No discovery response")
             if models[identifier] != light["model"]:
                 raise ControlError("Device model changed")
-            state = network.status(identifier)
+            state = read_state(network, identifier, light["model"])
             results[light["name"]] = {"state": state}
             if writing and state["power"] == "off" and options.power is None:
                 raise ControlError("Light is off. Include --power on to enable it.")
@@ -215,7 +233,7 @@ def execute(network, options):
         name = light["name"]
         try:
             results[name] = apply_changes(
-                network, identifier, results[name]["state"], options.changes
+                network, identifier, light["model"], results[name]["state"], options.changes
             )
         except (ControlError, OSError) as error:
             results[name] = {"verified": False, "error": diagnostic(error)}
