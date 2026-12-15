@@ -11,10 +11,11 @@ from http.cookies import SimpleCookie
 
 sys.path.insert(0, "/opt/projects/.agent-os/agents/shared")
 import nighthawk_soap as soap
-from nighthawk_focus import INFRASTRUCTURE, STATE as SHARED_STATE, lock, save
+from nighthawk_focus import FocusError, FocusRouter, INFRASTRUCTURE, STATE as SHARED_STATE, lock, save
 
 MAC = re.compile(r"\b(?:[A-Fa-f0-9]{2}:){5}[A-Fa-f0-9]{2}\b")
 SESSION_LOCK = SHARED_STATE.parent / "session.lock"
+SOAP_RULE_LABELS = {"Allow": "Allowed", "Block": "Blocked"}
 
 
 class AccessError(Exception):
@@ -57,7 +58,32 @@ def parse_policy(text, mac):
                 connected=connected_now, name=name, ip=ip)
 
 
-def read_access_table():
+def read_attached_policies():
+    router = FocusRouter(enabled=False, pause_seconds=0.2)
+    try:
+        router.authenticate()
+        enabled = router.master_enabled()
+        rows = router.devices()
+    except (FocusError, soap.RouterError) as error:
+        raise AccessError(str(error)) from error
+    finally:
+        router.close()
+    attached = {}
+    for row in rows:
+        rule = SOAP_RULE_LABELS.get(row.get("AllowOrBlock"))
+        if rule is None:
+            raise AccessError("unrecognized-device-rule")
+        attached[row["MAC"].upper()] = dict(
+            enabled=enabled,
+            rule=rule,
+            connected=True,
+            name=row.get("Name"),
+            ip=row.get("IP"),
+        )
+    return enabled, attached
+
+
+def read_access_table(timeout=8, settle_seconds=2):
     cookies = SimpleCookie()
     authorization = None
 
@@ -69,7 +95,7 @@ def read_access_table():
                 headers["Authorization"] = authorization
             if cookies:
                 headers["Cookie"] = "; ".join(k + "=" + v.value for k, v in cookies.items())
-            connection = soap.PinnedConnection(soap.GATEWAY, 443, timeout=45,
+            connection = soap.PinnedConnection(soap.GATEWAY, 443, timeout=timeout,
                                                context=ssl._create_unverified_context())
             try:
                 connection.request("GET", path, headers=headers)
@@ -95,12 +121,19 @@ def read_access_table():
     page = get("/access_control.htm", "/adv_index.htm")
     if "accesscontrol_show.htm" not in page.lower():
         raise AccessError("access-list-view-unavailable")
-    time.sleep(6)
+    time.sleep(settle_seconds)
     return get("/AccessControl_show.htm", "/access_control.htm")
 
 
 def read_policy(mac):
-    return parse_policy(read_access_table(), mac)
+    normalized = mac.upper()
+    try:
+        _, attached = read_attached_policies()
+    except AccessError:
+        attached = None
+    if attached is not None and normalized in attached:
+        return attached[normalized]
+    return parse_policy(read_access_table(), normalized)
 
 
 def change_rule(device, rule):

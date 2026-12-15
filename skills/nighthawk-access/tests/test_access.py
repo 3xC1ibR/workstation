@@ -130,8 +130,10 @@ class PauseTests(unittest.TestCase):
             connected_count=1,
             offline_count=1,
         )
-        with mock.patch.object(access, "read_access_table", return_value=html) as fetch:
+        with mock.patch.object(access, "read_attached_policies", return_value=(True, {ADDRESS: ONLINE})) as soap_fetch, \
+                mock.patch.object(access, "read_access_table", return_value=html) as fetch:
             report = access.summary(if_configured=True)
+        soap_fetch.assert_called_once()
         fetch.assert_called_once()
         self.assertEqual("ok", report["status"])
         self.assertEqual({"connected": True, "rule": "Allowed", "home_identity_verified": True}, report["devices"]["fone"])
@@ -139,6 +141,38 @@ class PauseTests(unittest.TestCase):
         serialized = json.dumps(report)
         self.assertNotIn(ADDRESS, serialized)
         self.assertNotIn("192.0.2.10", serialized)
+
+    def test_summary_uses_soap_alone_when_all_registered_devices_are_attached(self):
+        ipad_mac = "02:00:00:00:00:02"
+        access.save(access.DEVICES, {
+            "ipad": {"mac": ipad_mac, "name": "IPAD", "peer": "ipad-peer", "verified": True},
+            "fone": DEVICE,
+        })
+        attached = {
+            ADDRESS: ONLINE,
+            ipad_mac: {**ONLINE, "name": "IPAD", "ip": "192.0.2.11"},
+        }
+        with mock.patch.object(access, "read_attached_policies", return_value=(True, attached)) as soap_fetch, \
+                mock.patch.object(access, "read_access_table", side_effect=AssertionError("HTML table should not be read")):
+            report = access.summary(if_configured=True)
+        soap_fetch.assert_called_once()
+        self.assertEqual("ok", report["status"])
+        self.assertTrue(report["access_control_enabled"])
+        self.assertTrue(report["devices"]["fone"]["connected"])
+        self.assertTrue(report["devices"]["ipad"]["connected"])
+
+    def test_summary_degrades_gracefully_when_html_access_table_times_out_for_offline_device(self):
+        ipad_mac = "02:00:00:00:00:02"
+        access.save(access.DEVICES, {
+            "ipad": {"mac": ipad_mac, "name": "IPAD", "peer": "ipad-peer", "verified": True},
+            "fone": DEVICE,
+        })
+        with mock.patch.object(access, "read_attached_policies", return_value=(True, {ADDRESS: ONLINE})), \
+                mock.patch.object(access, "read_access_table", side_effect=TimeoutError("wedged CGI")):
+            report = access.summary(if_configured=True)
+        self.assertEqual("ok", report["status"])
+        self.assertEqual({"connected": True, "rule": "Allowed", "home_identity_verified": True}, report["devices"]["fone"])
+        self.assertEqual({"connected": False, "rule": "Unknown", "home_identity_verified": True}, report["devices"]["ipad"])
 
     def test_summary_if_configured_returns_unconfigured_when_missing(self):
         access.DEVICES.unlink()

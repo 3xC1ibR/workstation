@@ -13,7 +13,7 @@ from pathlib import Path
 
 from zoneinfo import ZoneInfo
 
-from router_access import AccessError, INFRASTRUCTURE, MAC, SESSION_LOCK, SHARED_STATE, change_rule, lock, parse_policy, read_access_table, read_policy, save
+from router_access import AccessError, INFRASTRUCTURE, MAC, SESSION_LOCK, SHARED_STATE, change_rule, lock, parse_policy, read_access_table, read_attached_policies, read_policy, save
 
 STATE = Path.home() / ".local/state/nighthawk-access"
 PENDING = STATE / "pending"
@@ -193,12 +193,36 @@ def summary(if_configured=False):
         if if_configured:
             return {"status": "unconfigured"}
         raise AccessError("unconfigured-device-registrations")
-    table_html = read_access_table()
-    devices = {}
+    soap_available = False
     master_enabled = None
+    attached = {}
+    try:
+        master_enabled, attached = read_attached_policies()
+        soap_available = True
+    except AccessError:
+        pass
+    missing_offline = [alias for alias, entry in entries.items() if entry["mac"].upper() not in attached]
+    table_html = None
+    if not soap_available or missing_offline:
+        try:
+            table_html = read_access_table()
+        except (AccessError, OSError, TimeoutError):
+            if not soap_available:
+                raise
+    devices = {}
     for alias, entry in entries.items():
-        policy = parse_policy(table_html, entry["mac"])
-        master_enabled = policy["enabled"]
+        normalized = entry["mac"].upper()
+        if normalized in attached:
+            policy = attached[normalized]
+            master_enabled = policy["enabled"]
+        elif table_html is not None:
+            policy = parse_policy(table_html, normalized)
+            master_enabled = policy["enabled"]
+        else:
+            offline_rule = "Blocked" if (PENDING / (alias + ".json")).exists() else (
+                "Allowed" if master_enabled is False else "Unknown"
+            )
+            policy = {"enabled": master_enabled, "connected": False, "rule": offline_rule}
         devices[alias] = {
             "connected": policy["connected"],
             "rule": policy["rule"],
