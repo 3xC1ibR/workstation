@@ -1,6 +1,6 @@
 "use strict";
 importScripts("/sdk/notification-worker.js");
-const cacheName = "application-directory-v2";
+const cacheName = "application-directory-v3";
 const shell = ["/", "/tokens.css", "/directory.css", "/directory.js", "/sdk/notifications.js", "/favicon.svg"];
 self.addEventListener("install", event => {
   event.waitUntil((async () => {

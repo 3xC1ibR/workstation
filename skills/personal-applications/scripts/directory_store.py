@@ -54,6 +54,14 @@ TAILSCALE_CANDIDATES = (
 )
 
 
+# Local marks also cover archived pages and routes whose icons require JavaScript.
+# Index files once so an incoming application ID can never be used as a path.
+APPLICATION_ICONS = {
+    path.stem.replace("tailnet--", "tailnet:", 1): path.read_bytes()
+    for path in (Path(__file__).resolve().parents[1] / "assets" / "icons").glob("*.svg")
+}
+
+
 class DirectoryError(ValueError):
     """Domain error for invalid application identifiers, paths, or operations."""
 
@@ -1058,7 +1066,7 @@ class DirectoryStore:
         return resolved if urlsplit(resolved).scheme in ("http", "https") else None
 
     def _icon_version(self, source: str) -> str:
-        fingerprint = source
+        fingerprint = "palette-2:" + source
         if source.startswith("site:"):
             identifier, _, relative = source[len("site:"):].partition("/")
             resolved = self.resolve_site_file(identifier, relative)
@@ -1071,6 +1079,11 @@ class DirectoryStore:
 
     def _attach_icon(self, item: dict, source: str | None, *, base_origin: str = "", sticky: bool = True) -> None:
         """Set item["icon_url"]; remote sources stay sticky so a slow probe never makes an icon flicker away."""
+        identifier = item["id"]
+        if identifier in APPLICATION_ICONS:
+            version = hashlib.sha256(APPLICATION_ICONS[identifier]).hexdigest()[:12]
+            item["icon_url"] = f"{base_origin}/api/icons/{quote(identifier, safe='')}?v={version}"
+            return
         with self._lock:
             if source:
                 self._icon_sources[item["id"]] = source
@@ -1112,6 +1125,8 @@ class DirectoryStore:
 
     def icon_bytes(self, application_id: str) -> tuple[bytes, str] | None:
         """Return validated icon bytes and sniffed content type for an application, or None."""
+        if application_id in APPLICATION_ICONS:
+            return APPLICATION_ICONS[application_id], "image/svg+xml"
         with self._lock:
             source = self._icon_sources.get(application_id)
         if source is None:

@@ -13,7 +13,7 @@ colors:
   border-strong: "#b4b3ad"  # --rule-strong: control outlines
   danger: "#c0341d"         # --critical: offline or failure state
   warning: "#9a5300"        # --attention: archived or stale notice
-  success: "#17693f"        # --positive: running or hosted state dot
+  success: "#354d99"        # --positive: running or hosted state dot
 typography:
   title:   { fontFamily: system-ui, fontSize: 30px, fontWeight: 650, lineHeight: 1.2 }
   heading: { fontFamily: system-ui, fontSize: 18px, fontWeight: 650, lineHeight: 1.25 }
@@ -233,3 +233,5 @@ measures what occupies the corner (`elementsFromPoint` over the control's corner
 rises 12 px above a fixed or bottom-sticky layer no taller than half the viewport. Top-sticky
 headers, full-screen scrims and sheets do not move it. This replaces per-app offsets,
 including the launcher's 128 px, which also floated on desktop where the dock is a top shelf.
+
+2026-12-14. Use blue for positive state. Application artwork in assets/icons takes precedence for missing or unsuitable site icons. Use the catalog ID as filename, spelling the tailnet prefix as tailnet--. Preserve distinct silhouettes at phone size.

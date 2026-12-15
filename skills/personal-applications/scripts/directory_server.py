@@ -31,6 +31,7 @@ from operations_http import handle_operations
 from operations_inventory import OperationsInventory
 from directory_icons import ICON_RESPONSE_CSP
 from directory_store import (
+    APPLICATION_ICONS,
     DirectoryError,
     DirectoryStore,
     IDENTIFIER_PATTERN,
@@ -198,6 +199,10 @@ def attach_manifest(document, prefix, identifier):
     """Make a supplied or generated manifest discoverable without changing stored site files."""
     head = re.search(br"</head\s*>", document, re.I)
     end = head.start() if head else 0
+    if identifier in APPLICATION_ICONS:
+        icon = f'<link rel="icon" type="image/svg+xml" href="/api/icons/{identifier}">'.encode()
+        document = document[:end] + icon + document[end:]
+        end += len(icon)
     if re.search(br"""<link\b[^>]*\brel\s*=\s*["']?manifest\b""", document[:end or 65536], re.I):
         return document
     link = f'<link rel="manifest" href="/{prefix}/{identifier}/manifest.webmanifest">'.encode()

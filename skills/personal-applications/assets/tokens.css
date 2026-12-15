@@ -16,7 +16,7 @@
   --attention-tint: #fcf1de;
   --critical: #c0341d;
   --critical-tint: #fcebe7;
-  --positive: #17693f;
+  --positive: #354d99;
 
   --space-1: 4px;
   --space-2: 8px;
@@ -89,7 +89,7 @@
     --attention-tint: #33250f;
     --critical: #ff8a75;
     --critical-tint: #3a1b16;
-    --positive: #6fcf97;
+    --positive: #acbdff;
     --shadow-menu: 0 10px 28px #00000050;
   }
 }

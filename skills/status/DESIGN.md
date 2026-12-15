@@ -13,7 +13,7 @@ colors:
   border-strong: "#b4b3ad"  # --rule-strong: control outlines
   danger: "#c0341d"         # --critical: blocking asks, failures
   warning: "#9a5300"        # --attention: notices, stale or overdue, earlier version
-  success: "#17693f"        # --positive: accepted
+  success: "#354d99"        # --positive: accepted
 typography:
   title:   { fontFamily: system-ui, fontSize: 32px, fontWeight: 650, lineHeight: 1.25 }
   heading: { fontFamily: system-ui, fontSize: 20px, fontWeight: 650, lineHeight: 1.25 }
@@ -122,7 +122,7 @@ Ivory canvas, white surfaces, neutral warm-grey inset surfaces. Dark mode uses a
 neutral near-black canvas (#141416) and slightly lifted graphite surfaces; no
 neutral carries a hue. Primary controls are graphite, inverted in dark mode.
 The one accent is a restrained blue for unread, links and focus. State words
-retain semantic red, amber and green; green appears nowhere else. Text contrast meets WCAG AA on all surfaces.
+retain semantic red, amber and blue. Text contrast meets WCAG AA on all surfaces.
 No gradient, glow, pill, or tinted panel on the review page. Nothing casts a
 shadow: the sheet, menus and panels are framed by hairlines. Typography is the system sans-serif throughout (titles and section headings at
 650 weight via --display and --display-weight), monospace for code. Numbers

@@ -7,7 +7,7 @@
   --action: #1d1d1f; --action-ink: #ffffff; --action-hover: #3a3a3f;
   --attention: #9a5300; --attention-tint: #fcf1de;
   --critical: #c0341d; --critical-tint: #fcebe7;
-  --positive: #17693f;
+  --positive: #354d99;
   --space-1: 4px; --space-2: 8px; --space-3: 12px; --space-4: 16px;
   --space-5: 24px; --space-6: 32px; --space-7: 48px; --space-8: 72px;
   /* Sizes: metadata and controls, tables, text, section headings, the page title. */
@@ -52,7 +52,7 @@
     --action: #ededee; --action-ink: #141416; --action-hover: #ffffff;
     --attention: #f0a94e; --attention-tint: #33250f;
     --critical: #ff8a75; --critical-tint: #3a1b16;
-    --positive: #6fcf97; --surface-register: #19191c;
+    --positive: #acbdff; --surface-register: #19191c;
     --paper-shadow: 0 8px 24px #00000020; --action-shadow: 0 -4px 20px #00000020;
   }
 }
