@@ -1,9 +1,123 @@
 ---
 name: personal-applications
-description: Publish, register, host, and manage personal web applications on Ronnie's private tailnet directory (:8447) so they appear automatically in his phone PWA launcher on an isolated origin. Use whenever building or updating a personal tool, dashboard, viewer, or utility web application for Ronnie's own use, when checking whether a personal application meets its definition of done (`personal-applications check`), or when operating the personal application directory service.
+description: Create, update, and verify App Hub widgets for iPhone and iPad Home Screens and Lock Screens. Use when the user asks any agent for a personal widget, live glance, display of connected data, or change to an existing widget. Also publish, register, host, check, and manage personal web apps and the private tailnet launcher on port 8447, including notifications, operations, and feedback.
 ---
 
 # Personal Applications
+
+## App Hub widgets for iPhone and iPad
+
+When asked for a widget, **build it, publish it and verify the live result**.
+Codex, Claude, Muse and Kimi use the same command on Walle from any terminal or
+Ribbon Field thread. App Hub is the native TestFlight client in
+`/opt/projects/apps/app-hub/`. Ordinary publications need no Swift changes, new
+app, server, signing or TestFlight build.
+
+1. Run `personal-applications widget list` and check for an existing widget.
+   Reuse its ID for updates so installed copies keep working. For a new ID, use
+   a lowercase slug with 1–63 letters, digits or hyphens starting with a letter
+   or digit. Check a tap target with
+   `personal-applications list --json | jq '(.pinned + .active)[] | {id,title}'`.
+2. Read the requested source, check freshness and shape its data for the
+   glance. Keep credentials, sensitive details and URLs with access tokens
+   out of the snapshot. Assume the display may be visible to other people.
+   Prefer native text for accessibility and use custom images for visuals the
+   native blocks cannot express. Put the most important value first.
+3. Publish a complete UTF-8 JSON object from a file or standard input. Use
+   `personal-applications widget validate <file-or->` for a dry run. Publication
+   validates before replacing anything. A successful receipt gives the ID,
+   revision and creation and update times in Unix seconds.
+4. Read the private HTTPS endpoint back. Match the ID, revision and key values.
+   For live data, verify the producer also updates that same ID on its next run.
+   Report the widget title, source, refresh behavior and remaining device step.
+   Only claim a Home Screen installation when observed.
+
+For example, a reading service can supply a snapshot like this. Use the real
+source values and a catalog ID that exists on the host.
+
+```sh
+personal-applications widget publish reading-progress - <<'JSON'
+{
+  "title": "Reading",
+  "symbol": "book.fill",
+  "theme": "cobalt",
+  "application": "article-reader",
+  "refresh_minutes": 30,
+  "stale_minutes": 90,
+  "blocks": [
+    {"type":"metric","value":"24","label":"pages today"},
+    {"type":"progress","fraction":0.8},
+    {"type":"row","label":"Daily goal","value":"30 pages"}
+  ],
+  "variants": {
+    "rectangular": [{"type":"text","text":"24 of 30 pages"}],
+    "small": [{"type":"metric","value":"24 / 30"},{"type":"progress","fraction":0.8}],
+    "large": [{"type":"metric","value":"24","label":"pages today"},
+              {"type":"sparkline","values":[14,25,28,30,24]}]
+  }
+}
+JSON
+
+personal-applications widget show reading-progress
+origin=$(personal-applications status | jq -er '.health.public_url')
+curl -fsS "$origin/api/widgets/reading-progress" | jq '{id, revision, updated_at}'
+```
+
+**Snapshot format.** Supply `title` (up to 80 characters) and `blocks` (1–24
+objects). Optional fields include `symbol` (SF Symbol name), `theme` (`paper`
+by default, `ink`, `cobalt`, `forest`, `plum`), `application`, `refresh_minutes`,
+`stale_minutes` and `variants`. Use a catalog ID such as `tailnet:status` for
+`application` on the widget to open that app, or on individual blocks for
+separate tap targets where supported. Without a target, a tap opens the
+widget in App Hub. No scripts or remote fetch instructions run on the device.
+
+| Block `type` | Fields |
+| --- | --- |
+| `text` | `text` up to 1,000 characters, optional `style` of `headline`, `body` or `caption` |
+| `metric` | Formatted string `value`, optional `label` |
+| `row` | `label`, optional string `value` and SF Symbol `symbol` |
+| `progress` | Numeric `fraction` from 0 to 1, optional `label` |
+| `sparkline` | `values`, an array of 2–256 finite numbers in time order |
+| `countdown`, `elapsed` | Numeric `timestamp` in Unix seconds, optional `label` |
+| `divider` | No content fields |
+| `image` | `data` as base64 of a static PNG, up to 300 KiB and 1024 × 1024 pixels, one per layout |
+
+`variants` maps `small`, `medium`, `large`, `extraLarge` (iPad) and `rectangular`
+(Lock Screen) to replacement arrays of blocks. Unspecified layouts use
+`blocks`, and extra large can reuse `large`. Keep Lock Screen content to one
+or two short lines and small widgets to a few blocks. Use the larger sizes
+for context. Check layouts in the App Hub preview. Labels and values allow
+up to 160 characters each. Limit each input to 1 MiB and the library to
+128 widgets and 4 MiB of content.
+
+**Live sources.** Wire the same publish command to the source's existing
+update job, or supply a deterministic producer with a repository-managed
+LaunchAgent when a schedule is needed. Use an explicit, non-system Python
+runtime and absolute paths under launchd. Read fresh data on Walle and send
+only the rendered snapshot on stdin. On source failure, keep the prior
+snapshot and record a bounded failure in the producer's state directory.
+Use `stale_minutes` to indicate when a successful publication becomes overdue.
+Omit it for static widgets. `refresh_minutes` requests a WidgetKit refresh
+(default 30, effective range 15–1440). iOS controls timing. This field alone
+does not collect new source data. Use native countdown and elapsed blocks for
+a running clock.
+
+**Device setup.** Connect to the private tailnet, open App Hub from TestFlight,
+and check Widgets. To place a new copy, use the system widget gallery, select
+App Hub and choose a size. The default follows the newest **created** widget.
+Use Edit Widget to choose a fixed widget for that slot. Reissuing a snapshot
+leaves the default order unchanged. Agents can update the library and data.
+Placement is a user action on each device.
+
+**Operations.** `GET /api/widgets` returns `{version:1, widgets:[...]}` newest
+creation first. `GET /api/widgets/<id>` returns the full snapshot. Only the
+local CLI can publish or remove widgets. To retire one, stop its producer,
+then use `personal-applications widget remove <id>`. The private database
+`widgets.sqlite3` and the last 128 errors in `widget-failures.jsonl` live
+under `~/.local/state/personal-applications/`. For tests set
+`PERSONAL_APPLICATIONS_HOME` to a temporary directory.
+
+## Personal web applications
 
 Publish personal web applications through one atomic command so hosting and
 registration happen together on `https://rs-macbook-pro.tailffa31c.ts.net:8447`

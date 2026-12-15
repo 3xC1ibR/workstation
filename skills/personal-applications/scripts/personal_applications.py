@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Command-line interface for publishing, registering, and managing personal web applications."""
+"""Command-line interface for publishing, registering, and managing personal applications and widgets."""
 from __future__ import annotations
 
 import argparse
@@ -30,7 +30,7 @@ from directory_store import (
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         prog="personal-applications",
-        description="Publish, register, and manage personal web applications on this workstation.",
+        description="Publish, register, and manage personal applications and widgets on this workstation.",
     )
     parser.add_argument("--state-home", default=str(default_state_home()), help="Directory for registry, hosted sites, and state.")
     subparsers = parser.add_subparsers(dest="command", required=True)
@@ -72,6 +72,22 @@ def build_parser() -> argparse.ArgumentParser:
     for action in ("pin", "unpin", "archive", "unarchive", "remove"):
         sub = subparsers.add_parser(action, help=f"{action.capitalize()} an application by identifier.")
         sub.add_argument("identifier", help="Application identifier (for example 'mandarin' or 'tailnet:films').")
+
+    widget = subparsers.add_parser("widget", help="Publish and manage App Hub widgets for iPhone and iPad.")
+    widgets = widget.add_subparsers(dest="operation", required=True)
+    for operation, help_text in (
+        ("publish", "Create a widget or replace its contents under a stable ID."),
+        ("validate", "Validate a JSON snapshot without publishing it."),
+        ("list", "List widget metadata in order of creation, newest first."),
+        ("show", "Read a complete widget snapshot."),
+        ("remove", "Remove a widget from App Hub."),
+    ):
+        command = widgets.add_parser(operation, help=help_text)
+        if operation in ("publish", "show", "remove"):
+            command.add_argument("identifier", help="Stable lowercase widget slug.")
+        if operation in ("publish", "validate"):
+            command.add_argument("source", help="JSON file path or - for standard input.")
+        command.add_argument("--json", action="store_true", help="Emit JSON (default).")
 
     notify = subparsers.add_parser("notify", help="Record a notification and queue push delivery.")
     notify.add_argument("identifier")
@@ -161,6 +177,10 @@ def main(argv: list[str] | None = None) -> int:
     store = DirectoryStore(root, self_port=DEFAULT_PORT)
 
     try:
+        if args.command == "widget":
+            from application_widgets import widget_command
+            print(json.dumps(widget_command(args, store), indent=2, ensure_ascii=False))
+            return 0
         if args.command == "feedback":
             from application_feedback import FeedbackStore
             feedback = FeedbackStore(root)

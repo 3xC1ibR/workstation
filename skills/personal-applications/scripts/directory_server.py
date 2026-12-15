@@ -23,6 +23,7 @@ from urllib.parse import parse_qs, unquote, urlsplit
 import zlib
 
 from application_notifications import NotificationStore
+from application_widgets import serve_widgets
 from application_feedback import FeedbackStore
 from feedback_http import handle_feedback
 from notification_http import handle_notifications, trusted_notification_origin
@@ -556,6 +557,8 @@ def make_server(
                 )
             elif path == "/api/config":
                 self.send_payload(200, {"token": token, "public_url": public[0] if public else None})
+            elif path == "/api/widgets" or path.startswith("/api/widgets/"):
+                serve_widgets(self, store.root, path)
             elif path == "/api/catalog":
                 fresh = "fresh=1" in parsed.query
                 self.send_payload(200, store.catalog(base_origin="", fresh=fresh))
