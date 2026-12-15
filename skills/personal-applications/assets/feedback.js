@@ -6,6 +6,57 @@
   const hub = new URL(script.src).origin;
   const application = script.dataset.application;
   if (!application) return;
+  // Standalone services already include this common SDK. Never opt in a
+  // temporary page or a display appliance by inferring from its user agent.
+  const standalone = ["status", "film-recommender", "mandarin-acquisition", "morning-edition",
+    "research-reader", "cockpit", "bedside-printer"];
+  let sheet = document.querySelector('link[href*="/sdk/display.css"]');
+  // The first navigation after an upgrade can still have the old cached HTML.
+  const cachedLauncher = application === "personal-applications" && ["/", "/open/", "/operations"].includes(location.pathname);
+  const cachedEdition = application === "morning-edition-companion" && location.pathname.startsWith("/applications/morning-edition-companion/");
+  if (!sheet && ((standalone.includes(application) && location.origin !== hub) || cachedLauncher || cachedEdition)) {
+    sheet = document.createElement("link");
+    sheet.rel = "stylesheet";
+    sheet.href = hub + "/sdk/display.css?application=" + encodeURIComponent(application);
+    document.head.append(sheet);
+  }
+  if (sheet) {
+    const isReader = () => getComputedStyle(document.documentElement).getPropertyValue("--display-profile").trim() === "eink";
+    const originalColors = new Map();
+    function adjustChrome() {
+      const paper = getComputedStyle(document.documentElement).getPropertyValue("--reader-paper").trim();
+      if (paper) {
+        for (const meta of document.querySelectorAll('meta[name="theme-color"]')) {
+          if (!originalColors.has(meta)) originalColors.set(meta, meta.content);
+          meta.content = paper;
+        }
+      } else {
+        for (const [meta, color] of originalColors) meta.content = color;
+        originalColors.clear();
+      }
+    }
+    window.addEventListener("pageshow", event => {
+      if (event.persisted && navigator.onLine) sheet.href = sheet.href;
+    });
+    sheet.addEventListener("load", adjustChrome);
+    adjustChrome();
+    // Only page reading surfaces. Leave forms, audio controls and the OS
+    // volume keys alone. Some BOOX configurations send PageUp/PageDown.
+    if (["personal-feed", "morning-edition-companion"].includes(application)) {
+      document.addEventListener("keydown", event => {
+        if (event.defaultPrevented || event.altKey || event.ctrlKey || event.metaKey || event.shiftKey ||
+            !["PageUp", "PageDown"].includes(event.key) || !isReader() ||
+            event.target.closest?.("input, textarea, select, [contenteditable], dialog, video, audio")) return;
+        const article = document.querySelector(".reader.open");
+        const target = article || document.scrollingElement;
+        const bar = document.querySelector(article ? ".reader-bar" : ".bar, .section-jump");
+        const overlap = (bar?.offsetHeight || 0) + 48;
+        event.preventDefault();
+        target.scrollBy({top: Math.max(1, target.clientHeight - overlap) *
+          (event.key === "PageDown" ? 1 : -1), behavior: "instant"});
+      });
+    }
+  }
   function feedbackURL(overrides = {}) {
     const url = new URL("/feedback", hub);
     url.searchParams.set("application", overrides.application || application);

@@ -1,0 +1,25 @@
+/* Display tokens for reflective monochrome screens. The server sends this
+   stylesheet only for E-ink. Preserve applications' own foreground/background
+   pairs unless we know their complete palette. */
+:root {
+  --reader-paper: #fff;
+  --reader-ink: #000;
+  --reader-secondary: #303030;
+  --reader-line: #777;
+  --reader-fill: #eee;
+  --reader-weight: 500;
+  --reader-strong: 700;
+  --reader-small: 14px;
+  --reader-label: 16px;
+  --reader-body: 18px;
+  --reader-prose: 20px;
+  --reader-title: 24px;
+  --reader-prose-line: 30px;
+  --reader-still: 0s;
+  --reader-leading: 1.5;
+  --reader-rule: 1px;
+  --reader-edge: 2px;
+  --reader-touch: 48px;
+  --reader-instant: 0.01ms;
+  --display-profile: eink;
+}

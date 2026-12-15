@@ -1,0 +1,22 @@
+html:root {
+  color-scheme: light;
+  --paper: var(--reader-paper);
+  --ink: var(--reader-ink);
+  --muted: var(--reader-secondary);
+  --line: var(--reader-line);
+  --panel: var(--paper);
+  --accent: var(--ink);
+  --touch: var(--reader-touch);
+  --small: var(--reader-label);
+}
+:root #artist, :root .track { font-size: var(--reader-body); }
+:root #transport button:not(#toggle), :root form {
+  border: var(--reader-rule) solid var(--ink);
+  border-radius: var(--radius);
+}
+:root #ratings [aria-pressed=true] { outline: var(--reader-edge) solid var(--ink); }
+:root #transport #toggle { background: var(--ink); color: var(--paper); }
+:root .level, :root #output { font-weight: var(--reader-weight); }
+:root .level { font-size: var(--reader-label); }
+:root progress::-webkit-progress-bar { background: var(--reader-fill); }
+:root body nav button[aria-pressed=true] { text-decoration: none; }

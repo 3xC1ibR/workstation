@@ -1,0 +1,31 @@
+html:root {
+  color-scheme: light;
+  --canvas: var(--reader-paper);
+  --surface: var(--canvas);
+  --surface-register: var(--canvas);
+  --surface-quiet: var(--reader-fill);
+  --ink: var(--reader-ink);
+  --ink-secondary: var(--reader-secondary);
+  --ink-tertiary: var(--ink-secondary);
+  --rule: var(--reader-line);
+  --rule-strong: var(--ink);
+  --action: var(--ink);
+  --action-ink: var(--canvas);
+  --action-hover: var(--ink-secondary);
+  --accent: var(--ink);
+  --attention: var(--ink);
+  --critical: var(--ink);
+  --positive: var(--ink);
+  --attention-tint: var(--reader-fill);
+  --critical-tint: var(--reader-fill);
+  --paper-shadow: none;
+  --action-shadow: none;
+  --reading: var(--reader-body);
+}
+:root .review .ask-text { font-size: var(--reader-body); line-height: var(--reader-leading); }
+:root .review .choice-text { font-size: var(--reader-label); }
+:root .review .choice:has(input:checked) .choice-text { font-weight: var(--reader-strong); }
+:root .review .related-links a { text-decoration: underline; }
+:root .review .step-button { border-color: var(--ink); }
+:root .review .ask-text { font-weight: var(--weight-regular, normal); }
+:root .review .choice { scroll-margin-bottom: calc(3 * var(--reader-touch)); }

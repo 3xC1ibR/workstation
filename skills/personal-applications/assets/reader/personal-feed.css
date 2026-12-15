@@ -1,0 +1,36 @@
+html:root {
+  color-scheme: light;
+  --bg: var(--reader-paper);
+  --surface: var(--bg);
+  --fg: var(--reader-ink);
+  --fg-muted: var(--reader-secondary);
+  --fg-faint: var(--fg-muted);
+  --fg-quiet: var(--fg-muted);
+  --border: var(--reader-line);
+  --border-strong: var(--fg);
+  --accent: var(--fg);
+  --accent-soft: var(--reader-fill);
+  --size-body: var(--reader-prose);
+  --line-body: var(--reader-prose-line);
+  --size-reader: var(--size-body);
+  --line-reader: var(--line-body);
+  --size-meta: var(--reader-small);
+  --size-title: var(--reader-title);
+  --line-title: var(--line-body);
+}
+:root .bar-nav { gap: var(--space-3); }
+:root .card-body, :root .reader-body { font-weight: var(--weight-medium); }
+:root .card-title { font-weight: var(--reader-strong); }
+:root .bar { background: var(--bg); }
+:root .card { border-color: var(--fg); }
+:root personal-app-feedback {
+  --feedback-position: static;
+  display: flex;
+  justify-content: center;
+  padding-block: var(--reader-label) var(--reader-touch);
+}
+:root .reader-bar { background: var(--bg); }
+@media (max-width: 380px) {
+  :root .bar-row { gap: var(--space-2); padding-inline: var(--space-3); }
+  :root .bar-nav { gap: var(--space-2); }
+}

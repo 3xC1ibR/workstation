@@ -1,0 +1,24 @@
+html:root {
+  color-scheme: light;
+  --paper: var(--reader-paper);
+  --stock: var(--paper);
+  --platen: var(--paper);
+  --ink: var(--reader-ink);
+  --muted: var(--reader-secondary);
+  --rule: var(--reader-line);
+  --press: var(--ink);
+  --press-hover: var(--muted);
+  --alert: var(--ink);
+  --shade: transparent;
+}
+:root .paper-board { padding: 0; border-color: var(--ink); }
+:root .pagination button { border-color: var(--ink); min-width: var(--reader-touch); }
+:root .press-status { font-weight: var(--reader-strong); }
+:root .desk-jumps { background: var(--paper); }
+:root personal-app-feedback {
+  --feedback-position: static;
+  display: flex;
+  justify-content: center;
+  padding-block: var(--reader-label) var(--reader-touch);
+}
+:root personal-app-feedback { padding-bottom: calc(2 * var(--reader-touch)); }

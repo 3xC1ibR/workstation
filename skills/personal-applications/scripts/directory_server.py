@@ -30,6 +30,7 @@ from notification_http import handle_notifications, trusted_notification_origin
 from notification_runtime import install_runtime
 from operations_http import handle_operations
 from operations_inventory import OperationsInventory
+from display_profile import DisplayProfile, attach_display
 from directory_icons import ICON_RESPONSE_CSP
 from directory_store import (
     APPLICATION_ICONS,
@@ -264,6 +265,7 @@ def make_server(
     notifications = NotificationStore(store.root, public[0] if public else f"http://127.0.0.1:{port}")
     feedback = FeedbackStore(store.root)
     operations = operations or OperationsInventory(store)
+    display = DisplayProfile()
 
     class Handler(BaseHTTPRequestHandler):
         protocol_version = "HTTP/1.1"
@@ -307,6 +309,7 @@ def make_server(
             frame_options: str | None = "DENY",
             cache_control: str = "no-store",
             location: str | None = None,
+            reader_hint: bool | None = None,
         ) -> None:
             if not isinstance(body, bytes):
                 body = json.dumps(body, ensure_ascii=False).encode("utf-8")
@@ -314,6 +317,13 @@ def make_server(
             self.send_header("Content-Type", content_type)
             self.send_header("Content-Length", str(len(body)))
             self.send_header("Cache-Control", cache_control)
+            if reader_hint is not None:
+                # Let the separate, same-host Ribbon Field workspace recognize
+                # the reader without fetching resources from another origin.
+                self.send_header("Vary", "Cookie, X-Forwarded-For")
+                if reader_hint or "app_reader=" in self.headers.get("Cookie", ""):
+                    self.send_header("Set-Cookie", "app_reader=1; Path=/; Secure; SameSite=Strict; Max-Age="
+                                     + ("2592000" if reader_hint else "0"))
             self.send_header("X-Content-Type-Options", "nosniff")
             self.send_header("Referrer-Policy", "no-referrer")
             resource = urlsplit(self.path).path
@@ -405,6 +415,7 @@ def make_server(
             if content_type.startswith("text/html"):
                 data = attach_manifest(data, "applications", identifier)
                 data = attach_feedback(data, identifier)
+                data = attach_display(data, identifier, store.get_registered_application(identifier) or {})
             # No restrictive CSP on hosted personal apps; origin isolation is enforced by port :8447.
             self.send_payload(
                 200,
@@ -471,6 +482,7 @@ def make_server(
                 if modified:
                     response_bytes = attach_manifest(response_bytes,"proxy",identifier)
                     response_bytes = attach_feedback(response_bytes, identifier)
+                    response_bytes = attach_display(response_bytes, identifier, entry)
                 self.send_response(upstream_response.status, upstream_response.reason)
                 for key, value in upstream_response.getheaders():
                     lower = key.lower()
@@ -536,13 +548,27 @@ def make_server(
             if path in ("/", "/open/"):
                 html_bytes = (ASSETS_DIR / "directory.html").read_bytes()
                 html_bytes = attach_feedback(html_bytes, "personal-applications")
+                html_bytes = attach_display(html_bytes, "personal-applications", {})
                 self.send_payload(200, html_bytes, "text/html; charset=utf-8")
             elif path == "/operations":
                 html_bytes = (ASSETS_DIR / "operations.html").read_bytes()
                 html_bytes = attach_feedback(html_bytes, "personal-applications")
+                html_bytes = attach_display(html_bytes, "personal-applications", {})
                 self.send_payload(200, html_bytes, "text/html; charset=utf-8")
             elif path == "/feedback":
-                self.send_payload(200, (ASSETS_DIR / "feedback.html").read_bytes(), "text/html; charset=utf-8")
+                form = attach_display((ASSETS_DIR / "feedback.html").read_bytes(), "personal-applications", {})
+                self.send_payload(200, form, "text/html; charset=utf-8")
+            elif path == "/sdk/display.css":
+                application = parse_qs(parsed.query).get("application", [""])[0]
+                enabled, detected = display.select(self.headers)
+                css = b""
+                if enabled:
+                    css = (ASSETS_DIR / "reader-tokens.css").read_bytes() + (ASSETS_DIR / "reader.css").read_bytes()
+                    if application in {"personal-applications", "kitchen-music", "personal-feed", "status",
+                                       "mandarin-acquisition", "morning-edition", "morning-edition-companion"}:
+                        css += (ASSETS_DIR / "reader" / (application + ".css")).read_bytes()
+                self.send_payload(200, css, "text/css; charset=utf-8", cache_control="private, no-store",
+                                  reader_hint=detected)
             elif path in STATIC_ASSETS:
                 filename, content_type = STATIC_ASSETS[path]
                 self.send_payload(200, (ASSETS_DIR / filename).read_bytes(), content_type, cache_control="no-cache")

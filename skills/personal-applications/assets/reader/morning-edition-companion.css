@@ -1,0 +1,16 @@
+html:root {
+  color-scheme: light;
+  --paper: var(--reader-paper);
+  --sheet: var(--paper);
+  --ink: var(--reader-ink);
+  --ink-muted: var(--reader-secondary);
+  --rule: var(--reader-line);
+  --action: var(--ink);
+  --mark: var(--ink);
+  --size-body: var(--reader-prose);
+  --size-small: var(--reader-label);
+}
+:root .weekday, :root .agenda, :root .outcomes { font-weight: var(--reader-weight); }
+:root .now-marker { font-weight: var(--reader-strong); }
+:root .section-head { border-color: var(--ink); }
+:root .issue-nav a { text-decoration: underline; }

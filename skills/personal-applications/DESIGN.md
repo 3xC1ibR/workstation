@@ -235,3 +235,11 @@ headers, full-screen scrims and sheets do not move it. This replaces per-app off
 including the launcher's 128 px, which also floated on desktop where the dock is a top shelf.
 
 2026-12-14. Use blue for positive state. Application artwork in assets/icons takes precedence for missing or unsuitable site icons. Use the catalog ID as filename, spelling the tailnet prefix as tailnet--. Preserve distinct silhouettes at phone size.
+
+### E-ink display · 2026-12-15
+
+Display is a browser preference in the existing Operations header. One native
+select uses Auto, Standard or E-ink. Keep the launcher and app chrome free of
+new controls. E-ink uses a white page, solid ink, stronger rules, larger labels
+and stationary state changes. Preserve each app's navigation, touch targets
+and typography. Use the same display preference across ports on this host.

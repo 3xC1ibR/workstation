@@ -1,0 +1,24 @@
+html, body, *, *::before, *::after {
+  animation-duration: var(--reader-instant) !important; /* drift-ok: reader motion overrides independent app rules */
+  animation-iteration-count: 1 !important; /* drift-ok: reader motion overrides independent app rules */
+  transition-duration: var(--reader-still) !important; /* drift-ok: reader motion overrides independent app rules */
+  transition-delay: var(--reader-still) !important; /* drift-ok: reader motion overrides independent app rules */
+  scroll-behavior: auto !important; /* drift-ok: reader motion overrides independent app rules */
+  text-shadow: none !important; /* drift-ok: reader motion overrides independent app rules */
+  backdrop-filter: none !important; /* drift-ok: reader motion overrides independent app rules */
+  -webkit-backdrop-filter: none !important; /* drift-ok: reader motion overrides independent app rules */
+}
+:where(article p, article li, main p) { font-weight: var(--reader-weight); }
+:root :is(p, article) a[href] { text-decoration: underline; }
+:root :is(button[aria-pressed="true"], [role="tab"][aria-selected="true"], [aria-current="page"]) {
+  font-weight: var(--reader-strong);
+  text-decoration: underline;
+  text-underline-offset: var(--reader-edge);
+}
+:root :focus-visible { outline: var(--reader-edge) solid currentColor; }
+:root img:not([role="presentation"]) { filter: grayscale(1); }
+:root personal-app-feedback {
+  --feedback-canvas: var(--reader-paper);
+  --feedback-ink: var(--reader-ink);
+  --feedback-border: var(--reader-line);
+}

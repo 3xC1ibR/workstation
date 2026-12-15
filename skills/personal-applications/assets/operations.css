@@ -13,7 +13,7 @@
   grid-template-columns: auto 1fr auto;
   grid-template-areas:
     "back . refresh"
-    "title title title";
+    "title display display";
   align-items: center;
   row-gap: var(--space-2);
 }
@@ -725,4 +725,19 @@
   .segment {
     min-height: calc(var(--touch-height) - 2 * var(--segment-inset));
   }
+}
+
+.display-preference {
+  grid-area: display;
+  justify-self: end;
+  display: flex;
+  align-items: center;
+  gap: var(--space-1);
+  font-size: var(--text-secondary);
+  color: var(--ink-secondary);
+}
+.display-preference select {
+  appearance: auto;
+  padding-inline: var(--space-1);
+  color: var(--ink);
 }

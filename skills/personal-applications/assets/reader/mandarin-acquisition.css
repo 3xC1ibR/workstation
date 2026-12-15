@@ -1,0 +1,31 @@
+html:root {
+  color-scheme: light;
+  --bg: var(--reader-paper);
+  --ink: var(--reader-ink);
+  --card: var(--bg);
+  --control: var(--reader-fill);
+  --raised: var(--control);
+  --line: var(--reader-line);
+  --accent: var(--ink);
+  --dim: var(--reader-secondary);
+  --selected: var(--reader-fill);
+  --error: var(--reader-fill);
+  --bad: var(--ink);
+  --good: var(--ink);
+  --answer-edge: var(--ink);
+  --reading-size: var(--reader-body);
+  --lesson-word: var(--title);
+  --small: var(--reader-small);
+}
+:root .lesson-chinese, :root .word-form { font-weight: var(--reader-weight); }
+:root .lesson-pinyin, :root .talk-annotation { font-size: var(--reader-body); }
+:root :is(.lesson-audio, .sentence-play, .tone, .grade) { border: var(--reader-rule) solid var(--ink); }
+:root :is(nav button.on, .lesson-list .on, .tone.on) { text-decoration: underline; font-weight: var(--reader-strong); }
+:root :is(.fail, .bad, .warn:not(:empty)) { text-decoration: underline double; }
+:root .lesson-line .lesson-audio[aria-pressed=true] { color: var(--bg); background: var(--ink); }
+:root .drill-sections button[aria-pressed=true],
+:root .drill-sections [role=tab][aria-selected=true] { text-decoration: none; }
+:root .lesson-welcome { padding-bottom: var(--tab-overlap); }
+:root .lesson-sample { margin-block: var(--space-8); }
+:root .lesson-sample .lesson-line { padding-block: var(--space-4); }
+:root .lesson-list li { scroll-margin-bottom: var(--tab-overlap); }

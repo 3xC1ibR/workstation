@@ -175,6 +175,27 @@ Each pattern starts with a literal directory name. Never exclude data that only
 exists there, including experiment results an agent would have to rerun to
 recover. See `/opt/projects/workstation/docs/agent-data-backups.md`.
 
+## E-ink display
+
+The web launcher and permanent hosted or proxied HTML automatically load
+`/sdk/display.css?application=<id>`. On this workstation, Auto selects E-ink
+for the Palma 2 through its current Tailscale addresses. The directory caches
+the address lookup for five minutes. The browser's **Operations → Display**
+select offers Auto, Standard and E-ink across ports on the same host. Leave the
+regular UI unchanged. Never use display cookies or device detection for access
+control. Temporary publications, CRT Display and Ramble Companion are excluded.
+
+Keep the shared reader rules in `assets/reader.css` and its palette in
+`assets/reader-tokens.css`. For a tailored layout, add `assets/reader/<id>.css`
+and register the ID in the display stylesheet route. Keep rules specific to
+the application and preserve controls and state without relying on color.
+Standalone applications can include the same stylesheet from the launcher
+origin in the document head. The shared feedback SDK supplies it on the
+registered standalone pages that lack that link. Ribbon Field uses its own
+theme with the same browser preference and can also recognize the Palma
+directly. Test forced Standard and E-ink in separate browser contexts. Always
+use `?preview` for live Feed checks to preserve reading history.
+
 ## Feedback is required in every application
 
 New and existing personal apps must offer an easy-to-find, quiet **Feedback** action

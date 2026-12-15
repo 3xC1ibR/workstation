@@ -2,6 +2,29 @@
 
 /* Operations: live accounting and control of LaunchAgents, applications and published pages. */
 (() => {
+  const display = document.getElementById("display-preference");
+  function preference() {
+    try {
+      return document.cookie.match(/(?:^|;\s*)app_display=(standard|eink)(?:;|$)/)?.[1] || "auto";
+    } catch { return "auto"; }
+  }
+  display.value = preference();
+  window.addEventListener("pageshow", () => { display.value = preference(); });
+  display.addEventListener("change", () => {
+    const age = display.value === "auto" ? 0 : 31536000;
+    const secure = location.protocol === "https:" ? "; Secure" : "";
+    try {
+      document.cookie = `app_display=${display.value}; Path=/; Max-Age=${age}; SameSite=Strict${secure}`;
+    } catch { /* Check the stored value below. */ }
+    if (preference() !== display.value) {
+      display.value = preference();
+      showToast("Allow cookies to save this display.");
+      return;
+    }
+    const sheet = document.querySelector('link[href*="/sdk/display.css"]');
+    if (sheet) sheet.href = "/sdk/display.css?application=personal-applications&mode=" + display.value;
+  });
+
   const STOP_CONFIRM_MS = 4000;
   const SETTLE_MS = 1500;
   const SELF_RESTART_MS = 4000;
