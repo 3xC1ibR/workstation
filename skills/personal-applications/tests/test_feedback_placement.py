@@ -12,8 +12,10 @@ import sys
 import tempfile
 import threading
 import unittest
+from urllib.parse import parse_qs, urlencode, urlsplit
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts"))
+from application_feedback import FeedbackStore
 from directory_server import make_server
 from directory_store import DirectoryStore
 
@@ -203,6 +205,204 @@ class FeedbackPlacementTests(unittest.TestCase):
                 sizes = self.results[(engine, "feedback-form", viewport)]["field_font_sizes"]
                 self.assertEqual(len(sizes), 2, engine)
                 self.assertTrue(all(size >= 16 for size in sizes), (engine, viewport, sizes))
+
+
+@unittest.skipUnless(sync_playwright, "Playwright is required")
+class FeedbackNavigationTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        temporary = tempfile.TemporaryDirectory()
+        cls.addClassCleanup(temporary.cleanup)
+        root = Path(temporary.name)
+        store = DirectoryStore(root, tailscale_reader=lambda: {})
+        cls.reports = FeedbackStore(root)
+        server = make_server(store, port=0, feedback_dispatcher_factory=None)
+        cls.addClassCleanup(server.server_close)
+        thread = threading.Thread(target=server.serve_forever, daemon=True)
+        thread.start()
+        cls.addClassCleanup(thread.join)
+        cls.addClassCleanup(server.shutdown)
+        cls.hub = f"http://127.0.0.1:{server.server_port}"
+        application = make_server(DirectoryStore(root / "application", tailscale_reader=lambda: {}),
+                                  port=0, feedback_dispatcher_factory=None)
+        cls.addClassCleanup(application.server_close)
+        worker = threading.Thread(target=application.serve_forever, daemon=True)
+        worker.start()
+        cls.addClassCleanup(worker.join)
+        cls.addClassCleanup(application.shutdown)
+        cls.origin = f"http://127.0.0.1:{application.server_port}"
+        site = root / "source"
+        site.mkdir()
+        for name, control in [("launcher", ""), ("menu", 'data-control="none"')]:
+            document = PAGE.format(
+                title="Play queue", style="header {position:fixed;top:0}",
+                head=f'<script src="{cls.hub}/sdk/feedback.js" data-application="kitchen-music" {control} defer></script>',
+                body=f'<header><a href="{cls.hub}/feedback?application=kitchen-music" '
+                     f'target="_blank" rel="noopener"><span>Feedback</span></a></header>' + PARAGRAPHS,
+                tail="")
+            (site / f"{name}.html").write_text(document)
+        (site / "index.html").write_text(document)
+        DirectoryStore(root / "application", tailscale_reader=lambda: {}).publish_static("music", site, title="Music")
+        driver = sync_playwright().start()
+        cls.addClassCleanup(driver.stop)
+        try:
+            cls.browser = driver.chromium.launch()
+        except PlaywrightError as error:
+            raise unittest.SkipTest(str(error)) from error
+        cls.addClassCleanup(cls.browser.close)
+
+    def setUp(self):
+        self.page = self.browser.new_page(viewport={"width": 820, "height": 1094}, is_mobile=True, has_touch=True)
+        self.addCleanup(self.page.close)
+        self.page.set_default_timeout(4000)
+
+    def open_application(self, custom=False):
+        name = "menu" if custom else "launcher"
+        source = f"{self.origin}/applications/music/{name}.html?selection=1#current"
+        self.page.goto(source)
+        self.page.evaluate("scrollTo(0, 430)")
+        return source
+
+    def test_launcher_and_custom_header_keep_the_page_and_submit_context(self):
+        for custom in (False, True):
+            with self.subTest(custom=custom):
+                page = self.page
+                source = self.open_application(custom)
+                trigger = page.locator("header a" if custom else ".feedback-launcher")
+                self.assertEqual(page.locator(".feedback-launcher").count(), 0 if custom else 1)
+                address = source.split("?")[0]
+                query = parse_qs(urlsplit(trigger.get_attribute("href")).query)
+                self.assertEqual(query, {"application": ["kitchen-music"], "title": ["Play queue"],
+                                         "page": [address], "viewport": ["820×1094"]})
+                trigger.tap()
+                dialog = page.locator("personal-app-feedback dialog[open]")
+                dialog.wait_for()
+                self.assertEqual(page.url, source)
+                self.assertEqual(len(page.context.pages), 1)
+                sizes = dialog.locator("textarea, select").evaluate_all(
+                    "fields => fields.map(field => parseFloat(getComputedStyle(field).fontSize))")
+                self.assertEqual(len(sizes), 2)
+                self.assertGreaterEqual(min(sizes), 16)
+                dialog.locator("textarea").fill("The queue disappeared.")
+                with page.expect_request(self.hub + "/api/feedback") as submission:
+                    dialog.locator("#feedback-submit").tap()
+                dialog.get_by_role("button", name="Done").tap()
+                self.assertEqual(submission.value.method, "POST")
+                report = self.reports.show(submission.value.post_data_json["id"])
+                self.assertEqual(report["application_id"], "kitchen-music")
+                self.assertEqual(report["context"]["page_url"], address)
+                self.assertEqual(report["context"]["page_title"], "Play queue")
+                dialog.wait_for(state="detached")
+                self.assertEqual(page.url, source)
+                self.assertEqual(page.evaluate("scrollY"), 430)
+                self.assertTrue(trigger.evaluate("element => element.matches(':focus')"))
+
+    def test_modified_click_preserves_native_navigation_with_current_context(self):
+        page = self.page
+        self.open_application(custom=True)
+        page.evaluate("""() => {
+            document.title = "Current track";
+            history.pushState({}, "", "/track?private=1#section");
+        }""")
+        link = page.locator("header a")
+        for modifiers in ({"metaKey": True}, {"shiftKey": True}, {"ctrlKey": True}, {"altKey": True}, {"button": 1}):
+            prevented = link.evaluate("""(link, modifiers) => {
+                let intercepted;
+                document.addEventListener("click", event => {
+                    intercepted = event.defaultPrevented;
+                    event.preventDefault();
+                }, {once: true});
+                link.dispatchEvent(new MouseEvent("click", {bubbles: true, cancelable: true, ...modifiers}));
+                return intercepted;
+            }""", modifiers)
+            self.assertIs(prevented, False)
+            self.assertEqual(page.locator("dialog[open]").count(), 0)
+            query = parse_qs(urlsplit(link.get_attribute("href")).query)
+            self.assertEqual(query["title"], ["Current track"])
+            self.assertEqual(query["page"], [self.origin + "/track"])
+
+    def test_shortcut_focus_escape_backdrop_and_fallback(self):
+        page = self.page
+        source = self.open_application(custom=True)
+        page.locator("header a").focus()
+        page.keyboard.press("Control+Shift+Period")
+        dialog = page.locator("dialog[open]")
+        dialog.wait_for()
+        page.keyboard.press("Shift+Tab")
+        self.assertTrue(dialog.locator("#feedback-submit").evaluate("button => button.matches(':focus')"))
+        page.keyboard.press("Tab")
+        self.assertTrue(dialog.locator(".feedback-back").evaluate("button => button.matches(':focus')"))
+        page.keyboard.press("Escape")
+        dialog.wait_for(state="detached")
+        page.evaluate("PersonalAppFeedback.open({title:'Queue'})")
+        dialog.wait_for()
+        self.assertEqual(dialog.locator("#feedback-application").inner_text(), "Queue")
+        page.mouse.click(2, 2)
+        dialog.wait_for(state="detached")
+        self.assertEqual(page.url, source)
+        page.evaluate("() => { HTMLDialogElement.prototype.showModal = () => {throw new Error('Unavailable')}; }")
+        page.locator("header span").click()
+        page.wait_for_url(self.hub + "/feedback?**")
+        self.assertEqual(page.locator(".feedback-back").get_attribute("href"), source.split("?")[0])
+
+    def test_retry_only_submitted_draft_with_original_identifier(self):
+        page = self.page
+        self.open_application()
+        attempts = []
+        def respond(route):
+            attempts.append(route.request.post_data_json)
+            if len(attempts) == 1:
+                route.abort()
+            elif len(attempts) == 2:
+                route.fulfill(status=503, json={"error": "Unavailable"})
+            else:
+                route.continue_()
+        page.route("**/api/feedback", respond)
+        page.locator(".feedback-launcher").click()
+        page.locator("textarea").fill("Keep the queue visible.")
+        page.evaluate("dispatchEvent(new Event('online'))")
+        page.locator(".feedback-back").click()
+        page.locator("dialog").wait_for(state="detached")
+        self.assertEqual(attempts, [])
+        page.locator(".feedback-launcher").click()
+        self.assertEqual(page.locator("textarea").input_value(), "Keep the queue visible.")
+        page.locator("#feedback-submit").click()
+        page.locator("#feedback-status").wait_for()
+        draft = "JSON.parse(localStorage.getItem('personal-app-feedback:kitchen-music'))"
+        self.assertEqual(page.evaluate(draft)["pending"], attempts[0])
+        page.evaluate("dispatchEvent(new Event('online'))")
+        page.locator("#feedback-status").wait_for()
+        page.keyboard.press("Escape")
+        page.locator("dialog").wait_for(state="detached")
+        page.evaluate("document.dispatchEvent(new Event('visibilitychange'))")
+        page.wait_for_function(draft + " === null")
+        self.assertEqual(attempts, [attempts[0]] * 3)
+        self.assertEqual(self.reports.show(attempts[0]["id"])["details"], "Keep the queue visible.")
+
+    def test_standalone_return_precedence_and_confirmation(self):
+        page = self.page
+        source = "http://127.0.0.1:8091/music/play?selection=2#track"
+        referrer = self.hub + "/applications/music/"
+        fallback = "/open/kitchen-music"
+        for address, previous, expected in [
+            (source, referrer, source), ("", "", fallback), ("javascript:alert(1)", "", fallback),
+            ("https://evil.example/", "", fallback), (self.hub + "/feedback", referrer, referrer),
+            ("https://evil.example/", "https://evil.example/music", fallback),
+            ("http://localhost:8000/player", "", "http://localhost:8000/player"),
+        ]:
+            with self.subTest(address=address, previous=previous):
+                query = urlencode({"application": "kitchen-music", "page": address})
+                page.goto(self.hub + "/feedback?" + query, referer=previous or None)
+                for selector in (".feedback-back", "#feedback-success a"):
+                    link = page.locator(selector)
+                    self.assertEqual(link.get_attribute("href"), expected)
+                    self.assertIn("Back to Kitchen Music", link.text_content())
+                page.fill("textarea", "Please save this feedback.")
+                page.click("#feedback-submit")
+                page.locator("#feedback-success a").wait_for()
+        for application in ("launcher", "app-hub", "personal-applications"):
+            page.goto(self.hub + "/feedback?application=" + application)
+            self.assertEqual(page.locator(".feedback-back").get_attribute("href"), "/")
 
 
 if __name__ == "__main__":

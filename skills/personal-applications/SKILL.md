@@ -210,8 +210,9 @@ Standalone web apps must include:
         data-application="your-app-slug" defer></script>
 ```
 
-Allow that origin in `script-src` and `style-src` when the app has a CSP. The SDK
-loads external styles in a shadow root and opens the shared form in a separate tab.
+Allow that origin in `script-src`, `style-src` and `connect-src` when the app has a CSP.
+The SDK opens the shared form in a modal dialog inside a shadow root. Close, Done,
+Escape or a tap outside the dialog restores the current page, scroll position and focus.
 The control sits 12 px from the bottom-right corner (plus safe-area insets) and rises
 automatically above a fixed or bottom-sticky bar that occupies that corner, such as a
 phone tab bar, dock or composer. `data-clearance="40px"` sets a minimum bottom offset
@@ -220,11 +221,15 @@ It supplies a 44 px target, safe-area spacing and Cmd/Ctrl+Shift+Period shortcut
 To put feedback in an existing menu, use a normal link to
 `https://launcher.example:8447/feedback?application=your-app-slug`,
 or call `PersonalAppFeedback.open()` after loading the SDK with `data-control="none"`.
-Native apps use the same link from an existing menu. Preserve the app's normal focus
-behavior. Never collect a report merely by opening the form.
+The SDK handles ordinary taps and clicks on these links in place. Modified clicks,
+native app links and browsers that cannot open the dialog use the standalone form.
+Its back and confirmation links return to the trusted source page or referrer, then
+fall back to `/open/<application>` for a specific app or `/` for the directory.
+Never collect a report merely by opening the form.
 
-The form has one type selector and one note field. It retains drafts on save failures,
-retries submitted reports on reconnect, and confirms only acknowledged saves. The app,
+Both forms use a type selector and a note field at least 16 px in size. They keep drafts
+per app in local storage, retry submitted reports on reconnect or return to the page,
+and confirm a save only after the service acknowledges it. The app,
 page path (without query/fragment), title, browser and viewport accompany each report.
 Feedback uses the existing service and lives in
 `~/.local/state/personal-applications/feedback.sqlite3` (private SQLite, WAL mode;

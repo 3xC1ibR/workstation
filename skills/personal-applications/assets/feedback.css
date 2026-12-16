@@ -41,15 +41,50 @@
 .feedback-page { margin: 0; background: var(--canvas); color: var(--ink); font: var(--text-row)/var(--line-normal) var(--sans); }
 .feedback-sheet { max-width: var(--feedback-width); margin: auto; padding: var(--space-6) var(--space-5); }
 .feedback-sheet h1 { font-size: var(--text-title); line-height: var(--line-tight); margin: var(--space-5) 0 var(--space-2); }
-.feedback-sheet h2 { font-size: var(--text-heading); }
 .feedback-back { color: var(--ink-secondary); display: inline-flex; align-items: center; min-height: var(--touch-height); }
 #feedback-application { color: var(--ink-secondary); margin: 0 0 var(--space-5); overflow-wrap: anywhere; }
 .feedback-sheet label { display: block; font-weight: var(--weight-medium); margin: var(--space-5) 0 var(--space-2); }
-.feedback-sheet select, .feedback-sheet textarea { box-sizing: border-box; width: 100%; min-height: var(--touch-height); border: var(--stroke) solid var(--rule-strong); border-radius: var(--radius-control); padding: var(--space-3); background: var(--surface); color: var(--ink); font: inherit; }
+.feedback-sheet select, .feedback-sheet textarea { box-sizing: border-box; width: 100%; min-height: var(--touch-height); border: var(--stroke) solid var(--rule-strong); border-radius: var(--radius-control); padding: var(--space-3); background: var(--surface); color: var(--ink); font: inherit; font-size: var(--text-row); }
 .feedback-sheet textarea { resize: vertical; }
-.feedback-sheet button { min-height: var(--touch-height); padding: var(--space-2) var(--space-4); border: 0; border-radius: var(--radius-control); background: var(--action); color: var(--action-ink); font: inherit; cursor: pointer; }
+.feedback-sheet button, .feedback-sheet .feedback-return { min-height: var(--touch-height); padding: var(--space-2) var(--space-4); border: 0; border-radius: var(--radius-control); background: var(--action); color: var(--action-ink); font: inherit; cursor: pointer; }
 .feedback-sheet button:disabled { opacity: var(--feedback-disabled); cursor: wait; }
 .feedback-sheet :focus-visible { outline: var(--focus) solid var(--accent); outline-offset: var(--focus); }
 .feedback-hint { font-size: var(--text-meta); color: var(--ink-secondary); }
 #feedback-status { color: var(--critical); }
 [hidden] { display: none !important; }
+
+dialog.feedback-sheet {
+  box-sizing: border-box;
+  width: min(var(--feedback-width), 100% - 2 * var(--space-3));
+  max-height: calc(100dvh - 2 * var(--space-5));
+  overscroll-behavior: contain;
+  padding: var(--space-5);
+  border: var(--stroke) solid var(--rule);
+  border-radius: var(--dialog-radius);
+  background: var(--canvas);
+  color: var(--ink);
+  font: var(--text-row)/var(--line-normal) var(--sans);
+  box-shadow: var(--shadow-popover);
+  visibility: visible;
+}
+dialog.feedback-sheet::backdrop { background: var(--scrim); }
+dialog.feedback-sheet h1 { margin-top: var(--space-2); }
+.feedback-sheet button.feedback-back {
+  float: right;
+  margin-top: calc(-1 * var(--space-1));
+}
+.feedback-sheet button.feedback-back, .feedback-sheet #feedback-another {
+  background: transparent;
+  color: var(--ink-secondary);
+  text-decoration: underline;
+}
+.feedback-sheet .feedback-return {
+  display: inline-flex;
+  align-items: center;
+  box-sizing: border-box;
+  max-width: 100%;
+  overflow-wrap: anywhere;
+  text-decoration: none;
+}
+.feedback-back, #feedback-reference { overflow-wrap: anywhere; }
+.feedback-sheet:has(#feedback-form[hidden]) .feedback-back { display: none; }

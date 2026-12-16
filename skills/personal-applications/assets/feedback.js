@@ -61,31 +61,128 @@
     const url = new URL("/feedback", hub);
     url.searchParams.set("application", overrides.application || application);
     url.searchParams.set("title", overrides.title || document.title);
-    // Queries/fragments may contain authentication or private application state.
-    url.searchParams.set("page", overrides.page || location.origin + location.pathname);
+    // Queries and fragments may contain credentials or private application state.
+    const page = new URL(overrides.page || location.href, location.href);
+    url.searchParams.set("page", page.origin + page.pathname);
     url.searchParams.set("viewport", `${innerWidth}×${innerHeight}`);
     return url.href;
   }
-  window.PersonalAppFeedback = {url: feedbackURL, open: (options) => window.open(feedbackURL(options), "_blank", "noopener")};
+
+  let shadow;
+
+  function closeButton(link, label) {
+    const button = document.createElement("button");
+    button.type = "button";
+    button.className = link.className;
+    button.textContent = label;
+    button.addEventListener("click", () => button.closest("dialog").close());
+    link.replaceWith(button);
+  }
+
+  function openFeedback(options, trigger = shadow?.activeElement || document.activeElement) {
+    const destination = new URL(feedbackURL(options));
+    let dialog;
+    try {
+      if (!shadow?.host.isConnected) mount();
+      if (shadow.querySelector("dialog[open]")) return;
+      dialog = document.createElement("dialog");
+      dialog.className = "feedback-sheet";
+      dialog.setAttribute("aria-labelledby", "feedback-heading");
+      dialog.setAttribute("aria-describedby", "feedback-application");
+      dialog.innerHTML = feedbackMarkup;
+      closeButton(dialog.querySelector(".feedback-back"), "Close");
+      closeButton(dialog.querySelector(".feedback-return"), "Done");
+      configureFeedbackForm(dialog, destination);
+      const scroll = {left: scrollX, top: scrollY, behavior: "instant"};
+      const style = document.documentElement.style;
+      const overflow = ["overflow-x", "overflow-y"].map(property =>
+        [property, style.getPropertyValue(property), style.getPropertyPriority(property)]);
+      dialog.addEventListener("close", () => {
+        dialog.remove();
+        for (const setting of overflow) style.setProperty(...setting);
+        if (trigger?.isConnected) trigger.focus({preventScroll: true});
+        window.scrollTo(scroll);
+      }, {once: true});
+      dialog.addEventListener("click", event => {
+        event.stopPropagation();
+        if (event.target !== dialog) return;
+        const bounds = dialog.getBoundingClientRect();
+        if (event.clientX < bounds.left || event.clientX > bounds.right ||
+            event.clientY < bounds.top || event.clientY > bounds.bottom) dialog.close();
+      });
+      dialog.addEventListener("keydown", event => {
+        event.stopPropagation();
+        if (event.key !== "Tab") return;
+        const controls = [...dialog.querySelectorAll("button, select, textarea")]
+          .filter(control => !control.disabled && control.getClientRects().length);
+        const start = controls[0];
+        const end = controls.at(-1);
+        if (!controls.includes(shadow.activeElement) ||
+            shadow.activeElement === (event.shiftKey ? start : end)) {
+          event.preventDefault();
+          (event.shiftKey ? end : start).focus();
+        }
+      });
+      shadow.append(dialog);
+      dialog.showModal();
+      style.setProperty("overflow", "hidden", "important");
+    } catch {
+      dialog?.remove();
+      location.assign(destination.href);
+    }
+  }
+  window.PersonalAppFeedback = {url: feedbackURL, open: openFeedback};
+
+  // Update the link before a long press, middle click or keyboard activation.
+  function prepareLink(link) {
+    if (!link?.href) return;
+    let destination;
+    try { destination = new URL(link.href); } catch { return; }
+    if (destination.origin !== hub || destination.pathname !== "/feedback") return;
+    const options = {application: destination.searchParams.get("application")};
+    link.href = feedbackURL(options);
+    return options;
+  }
+  function handleLink(event) {
+    const link = event.composedPath().find(node => node instanceof HTMLAnchorElement);
+    const options = prepareLink(link);
+    if (!options || event.type !== "click" || event.button !== 0 ||
+        event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
+    event.preventDefault();
+    event.stopPropagation();
+    openFeedback(options, link);
+  }
+  for (const type of ["pointerdown", "focusin", "contextmenu", "auxclick", "click"]) {
+    document.addEventListener(type, handleLink, true);
+  }
   document.addEventListener("keydown", (event) => {
     if ((event.metaKey || event.ctrlKey) && event.shiftKey && event.code === "Period") {
-      event.preventDefault(); window.PersonalAppFeedback.open();
+      event.preventDefault();
+      openFeedback();
     }
   });
+
   function mount() {
-    if (document.querySelector("personal-app-feedback") || script.dataset.control === "none") return;
-    if (window.parent !== window) {
-      try { if (window.parent.document.querySelector("personal-app-feedback")) return; } catch {}
-    }
+    if (shadow?.host.isConnected) return;
     const control = document.createElement("personal-app-feedback");
     if (script.dataset.clearance) control.style.setProperty("--feedback-clearance", script.dataset.clearance);
-    const shadow = control.attachShadow({mode: "open"});
+    shadow = control.attachShadow({mode: "open"});
     const tokens = document.createElement("link");
     tokens.rel = "stylesheet";
-    tokens.href = hub + "/tokens.css";
+    tokens.href = hub + "/tokens.css?feedback";
     const style = document.createElement("link");
     style.rel = "stylesheet";
     style.href = hub + "/sdk/feedback.css";
+    shadow.append(tokens, style);
+    document.body.append(control);
+    for (const link of document.querySelectorAll('a[href*="/feedback"]')) prepareLink(link);
+    if (script.dataset.control === "none") return;
+    if (window.parent !== window) {
+      try {
+        const parent = window.parent.document.querySelector("personal-app-feedback");
+        if (parent?.shadowRoot?.querySelector(".feedback-launcher")) return;
+      } catch {}
+    }
     const link = document.createElement("a");
     link.className = "feedback-launcher";
     link.textContent = "Feedback";
@@ -93,13 +190,12 @@
     link.target = "_blank";
     link.rel = "noopener";
     link.setAttribute("aria-label", "Report a bug or request a feature");
+    link.setAttribute("aria-haspopup", "dialog");
     link.title = "Report a bug or request a feature";
-    link.addEventListener("click", (event) => { event.stopPropagation(); link.href = feedbackURL(); });
-    for (const type of ["pointerdown", "pointerup", "touchstart", "touchend"]) {
+    for (const type of ["click", "pointerdown", "pointerup", "touchstart", "touchend"]) {
       link.addEventListener(type, event => event.stopPropagation(), {passive: true});
     }
-    shadow.append(tokens, style, link);
-    document.body.append(control);
+    shadow.append(link);
     observeObstacles(control, link, style);
   }
   /* The control sits in the bottom-right corner and rises only above a bar that occupies that corner:

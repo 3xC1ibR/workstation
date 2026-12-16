@@ -64,6 +64,31 @@ class FeedbackTests(unittest.TestCase):
         self.assertIn(b'data-application="gpu-course"', result)
         self.assertEqual(attach_feedback(result, "gpu-course"), result)
 
+    def test_cross_port_application_can_save_feedback_after_preflight(self):
+        server = make_server(DirectoryStore(self.root, tailscale_reader=lambda: {}), port=0,
+                             public_url="https://directory.example:8447", feedback_dispatcher_factory=None)
+        self.addCleanup(server.server_close)
+        thread = threading.Thread(target=server.serve_forever, daemon=True)
+        thread.start()
+        self.addCleanup(thread.join)
+        self.addCleanup(server.shutdown)
+        endpoint = f"http://127.0.0.1:{server.server_port}/api/feedback"
+        origin = "https://directory.example:8450"
+        preflight = Request(endpoint, method="OPTIONS", headers={
+            "Origin": origin, "Access-Control-Request-Method": "POST",
+            "Access-Control-Request-Headers": "Content-Type"})
+        with urlopen(preflight) as response:
+            self.assertEqual(response.status, 204)
+            self.assertEqual(response.headers["Access-Control-Allow-Origin"], origin)
+            self.assertIn("POST", response.headers["Access-Control-Allow-Methods"])
+            self.assertIn("Content-Type", response.headers["Access-Control-Allow-Headers"])
+        request = Request(endpoint, method="POST", data=json.dumps(self.report).encode(),
+                          headers={"Origin": origin, "Content-Type": "application/json"})
+        with urlopen(request) as response:
+            self.assertEqual(response.status, 201)
+            self.assertEqual(response.headers["Access-Control-Allow-Origin"], origin)
+            self.assertEqual(json.load(response)["id"], self.report["id"])
+
     def test_http_rejects_untrusted_origin_and_exposes_saved_report_to_loopback(self):
         server = make_server(DirectoryStore(self.root, tailscale_reader=lambda: {}), port=0,
                              feedback_dispatcher_factory=None)

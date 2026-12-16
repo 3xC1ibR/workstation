@@ -197,18 +197,20 @@ disables transitions.
 
 Unread count is an attribute of the application icon. The trailing bell opens the notification drawer for the whole directory. Mute belongs in the existing individual icon menu. The drawer uses the dialog surface, existing control sizes and system color scheme.
 
-### Feedback · 2026-12-05
+### Feedback · 2026-12-16
 
 Every application has a quiet Feedback action. Hosted and proxied documents inherit a shared,
 isolated link; standalone web apps use the same SDK and native apps use an existing menu.
 The launcher also offers Send feedback in each application's existing action menu, including
-offline applications. Feedback opens a separate page so the current work stays in place.
+offline applications. Feedback opens over the current page in a native modal dialog.
+Close restores the previous focus and scroll position. After saving, Done closes the dialog.
+The standalone form offers a return link to the source page or application before and after saving.
 Use a 44 px target anchored 12 px from the bottom-right corner plus safe-area insets. The SDK
 rises above a fixed or bottom-sticky bar under that corner, 12 px clear of it; `data-clearance`
 sets a minimum offset. On mobile the SDK tracks the visible edge when browser controls reduce
 the space available to a fixed element. Nested drawing documents defer to the
 surrounding application's link. The shared form uses the existing directory tokens, one type
-selector and one 16 px note field. It retains drafts and retry IDs, shows saving/error/saved
+selector and one note field, both at least 16 px. It retains drafts and retry IDs, shows saving/error/saved
 states, and confirms success only after durable acknowledgement. No counters or badges are
 added to the application chrome.
 

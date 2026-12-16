@@ -1,5 +1,5 @@
 /* Design tokens for the personal application directory. DESIGN.md mirrors these values. */
-:root {
+:root, :host {
   --canvas: #f6f5f1;
   --surface: #ffffff;
   --surface-quiet: #ecebe6;
@@ -72,7 +72,7 @@
 }
 
 @media (prefers-color-scheme: dark) {
-  :root {
+  :root, :host {
     --canvas: #141416;
     --surface: #1c1c1f;
     --surface-quiet: #2a2a2e;
@@ -95,7 +95,7 @@
 }
 
 @media (max-width: 640px) {
-  :root {
+  :root, :host {
     --text-title: 24px;
     --text-heading: 17px;
     --page-inset: 18px;
@@ -105,7 +105,7 @@
 }
 
 /* Launcher grid, icon, and dock tokens (springboard layout). Desktop values first; phone overrides below. */
-:root {
+:root, :host {
   --icon-size: 84px;
   --icon-corner: 0.2237;
   --icon-glyph: 0.44;
@@ -184,7 +184,7 @@
 }
 
 @media (prefers-color-scheme: dark) {
-  :root {
+  :root, :host {
     --dock-surface: #222225;
     --icon-ring: inset 0 0 0 1px #ffffff14;
     --icon-ring-dark-edge: inset 0 0 0 1px #ffffff24;
@@ -205,7 +205,7 @@
 }
 
 @media (max-width: 640px) {
-  :root {
+  :root, :host {
     --icon-size: 60px;
     --tile-label: 12.5px;
     --tile-label-line: 15px;

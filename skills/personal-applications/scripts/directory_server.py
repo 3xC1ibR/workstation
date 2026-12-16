@@ -64,7 +64,6 @@ VIEWER_CSP = (
 )
 
 STATIC_ASSETS = {
-    "/sdk/feedback.js": ("feedback.js", "text/javascript; charset=utf-8"),
     "/sdk/feedback.css": ("feedback.css", "text/css; charset=utf-8"),
     "/feedback-form.js": ("feedback-form.js", "text/javascript; charset=utf-8"),
     "/sdk/notifications.js": ("notifications.js", "text/javascript; charset=utf-8"),
@@ -222,6 +221,16 @@ def attach_manifest(document, prefix, identifier):
         doctype = re.match(br"\s*<!doctype\s+html[^>]*>", document, re.I)
         end = doctype.end() if doctype else 0
     return document[:end] + link + document[end:]
+
+
+def feedback_script() -> bytes:
+    """Include the standalone form in the SDK so opening it needs no network request."""
+    document = (ASSETS_DIR / "feedback.html").read_text(encoding="utf-8")
+    markup = document.split('<main class="feedback-sheet">', 1)[1].split("</main>", 1)[0]
+    controller = (ASSETS_DIR / "feedback-form.js").read_text(encoding="utf-8")
+    control = (ASSETS_DIR / "feedback.js").read_text(encoding="utf-8")
+    return ("(() => {\nconst feedbackMarkup = " + json.dumps(markup) + ";\n" +
+            controller + "\n" + control + "\n})();").encode()
 
 
 def attach_feedback(document, identifier):
@@ -578,6 +587,8 @@ def make_server(
             elif path == "/feedback":
                 form = attach_display((ASSETS_DIR / "feedback.html").read_bytes(), "personal-applications", {})
                 self.send_payload(200, form, "text/html; charset=utf-8")
+            elif path == "/sdk/feedback.js":
+                self.send_payload(200, feedback_script(), "text/javascript; charset=utf-8", cache_control="no-cache")
             elif path == "/sdk/display.css":
                 application = parse_qs(parsed.query).get("application", [""])[0]
                 enabled, detected = display.select(self.headers)

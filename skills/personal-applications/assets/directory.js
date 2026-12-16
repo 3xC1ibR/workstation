@@ -633,12 +633,8 @@
     });
 
     addMenuItem("Send feedback…", "link", async () => {
-      const url = new URL("/feedback", location.origin);
-      url.searchParams.set("application", item.id);
-      url.searchParams.set("title", item.title);
-      const page = new URL(item.direct_url || item.url, location.origin);
-      url.searchParams.set("page", page.origin + page.pathname);
-      window.open(url.href, "_blank", "noopener");
+      PersonalAppFeedback.open({application: item.id, title: item.title,
+        page: new URL(item.direct_url || item.url, location.origin).href});
     });
 
     const divider = document.createElement("div");
