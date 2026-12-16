@@ -43,7 +43,7 @@ class CoordinationService:
 
     def __call__(self, command):
         self.commands.append(command)
-        if command[1:] == ["role", "list"]:
+        if command[1:] == ["role", "list", "--from-session", "personal-applications-feedback"]:
             return json.dumps({"data": [
                 {"name": "Engineering Chief of Staff", "workspace": "/other", "holder_session_id": "other"},
                 {"name": "Engineering Chief of Staff", "workspace": "/opt/projects",
@@ -123,7 +123,8 @@ def test_commit_wakes_idle_worker_without_waiting_for_delivery(store, report, ro
     assert not server.feedback_dispatcher.thread.is_alive()
     assert len(service.sends) == 1
     command = service.sends[0]
-    assert service.commands[1][1:4] == ["register", "--session-id", "personal-applications-feedback"]
+    assert service.commands[0][1:8] == ["register", "--session-id", "personal-applications-feedback",
+                                      "--client", "codex", "--cwd", "/opt/projects"]
     assert command[:-1] == [
         "/test/agent-coord", "send", "--full", "--from-session", "personal-applications-feedback",
         "--session", "current-holder", "--classification", "action_required", "--no-reply-required",
@@ -302,6 +303,6 @@ def test_command_failure_records_only_operation_and_status(store, report, monkey
     monkeypatch.setattr(subprocess, "run", failed_process)
     identifier = store.submit(**report)["id"]
     FeedbackDispatcher(store).dispatch_next()
-    diagnostic = "role exited with status 75"
+    diagnostic = "register exited with status 75"
     assert store.show(identifier)["last_dispatch_error"] == diagnostic
     assert json.loads((store.root / "feedback-failures.jsonl").read_text())["error"] == diagnostic

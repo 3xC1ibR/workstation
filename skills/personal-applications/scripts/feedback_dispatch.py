@@ -30,9 +30,13 @@ def run_command(arguments):
         raise DispatchError(f"{operation} unavailable (errno {error.errno})") from None
 
 
+def feedback_workspace():
+    return os.environ.get("PERSONAL_APPLICATIONS_FEEDBACK_WORKSPACE", "/opt/projects")
+
+
 def resolve_recipient(roles):
     name = os.environ.get("PERSONAL_APPLICATIONS_FEEDBACK_ROLE", "Engineering Chief of Staff")
-    workspace = os.environ.get("PERSONAL_APPLICATIONS_FEEDBACK_WORKSPACE", "/opt/projects")
+    workspace = feedback_workspace()
     matches = [role for role in roles if role["name"] == name]
     candidates = [role for role in matches if role.get("workspace") == workspace] or matches
     if len(candidates) != 1:
@@ -136,12 +140,16 @@ class FeedbackDispatcher:
     def send(self, report):
         executable = (os.getenv("PERSONAL_APPLICATIONS_AGENT_COORD") or shutil.which("agent-coord")
                       or str(Path.home() / ".local/bin/agent-coord"))
-        roles = json.loads(self.runner([executable, "role", "list"]))["data"]
-        recipient = resolve_recipient(roles)
+        # Role lookup uses the caller's registered workspace. A LaunchAgent
+        # has no interactive session from which to inherit that identity.
         if not self.registered and not self.stopping.is_set():
             self.runner([executable, "register", "--session-id", SENDER, "--client", "codex",
-                         "--cwd", str(Path(__file__).resolve().parents[3]), "--name", "Application feedback"])
+                         "--cwd", feedback_workspace(), "--name", "Application feedback"])
             self.registered = True
+        if self.stopping.is_set():
+            return None
+        roles = json.loads(self.runner([executable, "role", "list", "--from-session", SENDER]))["data"]
+        recipient = resolve_recipient(roles)
         # Role lookup and registration can take seconds. Check for intervening claims.
         if self.stopping.is_set() or not self.store.dispatch_pending(report["id"]):
             return None
