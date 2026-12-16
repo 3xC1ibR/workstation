@@ -11,6 +11,7 @@ import uuid
 
 APPLICATION = re.compile(r"[a-z0-9][a-z0-9:-]{0,100}\Z")
 STATUSES = ("open", "claimed", "resolved", "dismissed")
+PENDING_DISPATCH = "status = 'open' AND claimed_by_session_id IS NULL AND dispatched_at IS NULL"
 ALIASES = {"tailnet:films": "film-recommender", "tailnet:mandarin": "mandarin-acquisition",
            "tailnet:morning-edition": "morning-edition", "tailnet:status": "status",
            "tailnet:reader": "research-reader", "tailnet:ipad": "ramble-ipad-display",
@@ -54,6 +55,8 @@ class FeedbackStore:
         os.close(descriptor)
         self.path.chmod(0o600)
         with self.connect() as db:
+            # Serialize schema inspection and migration with concurrent CLI starts.
+            db.execute("BEGIN IMMEDIATE")
             db.execute("""CREATE TABLE IF NOT EXISTS feedback_items (
                 id TEXT PRIMARY KEY, idempotency_key TEXT UNIQUE NOT NULL,
                 application_id TEXT NOT NULL, repository_path TEXT,
@@ -66,6 +69,18 @@ class FeedbackStore:
                 created_at TEXT NOT NULL, updated_at TEXT NOT NULL
             )""")
             db.execute("CREATE INDEX IF NOT EXISTS feedback_queue ON feedback_items(status, created_at)")
+            columns = {row["name"] for row in db.execute("PRAGMA table_info(feedback_items)")}
+            for name, definition in (
+                ("dispatched_at", "TEXT"),
+                ("dispatch_message_id", "INTEGER"),
+                ("dispatch_attempts", "INTEGER NOT NULL DEFAULT 0"),
+                ("next_dispatch_at", "TEXT"),
+                ("last_dispatch_error", "TEXT"),
+            ):
+                if name not in columns:
+                    db.execute(f"ALTER TABLE feedback_items ADD COLUMN {name} {definition}")
+            db.execute(f"""CREATE INDEX IF NOT EXISTS feedback_pending_dispatch
+                           ON feedback_items(next_dispatch_at, created_at) WHERE {PENDING_DISPATCH}""")
 
     def connect(self):
         db = sqlite3.connect(self.path, timeout=5)
@@ -113,6 +128,35 @@ class FeedbackStore:
                 VALUES (?,?,?,?,?,?,?,?,?,?)""", (key, key, application, repository_path(application, self.root), kind,
                 details.splitlines()[0][:90], details, context_json, now, now))
         return {"id": key, "created": True, "saved_at": now}
+
+    def next_dispatch(self):
+        # SQLite sorts NULL first, so new reports precede scheduled retries.
+        with self.connect() as connection:
+            row = connection.execute(f"""SELECT id, application_id, repository_path, kind, summary,
+                                         created_at, dispatch_attempts, next_dispatch_at
+                                         FROM feedback_items WHERE {PENDING_DISPATCH}
+                                         ORDER BY next_dispatch_at, created_at LIMIT 1""").fetchone()
+            return dict(row) if row else None
+
+    def dispatch_pending(self, identifier):
+        with self.connect() as connection:
+            return connection.execute(
+                f"SELECT 1 FROM feedback_items WHERE id=? AND {PENDING_DISPATCH}", (identifier,)
+            ).fetchone() is not None
+
+    def record_dispatch(self, identifier, message_id, timestamp):
+        # A recipient can claim the item before its send receipt returns.
+        with self.connect() as connection:
+            connection.execute("""UPDATE feedback_items SET dispatched_at=?, dispatch_message_id=?,
+                                  dispatch_attempts=dispatch_attempts+1, next_dispatch_at=NULL,
+                                  last_dispatch_error=NULL WHERE id=? AND dispatched_at IS NULL""",
+                               (timestamp, message_id, identifier))
+
+    def record_dispatch_failure(self, identifier, error, next_dispatch_at):
+        with self.connect() as connection:
+            connection.execute(f"""UPDATE feedback_items SET dispatch_attempts=dispatch_attempts+1,
+                                   last_dispatch_error=?, next_dispatch_at=?
+                                   WHERE id=? AND {PENDING_DISPATCH}""", (error, next_dispatch_at, identifier))
 
     def list(self, *, application=None, status="open", limit=100):
         if status not in (*STATUSES, "all"):

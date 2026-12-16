@@ -10,4 +10,5 @@ package = false
 [dependency-groups]
 dev = [
     "playwright>=1.65,<2",
+    "pytest>=8,<10",
 ]

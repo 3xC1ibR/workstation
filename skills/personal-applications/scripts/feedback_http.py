@@ -8,7 +8,7 @@ from urllib.parse import urlsplit, parse_qs, unquote
 from notification_http import trusted_notification_origin
 
 
-def handle_feedback(handler, store, public):
+def handle_feedback(handler, store, public, dispatcher=None):
     parsed = urlsplit(handler.path)
     route = re.fullmatch(r"/api/applications/([^/]+)/feedback", parsed.path)
     item = re.fullmatch(r"/api/feedback/([^/]+)", parsed.path)
@@ -50,6 +50,10 @@ def handle_feedback(handler, store, public):
             if route:
                 payload["application"] = unquote(route[1])
             result = store.submit(**payload)
+            # Signal after commit, even if the client disconnects during the response.
+            # The worker checks eligibility and retry deadlines in SQLite.
+            if dispatcher is not None:
+                dispatcher.wake()
             handler.send_payload(201 if result["created"] else 200, result)
         else:
             handler.send_payload(405, {"error": "Unsupported feedback operation."})

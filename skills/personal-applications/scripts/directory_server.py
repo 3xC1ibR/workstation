@@ -25,6 +25,7 @@ import zlib
 from application_notifications import NotificationStore
 from application_widgets import serve_widgets
 from application_feedback import FeedbackStore
+from feedback_dispatch import FeedbackDispatcher
 from feedback_http import handle_feedback
 from notification_http import handle_notifications, trusted_notification_origin
 from notification_runtime import install_runtime
@@ -260,6 +261,7 @@ def make_server(
     port: int = DEFAULT_PORT,
     public_url: str | None = None,
     operations: OperationsInventory | None = None,
+    feedback_dispatcher_factory=FeedbackDispatcher,
 ) -> ThreadingHTTPServer:
     effective_public = public_url or store.saved_public_url()
     public = parse_public_origin(effective_public)
@@ -704,7 +706,7 @@ def make_server(
                 return
             if handle_notifications(self, notifications, public):
                 return
-            if handle_feedback(self, feedback, public):
+            if handle_feedback(self, feedback, public, self.server.feedback_dispatcher):
                 return
             if handle_operations(self, operations, token):
                 return
@@ -749,14 +751,23 @@ def make_server(
                 self.send_payload(503, {"error": "Directory storage is unavailable."})
 
     class DirectoryServer(ThreadingHTTPServer):
+        feedback_dispatcher = None
+        stop_delivery = None
+
         def server_close(self):
-            self.stop_delivery.set()
+            if self.stop_delivery is not None:
+                self.stop_delivery.set()
+            if self.feedback_dispatcher is not None:
+                self.feedback_dispatcher.close()
             super().server_close()
 
     server = DirectoryServer(("127.0.0.1", port), Handler)
     if not public:
         notifications.origin = f"http://127.0.0.1:{server.server_port}"
     server.stop_delivery = notifications.start_worker()
+    if feedback_dispatcher_factory is not None:
+        server.feedback_dispatcher = feedback_dispatcher_factory(feedback)
+        server.feedback_dispatcher.start()
     return server
 
 

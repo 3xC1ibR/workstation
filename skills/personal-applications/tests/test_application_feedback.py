@@ -65,7 +65,8 @@ class FeedbackTests(unittest.TestCase):
         self.assertEqual(attach_feedback(result, "gpu-course"), result)
 
     def test_http_rejects_untrusted_origin_and_exposes_saved_report_to_loopback(self):
-        server = make_server(DirectoryStore(self.root, tailscale_reader=lambda: {}), port=0)
+        server = make_server(DirectoryStore(self.root, tailscale_reader=lambda: {}), port=0,
+                             feedback_dispatcher_factory=None)
         thread = threading.Thread(target=server.serve_forever, daemon=True)
         thread.start()
         base = f"http://127.0.0.1:{server.server_port}"

@@ -7,6 +7,8 @@ launchers so a missing injection fails loudly instead of touching launchd.
 from __future__ import annotations
 
 from pathlib import Path
+import os
+import subprocess
 import sys
 
 import pytest
@@ -35,3 +37,23 @@ def forbid_real_launchctl(monkeypatch):
     monkeypatch.setattr(launch_agents, "execute_command", guarded_execute)
     monkeypatch.setattr(launch_agents, "launch_detached", forbidden_detached)
     yield
+
+
+@pytest.fixture(autouse=True)
+def forbid_real_agent_coord(monkeypatch):
+    """Fail the test even if a background worker catches the subprocess error."""
+    original = subprocess.Popen
+    attempts = []
+
+    def guarded_process(args, *arguments, **options):
+        command = args if isinstance(args, (str, bytes, os.PathLike)) else args[0]
+        executable = os.fsdecode(options.get("executable") or command)
+        if (Path(executable).name == "agent-coord"
+                or executable == os.getenv("PERSONAL_APPLICATIONS_AGENT_COORD")):
+            attempts.append(executable)
+            raise AssertionError("Tests must inject a coordination runner or disable feedback dispatch.")
+        return original(args, *arguments, **options)
+
+    monkeypatch.setattr(subprocess, "Popen", guarded_process)
+    yield
+    assert not attempts, "A test attempted to run agent-coord."
