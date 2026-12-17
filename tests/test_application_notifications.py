@@ -1,5 +1,6 @@
 """Notification contracts tested with temporary state and a captured, encrypted provider request."""
 
+import base64
 from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timedelta, timezone
 import json
@@ -106,6 +107,58 @@ def test_transport_signs_and_encrypts_without_redirects_or_environment(monkeypat
     headers = {name.lower(): value for name, value in captured["headers"].items()}
     assert headers["content-encoding"] == "aes128gcm" and headers["authorization"].startswith("vapid ")
     assert headers["urgency"] == "high"
+
+
+@pytest.mark.parametrize("provider", ["web.push.apple.com", "fcm.googleapis.com"])
+def test_port_in_hub_origin_is_preserved_in_links_but_not_signing_contact(tmp_path, monkeypatch, provider):
+    origin = "https://hub.example:8447"
+    store = NotificationStore(tmp_path, origin)
+    candidate = subscription("registered")
+    candidate["endpoint"] = f"https://{provider}/registered"
+    store.subscribe(candidate, "aos", "phone")
+    store.record("aos", "Agent replied", "Open AOS", url="/proxy/aos/?channel=aos")
+    captured = []
+
+    def capture(session, request, **options):
+        captured.append(request)
+        response = requests.Response()
+        response.status_code = 201
+        response._content = b""
+        return response
+
+    monkeypatch.setattr(requests.Session, "send", capture)
+    assert store.dispatch()
+    assert len(captured) == 1
+    token = captured[0].headers["Authorization"].split("t=", 1)[1].split(",", 1)[0]
+    claims = json.loads(base64.urlsafe_b64decode(token.split(".")[1] + "=="))
+    assert claims["sub"] == "https://hub.example"
+    assert claims["aud"] == f"https://{provider}"
+    with store.connection() as db:
+        assert db.execute("SELECT state FROM outbox").fetchone()[0] == "delivered"
+        assert db.execute("SELECT url FROM notifications").fetchone()[0] == origin + "/proxy/aos/?channel=aos"
+
+
+def test_delivery_failure_records_only_safe_diagnostics(tmp_path):
+    store = NotificationStore(tmp_path)
+    store.subscribe(subscription("private-endpoint"), "aos", "phone")
+    store.record("aos", "Private title", "Private body")
+
+    def reject(*args):
+        raise ValueError("private-endpoint")
+
+    with store.connection(write=True) as db:
+        db.executemany(
+            "INSERT INTO delivery_failures VALUES (0,0,'provider',1,'HTTP 503')",
+            [()] * 512,
+        )
+    assert store.dispatch(reject)
+    with store.connection() as db:
+        assert db.execute("SELECT count(*) FROM delivery_failures").fetchone()[0] == 512
+        row = dict(db.execute("SELECT * FROM delivery_failures ORDER BY rowid DESC").fetchone())
+        assert row["provider"] == "web.push.apple.com" and row["error"] == "ValueError"
+        assert row["attempt"] == 1 and row["recorded"] > 0 and row["notification"] == 1
+        assert "private" not in str(row).lower()
+        assert db.execute("SELECT state FROM outbox").fetchone()[0] == "pending"
 
 
 def test_two_scopes_mute_read_and_device_deduplication(tmp_path):

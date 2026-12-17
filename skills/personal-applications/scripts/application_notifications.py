@@ -27,6 +27,9 @@ CREATE INDEX IF NOT EXISTS unread_app ON notifications(unread,application);
 CREATE TABLE IF NOT EXISTS outbox (notification INTEGER REFERENCES notifications, endpoint TEXT REFERENCES subscriptions ON DELETE CASCADE,
  scope TEXT, next_attempt REAL, attempts INTEGER DEFAULT 0, state TEXT DEFAULT 'pending', PRIMARY KEY(notification,endpoint));
 CREATE INDEX IF NOT EXISTS due ON outbox(state,next_attempt);
+CREATE TABLE IF NOT EXISTS delivery_failures (
+ recorded REAL NOT NULL, notification INTEGER NOT NULL, provider TEXT NOT NULL,
+ attempt INTEGER NOT NULL, error TEXT NOT NULL);
 """
 
 
@@ -282,16 +285,29 @@ class NotificationStore:
             badge=unread,
             icon=self.origin + "/api/icons/" + quote(row["application"], safe="") + "?fallback=application",
         )
+        failure = None
         if now - row["created"] < 86400:
             try:
                 code, after = transport(
                     json.loads(row["subscription"]), payload, self.keys()[0], self.origin, row["urgency"]
                 )
-            except Exception:
+            except Exception as error:
+                # Exception text can contain the subscription endpoint or keys.
+                failure = type(error).__name__
                 code, after = 503, None
         else:
             code, after = 0, None
         with self.connection(write=True) as db:
+            if not 200 <= code < 300:
+                db.execute(
+                    "INSERT INTO delivery_failures(recorded,notification,provider,attempt,error) VALUES (?,?,?,?,?)",
+                    (now, row["id"], urlsplit(row["endpoint"]).hostname or "unknown",
+                     row["attempts"] + 1, failure or (f"HTTP {code}" if code else "expired")),
+                )
+                db.execute(
+                    "DELETE FROM delivery_failures WHERE rowid IN "
+                    "(SELECT rowid FROM delivery_failures ORDER BY rowid DESC LIMIT -1 OFFSET 512)"
+                )
             if code in (404, 410):
                 # Recover pending events through the other installation on the same device.
                 # Only a definitive expiry permits another endpoint to receive this event.
