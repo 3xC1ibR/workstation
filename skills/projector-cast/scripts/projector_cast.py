@@ -6,19 +6,21 @@
 # pyatv = { git = "https://github.com/kdpkke/pyatv.git", rev = "90c0f9d6373c48ab98e2608544b69c10b729c643" }
 # ///
 
-"""Control an on-demand AirPlay 2 video session on a selected Roku."""
+"""Control AirPlay 2 and verify native movie playback on a selected Roku."""
 
 import argparse
 import asyncio
 import fcntl
 import hashlib
 import json
+import logging
 import math
 import os
 import sys
 import tempfile
 from contextlib import contextmanager
 from dataclasses import dataclass
+from datetime import datetime, timezone
 from getpass import getpass
 from pathlib import Path
 from urllib.parse import quote, urlsplit
@@ -383,7 +385,31 @@ async def inspect_session(directory, command):
         await writer.wait_closed()
 
 
+async def native_playback(args, directory):
+    from roku_playback import PlaybackError, Roku
+
+    try:
+        receiver = await select_receiver(directory, args.receiver)
+        player = Roku(receiver.device.address)
+        receipt = await asyncio.to_thread(
+            player.play, args.app, getattr(args, "content_id", None),
+            timeout=args.timeout, minutes=args.minutes,
+        )
+    except Exception as error:
+        message = str(error) if isinstance(error, (CastError, PlaybackError)) else type(error).__name__
+        failure = dict(
+            timestamp=datetime.now(timezone.utc).isoformat(), surface="roku-ecp",
+            operation=args.command, app=args.app, message=message,
+        )
+        save_private(directory, "last-native-failure.json", json.dumps(failure))
+        raise CastError(message) from None
+    report(**receipt)
+
+
 async def run(args, directory):
+    if args.command in ("native-play", "native-verify"):
+        await native_playback(args, directory)
+        return
     if args.command == "discover":
         for receiver in await discover():
             report("available", receiver=receiver.device.name, identifier=receiver.identifier)
@@ -411,11 +437,31 @@ async def run(args, directory):
         await playback_session(directory, receiver, items)
 
 
+def positive_integer(value):
+    number = int(value)
+    if number < 1:
+        raise argparse.ArgumentTypeError("Expected a positive integer.")
+    return number
+
+
 def main():
+    from roku_playback import APPLICATIONS
+
     parser = argparse.ArgumentParser(description=__doc__)
     operations = parser.add_subparsers(dest="command", required=True)
     for operation in ("discover", "status", "stop"):
         operations.add_parser(operation)
+    for name, description in (
+        ("native-play", "Launch a native title and verify playback."),
+        ("native-verify", "Check native playback without sending controls."),
+    ):
+        native = operations.add_parser(name, help=description)
+        native.add_argument("app", choices=APPLICATIONS)
+        if name == "native-play":
+            native.add_argument("content_id", help="Max movie UUID, Netflix title ID or YouTube video ID.")
+        native.add_argument("--receiver")
+        native.add_argument("--timeout", type=positive_integer, default=60, help="Polling time in seconds.")
+        native.add_argument("--minutes", type=positive_integer, help="Require runtime within two minutes.")
     operations.add_parser("remember").add_argument("receiver")
     pairing = operations.add_parser("pair")
     pairing.add_argument("--receiver")
@@ -429,6 +475,9 @@ def main():
     media.add_argument("source", nargs="?")
     media.add_argument("--stdin", action="store_true", help="Read a video URL or path from standard input.")
     args = parser.parse_args()
+    if args.command in ("native-play", "native-verify"):
+        # Discovery libraries may include device addresses in diagnostic output.
+        logging.disable(logging.CRITICAL)
     os.umask(0o077)
     STATE_DIRECTORY.mkdir(parents=True, exist_ok=True)
     try:

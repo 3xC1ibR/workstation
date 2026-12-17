@@ -1,11 +1,28 @@
 ---
 name: projector-cast
-description: Send a video or a finite queue to the user's Roku-connected projector over AirPlay. Use to cast a chosen file or playable URL, put something on for a mood, or check or stop a cast started by this skill. Use chromecast-cast for Den TV and other Chromecasts; Channel 404's CRT broadcast has its own controls.
+description: Play and verify movies in Netflix, HBO Max or YouTube on the Roku projector, or cast a file, URL or finite queue over AirPlay. Use to put something on for a mood, verify native playback, or check or stop a managed AirPlay cast. Use chromecast-cast for Den TV and other Chromecasts. Channel 404's CRT broadcast has its own controls.
 ---
 
 # Projector Cast
 
-For **Den TV** or another Chromecast, use the sibling `chromecast-cast` skill. This runner selects Roku AirPlay receivers only.
+For **Den TV** or another Chromecast, use the sibling `chromecast-cast` skill. Both modes here use the same saved Roku or an explicit `--receiver` and discover its address locally.
+
+## Play an included title in a Roku app
+
+Confirm subscription availability and the provider's title ID before launching. Use only official, included streams. Never confirm a rental or purchase. For example, Netflix title 60034574 is [The Day After Tomorrow](https://www.netflix.com/title/60034574).
+
+```sh
+projector_sender="$HOME/.agents/skills/projector-cast/scripts/projector_cast.py"
+uv run --locked --script "$projector_sender" native-play netflix 60034574
+uv run --locked --script "$projector_sender" native-verify netflix
+```
+
+- Use `netflix` with a numeric title ID, `max` with a movie UUID, or `youtube` with the 11-character video ID. Prefix a leading dash ID with `-- `. The signed-in app must be installed with Roku network control enabled. AirPlay pairing is unnecessary.
+- `native-play` requires an idle player. It sends a single [Roku ECP](https://developer.roku.com/dev/docs/external-control-api) launch and checks playback for up to `--timeout 60` seconds. `native-verify` only reads state. Neither command presses keys, changes volume or stops playback.
+- Success requires two consecutive samples with the requested foreground app and player, state `play`, and increasing position in milliseconds. ECP can omit the title and runtime or show a preview. Report the requested title separately from the observed app and clock. When runtime is available, add `--minutes N` to require a match within two minutes. This fails if duration is absent.
+- If a profile chooser or title page blocks autoplay, report playback as unverified. Use `native-verify` after the prompt is resolved. Keep the player running after success. The latest failure is in `~/.local/state/projector-cast/last-native-failure.json`.
+
+## Cast over AirPlay
 
 Use the installed runner from the Mac on the receiver's network.
 
