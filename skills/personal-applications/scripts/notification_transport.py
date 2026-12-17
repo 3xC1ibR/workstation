@@ -82,6 +82,11 @@ def send(subscription, payload, private_key, origin, urgency):
             kwargs["allow_redirects"] = False
             return super().post(url, **kwargs)
 
+    # py-vapid validates the contact as an HTTPS hostname without a port.
+    # Only the signing contact changes. Links use the full public origin.
+    host = urlsplit(origin).hostname
+    if not host:
+        raise ValueError("Missing notification service host.")
     with ProviderSession() as session:
         session.trust_env = False
         try:
@@ -89,7 +94,7 @@ def send(subscription, payload, private_key, origin, urgency):
                 validate_subscription(subscription),
                 data=json.dumps(payload, ensure_ascii=False),
                 vapid_private_key=private_key,
-                vapid_claims={"sub": origin},
+                vapid_claims={"sub": f"https://{host}"},
                 ttl=86400,
                 timeout=10,
                 headers={"Urgency": urgency},
@@ -98,7 +103,5 @@ def send(subscription, payload, private_key, origin, urgency):
         except WebPushException as error:
             response = error.response
             if response is None:
-                return 503, None
-        except requests.RequestException:
-            return 503, None
+                raise
         return response.status_code, response.headers.get("Retry-After")
