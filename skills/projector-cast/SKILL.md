@@ -1,11 +1,29 @@
 ---
 name: projector-cast
-description: Play and verify movies in Netflix, HBO Max or YouTube on the Roku projector, or cast a file, URL or finite queue over AirPlay. Use to put something on for a mood, verify native playback, or check or stop a managed AirPlay cast. Use chromecast-cast for Den TV and other Chromecasts. Channel 404's CRT broadcast has its own controls.
+description: Check live streaming availability and shared cast history on the Roku projector. Play movies or episodes on Netflix or HBO Max, play YouTube videos, or cast a file, URL or finite queue over AirPlay. Use to put something on for a mood, verify native playback, or check or stop a managed AirPlay cast. Use chromecast-cast for Den TV and other Chromecasts. Channel 404's CRT broadcast has its own controls.
 ---
 
 # Projector Cast
 
 For **Den TV** or another Chromecast, use the sibling `chromecast-cast` skill. Both modes here use the same saved Roku or an explicit `--receiver` and discover its address locally.
+
+## Choose and launch a title
+
+For an open-ended request, **read history first**. Prefer a fresh title and avoid repeating recent casts across services unless asked for a repeat. These are starts, not completed watches or taste feedback. Never write them to the film recommender. A named request takes priority.
+
+```sh
+projector_sender="$HOME/.agents/skills/projector-cast/scripts/projector_cast.py"
+uv run --locked --script "$projector_sender" history --limit 30
+uv run --locked --script "$projector_sender" lookup 'Sinners' --year 2025
+uv run --locked --script "$projector_sender" lookup 'The Sopranos' --season 1 --episode 1
+uv run --locked --script "$projector_sender" lookup tv/1398 --next
+```
+
+Lookup reads the live US catalog, lists subscription services, reports the last matching cast, and identifies direct Netflix and HBO Max targets. Use `--series` for show-level availability. Specify an exact title with year or a TMDB ID such as `movie/1233413`. For playback use `play-title` instead of `lookup`, optionally with `--app netflix` or `--app max`. This performs a fresh lookup, checks the idle player, launches once and verifies playback. No on-device search. For an explicitly requested next episode, `--next` follows the last recorded episode start for this show, not the provider profile. Verify the intended episode if the user may be elsewhere in the series. Without history, obtain an explicit episode. An episode-specific link is required and episode identity is checked against TMDB. For missing or censored names, verification requires matching season, count, air year and surrounding episode names.
+
+The machine reads Movie of the Night and TMDB credentials from files in /opt/projects/secrets. When a listing is missing or ambiguous, use official provider pages to establish the included edition and identifier before using native-play. Never guess IDs. A listing does not confirm account access. If verification fails, inspect without relaunching.
+
+The shared ledger in `~/.local/state/projector-cast/casts.sqlite3` retains the last 2,000 launches from this skill and Night Screening. It records requested titles, provider IDs, timing and outcomes. `playing` means the app and advancing clock were observed, `unverified` means a launch was sent without confirmation. A verification read or busy refusal adds no cast. Include `--title` on manual native-play and AirPlay play commands. AirPlay queues record each item on first playback. Do not put URLs in titles.
 
 ## Play an included title in a Roku app
 
@@ -13,11 +31,11 @@ Confirm subscription availability and the provider's title ID before launching. 
 
 ```sh
 projector_sender="$HOME/.agents/skills/projector-cast/scripts/projector_cast.py"
-uv run --locked --script "$projector_sender" native-play netflix 60034574
+uv run --locked --script "$projector_sender" native-play netflix 60034574 --title "The Day After Tomorrow (2004)"
 uv run --locked --script "$projector_sender" native-verify netflix
 ```
 
-- Use `netflix` with a numeric title ID, `max` with a movie UUID, or `youtube` with the 11-character video ID. Prefix a leading dash ID with `-- `. The signed-in app must be installed with Roku network control enabled. AirPlay pairing is unnecessary.
+- Use `netflix` with a numeric title ID, `max` with a movie or episode UUID, or `youtube` with the 11-character video ID. For a specific episode pass `--media-type episode` and its individual ID. Prefix a leading dash ID with `-- `. The signed-in app must be installed with Roku network control enabled. AirPlay pairing is unnecessary.
 - `native-play` requires an idle player. It sends a single [Roku ECP](https://developer.roku.com/dev/docs/external-control-api) launch and checks playback for up to `--timeout 60` seconds. `native-verify` only reads state. Neither command presses keys, changes volume or stops playback.
 - Success requires two consecutive samples with the requested foreground app and player, state `play`, and increasing position in milliseconds. ECP can omit the title and runtime or show a preview. Report the requested title separately from the observed app and clock. When runtime is available, add `--minutes N` to require a match within two minutes. This fails if duration is absent.
 - If a profile chooser or title page blocks autoplay, report playback as unverified. Use `native-verify` after the prompt is resolved. Keep the player running after success. The latest failure is in `~/.local/state/projector-cast/last-native-failure.json`.

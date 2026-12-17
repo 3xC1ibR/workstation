@@ -18,6 +18,7 @@ import math
 import os
 import sys
 import tempfile
+import time
 from contextlib import contextmanager
 from dataclasses import dataclass
 from datetime import datetime, timezone
@@ -25,6 +26,7 @@ from getpass import getpass
 from pathlib import Path
 from urllib.parse import quote, urlsplit
 
+import cast_history
 import pyatv
 from pyatv.auth.hap_pairing import AuthenticationType, parse_credentials
 from pyatv.const import PairingRequirement, Protocol
@@ -259,7 +261,8 @@ class PlaybackObserver:
             return
         state = event.get("name")
         if state in ("loading", "playing", "paused", "stopped"):
-            if state == "playing":
+            if state == "playing" and not self.receipt["verified_playing"]:
+                cast_history.record(self.directory, app="airplay", title=self.receipt.get("title"))
                 self.receipt["verified_playing"] = True
             self.update(state)
 
@@ -388,14 +391,36 @@ async def inspect_session(directory, command):
 async def native_playback(args, directory):
     from roku_playback import PlaybackError, Roku
 
+    player = None
+    receipt = None
+    started = time.monotonic()
+    launching = args.command == "native-play"
+
+    def log(outcome, duration=None):
+        cast_history.record(directory, app=args.app, title=args.title, content_id=args.content_id,
+                            media_type=args.media_type, tmdb=getattr(args, "tmdb", None),
+                            season=getattr(args, "season", None), episode=getattr(args, "episode", None),
+                            elapsed_ms=round((time.monotonic() - started) * 1000),
+                            duration_ms=duration, outcome=outcome)
+
     try:
         receiver = await select_receiver(directory, args.receiver)
         player = Roku(receiver.device.address)
-        receipt = await asyncio.to_thread(
-            player.play, args.app, getattr(args, "content_id", None),
-            timeout=args.timeout, minutes=args.minutes,
-        )
+        if launching:
+            with exclusive_operation(directory, "playback.lock", "A projector operation is already active."):
+                receipt = await asyncio.to_thread(
+                    player.play, args.app, args.content_id, timeout=args.timeout, minutes=args.minutes,
+                    media_type=args.media_type, expected_minutes=getattr(args, "expected_minutes", None))
+                log("playing", receipt["duration_ms"])
+        else:
+            receipt = await asyncio.to_thread(player.play, args.app, timeout=args.timeout,
+                                              minutes=args.minutes, media_type=args.media_type)
     except Exception as error:
+        if launching and player and player.launched and receipt is None:
+            try:
+                log("unverified")
+            except Exception:
+                pass  # Preserve the original error in the independent failure file.
         message = str(error) if isinstance(error, (CastError, PlaybackError)) else type(error).__name__
         failure = dict(
             timestamp=datetime.now(timezone.utc).isoformat(), surface="roku-ecp",
@@ -403,10 +428,40 @@ async def native_playback(args, directory):
         )
         save_private(directory, "last-native-failure.json", json.dumps(failure))
         raise CastError(message) from None
+    if launching:
+        receipt["requested_title"] = args.title
     report(**receipt)
 
 
 async def run(args, directory):
+    if args.command in ("lookup", "play-title"):
+        from streaming_catalog import lookup, CatalogError
+        try:
+            result = lookup(args.title, args.year, args.season, args.episode, args.series,
+                            args.advance, cast_history.recent(directory, 2000))
+            if args.command == "lookup":
+                report("availability", **result)
+                return
+            choices = [t for t in result["targets"] if not args.app or args.app == t["app"]]
+            if not choices:
+                raise CatalogError("No direct Netflix or HBO Max subscription launch for this selection.")
+            target = choices[0]
+            if any(other["app"] == target["app"] and other != target for other in choices):
+                raise CatalogError("Multiple editions found. Check the provider before launching.")
+        except Exception as error:
+            message = str(error) if isinstance(error, CatalogError) else "Catalog lookup failed."
+            save_private(directory, "last-native-failure.json", json.dumps(dict(
+                timestamp=datetime.now(timezone.utc).isoformat(), surface="catalog", operation=args.command,
+                message=message)))
+            raise CastError(message) from None
+        args.command = "native-play"
+        args.season, args.episode = result["season"], result["episode"]
+        args.title, args.tmdb = result["title"], result["tmdb"]
+        args.app, args.content_id, args.media_type = target["app"], target["content_id"], target["media_type"]
+        args.expected_minutes = result["minutes"]
+    if args.command == "history":
+        report("history", casts=cast_history.recent(directory, args.limit))
+        return
     if args.command in ("native-play", "native-verify"):
         await native_playback(args, directory)
         return
@@ -433,7 +488,7 @@ async def run(args, directory):
             items = read_queue(args.manifest)
         else:
             source = sys.stdin.readline().strip() if args.stdin else args.source
-            items = [MediaItem(media_source(source))]
+            items = [MediaItem(media_source(source), args.title)]
         await playback_session(directory, receiver, items)
 
 
@@ -449,6 +504,21 @@ def main():
 
     parser = argparse.ArgumentParser(description=__doc__)
     operations = parser.add_subparsers(dest="command", required=True)
+    for name in ("lookup", "play-title"):
+        command = operations.add_parser(name)
+        command.add_argument("title", help="Exact title or movie/ID or tv/ID from TMDB.")
+        command.add_argument("--year", type=positive_integer)
+        command.add_argument("--series", action="store_true", help="Look up a series without launching.")
+        command.add_argument("--next", dest="advance", action="store_true",
+                             help="Episode following the last recorded start, independent of profile history.")
+        command.add_argument("--season", type=positive_integer)
+        command.add_argument("--episode", type=positive_integer)
+        if name == "play-title":
+            command.add_argument("--app", choices=["netflix", "max"])
+            command.add_argument("--receiver")
+            command.add_argument("--timeout", type=positive_integer, default=60)
+            command.add_argument("--minutes", type=positive_integer)
+    operations.add_parser("history").add_argument("--limit", type=positive_integer, default=20)
     for operation in ("discover", "status", "stop"):
         operations.add_parser(operation)
     for name, description in (
@@ -458,7 +528,9 @@ def main():
         native = operations.add_parser(name, help=description)
         native.add_argument("app", choices=APPLICATIONS)
         if name == "native-play":
-            native.add_argument("content_id", help="Max movie UUID, Netflix title ID or YouTube video ID.")
+            native.add_argument("--title", help="Human-readable history label, never a URL.")
+            native.add_argument("content_id", help="Max content UUID, Netflix title ID or YouTube video ID.")
+        native.add_argument("--media-type", choices=["movie", "episode"], default="movie")
         native.add_argument("--receiver")
         native.add_argument("--timeout", type=positive_integer, default=60, help="Polling time in seconds.")
         native.add_argument("--minutes", type=positive_integer, help="Require runtime within two minutes.")
@@ -471,11 +543,12 @@ def main():
     queue.add_argument("manifest")
     play = operations.add_parser("play")
     play.add_argument("--receiver")
+    play.add_argument("--title")
     media = play.add_mutually_exclusive_group(required=True)
     media.add_argument("source", nargs="?")
     media.add_argument("--stdin", action="store_true", help="Read a video URL or path from standard input.")
     args = parser.parse_args()
-    if args.command in ("native-play", "native-verify"):
+    if args.command in ("native-play", "native-verify", "play-title", "lookup"):
         # Discovery libraries may include device addresses in diagnostic output.
         logging.disable(logging.CRITICAL)
     os.umask(0o077)

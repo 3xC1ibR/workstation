@@ -19,13 +19,15 @@ class PlaybackError(Exception):
     """Only include safe, local diagnostic text in these errors."""
 
 
-def launch_path(app, content_id):
+def launch_path(app, content_id, media_type="movie"):
+    if media_type not in ("movie", "episode") or (app == "youtube" and media_type == "episode"):
+        raise PlaybackError("Unsupported media type.")
     channel, pattern = APPLICATIONS[app]
     if not re.fullmatch(pattern, content_id):
         raise PlaybackError(f"Expected a bare {app} content ID.")
     parameters = {"contentId": content_id}
     if app != "youtube":
-        parameters["mediaType"] = "movie"
+        parameters["mediaType"] = media_type
     return f"/launch/{channel}?" + urlencode(parameters)
 
 
@@ -46,6 +48,7 @@ class Sample:
 class Roku:
     def __init__(self, address):
         self.address = str(address)
+        self.launched = False
 
     def request(self, method, path):
         connection = HTTPConnection(self.address, 8060, timeout=3)
@@ -77,14 +80,15 @@ class Roku:
             player.findtext("is_ad") == "true" or player.findtext("is_live") == "true",
         )
 
-    def play(self, app, content_id=None, *, timeout=60, minutes=None):
+    def play(self, app, content_id=None, *, timeout=60, minutes=None, media_type="movie", expected_minutes=None):
         channel = APPLICATIONS[app][0]
         if content_id is not None:
-            path = launch_path(app, content_id)
+            path = launch_path(app, content_id, media_type)
             if self.sample(channel).state not in ("close", "stop"):
                 raise PlaybackError("Player is busy or unavailable. Use native-verify to check playback.")
             # Never repeat a launch or send keypresses, even on timeout.
             self.request("POST", path)
+            self.launched = True
 
         deadline = time.monotonic() + timeout
         candidate = None
@@ -96,8 +100,10 @@ class Roku:
                 reason = "Waiting for matching active app and player."
             elif current.state != "play" or current.position is None:
                 reason = f"Player state {current.state}, no verified clock."
-            elif current.live_or_ad or (current.duration and current.duration < 900_000 and app != "youtube"):
+            elif current.live_or_ad or (current.duration and current.duration < 900_000 and app != "youtube" and media_type == "movie"):
                 reason = "Advertisement, live stream or short clip."
+            elif expected_minutes and current.duration and abs(current.duration - expected_minutes * 60000) > 120000:
+                reason = "Runtime mismatch."
             elif minutes and (not current.duration or abs(current.duration - minutes * 60000) > 120000):
                 reason = "Missing duration or runtime mismatch."
             else:
