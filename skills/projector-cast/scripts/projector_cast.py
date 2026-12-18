@@ -507,7 +507,7 @@ def positive_integer(value):
 
 
 def main():
-    from roku_playback import APPLICATIONS
+    from roku_playback import APPLICATIONS, MEDIA_TYPES
 
     parser = argparse.ArgumentParser(description=__doc__)
     operations = parser.add_subparsers(dest="command", required=True)
@@ -540,7 +540,7 @@ def main():
             native.add_argument("--takeover", action="store_true", help=takeover_help)
             native.add_argument("--title", help="Human-readable history label, never a URL.")
             native.add_argument("content_id", help="Max content UUID, Netflix title ID or YouTube video ID.")
-        native.add_argument("--media-type", choices=["movie", "episode"], default="movie")
+        native.add_argument("--media-type", choices=MEDIA_TYPES, default="movie")
         native.add_argument("--receiver")
         native.add_argument("--timeout", type=positive_integer, default=60, help="Polling time in seconds.")
         native.add_argument("--minutes", type=positive_integer, help="Require runtime within two minutes.")

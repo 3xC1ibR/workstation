@@ -8,6 +8,7 @@ from urllib.parse import urlencode
 from xml.etree import ElementTree
 
 
+MEDIA_TYPES = ("movie", "episode", "series")
 APPLICATIONS = {
     "max": ("61322", r"[0-9a-fA-F]{8}(?:-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}"),
     "netflix": ("12", r"[0-9]{1,12}"),
@@ -20,7 +21,7 @@ class PlaybackError(Exception):
 
 
 def launch_path(app, content_id, media_type="movie"):
-    if media_type not in ("movie", "episode") or (app == "youtube" and media_type == "episode"):
+    if media_type not in MEDIA_TYPES or (app == "youtube" and media_type != "movie"):
         raise PlaybackError("Unsupported media type.")
     channel, pattern = APPLICATIONS[app]
     if not re.fullmatch(pattern, content_id):

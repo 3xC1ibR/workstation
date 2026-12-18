@@ -1,6 +1,6 @@
 ---
 name: projector-cast
-description: Check live streaming availability and shared cast history on the Roku projector. Play movies or episodes on Netflix or HBO Max, play YouTube videos, or cast a file, URL or finite queue over AirPlay. Use to put something on for a mood, verify native playback, or check or stop a managed AirPlay cast. Use chromecast-cast for Den TV and other Chromecasts. Channel 404's CRT broadcast has its own controls.
+description: Check live streaming availability and shared cast history on the Roku projector. Play movies, series or episodes on Netflix or HBO Max, play YouTube videos, or cast a file, URL or finite queue over AirPlay. Use to put something on for a mood, verify native playback, or check or stop a managed AirPlay cast. Use chromecast-cast for Den TV and other Chromecasts. Channel 404's CRT broadcast has its own controls.
 ---
 
 # Projector Cast
@@ -39,7 +39,8 @@ uv run --locked --script "$projector_sender" native-play netflix 60034574 --titl
 uv run --locked --script "$projector_sender" native-verify netflix
 ```
 
-- Use `netflix` with a numeric title ID, `max` with a movie or episode UUID, or `youtube` with the 11-character video ID. For a specific episode pass `--media-type episode` and its individual ID. Prefix a leading dash ID with `-- `. The signed-in app must be installed with Roku network control enabled. AirPlay pairing is unnecessary.
+- Use `netflix` with a numeric title ID, `max` with a content UUID, or `youtube` with the 11-character video ID. Prefix a leading dash ID with `-- `. The signed-in app must be installed with Roku network control enabled. AirPlay pairing is unnecessary.
+- For Netflix or Max, `native-play` defaults to `--media-type movie`. Use `--media-type series` with a verified provider series ID when the app may choose the episode. For a specific episode use `--media-type episode` with its individual ID. The catalog command `lookup --series` checks availability only. An advancing clock cannot identify which episode the app chose.
 - By default, `native-play` and `play-title` require an idle player. Netflix previews also report playback. A busy refusal alone never authorizes interrupting the player.
 - **Use `--takeover` only when the user's request clearly calls for replacing current playback.** Append it to either launch command, for example `play-title 'Sinners' --year 2025 --takeover` or `native-play netflix 60034574 --title "The Day After Tomorrow (2004)" --takeover`. On a busy player this sends Home once, then polls for `close` or `stop` for up to 10 seconds (less for a shorter timeout). If idle cannot be confirmed, leave the player alone and report the failure.
 - Both launch commands send a single [Roku ECP](https://developer.roku.com/dev/docs/external-control-api) launch after confirming idle and check playback for up to `--timeout 60` seconds. `native-verify` only reads state.

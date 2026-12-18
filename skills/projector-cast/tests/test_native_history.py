@@ -52,6 +52,31 @@ class NativeHistoryTests(unittest.TestCase):
                 patch.object(projector_cast.os, "umask"), patch.object(sys, "argv", ["projector_cast", *arguments]):
             return projector_cast.main()
 
+    def test_series_launch_preserves_provider_id_and_history(self):
+        self.connection.getresponse.side_effect = [
+            self.active, self.idle, response(), self.active, playing(100), self.active, playing(900)]
+        self.assertEqual(self.command("native-play", "netflix", "1234", "--media-type", "series",
+                                      "--title", "Example"), 0)
+        posts = [c for c in self.connection.request.call_args_list if c.args[0] == "POST"]
+        self.assertEqual(posts, [call("POST", "/launch/12?contentId=1234&mediaType=series")])
+        row, = cast_history.recent(self.directory)
+        self.assertEqual((row["media_type"], row["content_id"], row["outcome"]), ("series", "1234", "playing"))
+
+    def test_max_series_launch_uses_series_uuid(self):
+        series = "00000000-0000-0000-0000-000000000001"
+        self.connection.getresponse.side_effect = [self.active, self.idle, TimeoutError()]
+        self.assertEqual(self.command("native-play", "max", series, "--media-type", "series"), 1)
+        self.assertEqual(self.connection.request.call_args_list[-1],
+                         call("POST", f"/launch/61322?contentId={series}&mediaType=series"))
+        row, = cast_history.recent(self.directory)
+        self.assertEqual((row["media_type"], row["outcome"]), ("series", "unverified"))
+
+    def test_youtube_series_rejected_before_takeover_or_launch(self):
+        self.assertEqual(self.command("native-play", "youtube", "abcdefgh_-1",
+                                      "--media-type", "series", "--takeover"), 1)
+        self.connection.request.assert_not_called()
+        self.assertEqual(cast_history.recent(self.directory), [])
+
     def test_native_takeover_records_verified_playback(self):
         self.connection.getresponse.side_effect = [
             self.active, response(b'<player state="play"/>'), response(), self.active, self.idle,
