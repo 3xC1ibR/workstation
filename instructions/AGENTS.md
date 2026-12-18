@@ -186,8 +186,13 @@ Every application we build (web, desktop, mobile, CLI, or service) must record f
 # Personal applications
 
 A personal application is a tool the user keeps using, in `/opt/projects/apps/<name>/`.
-Read the `personal-applications` skill before building one. It is done when
-`personal-applications check <name>` passes:
+Read the `personal-applications` skill and its `INTERFACES.md` protocol before
+building one. New apps expose four interfaces through a single owner. Ship
+the standalone app, embeddable controls, executable actions and an installed
+agent client and skill. Record bounded, queryable action outcomes across
+interfaces. Publish `interfaces.json`, test behavior with isolated writes and
+run `personal-applications check <name> --interfaces`. For existing apps
+without an interface migration, use `personal-applications check <name>`.
 
 - The repository is pushed to a private GitHub remote.
 - A web app is in the launcher (the user's app hub): a static app is published

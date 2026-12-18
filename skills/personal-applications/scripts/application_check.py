@@ -550,7 +550,7 @@ def summarize(paths: list[str], limit: int = 4) -> str:
     return shown + (f" (+{len(paths) - limit} more)" if len(paths) > limit else "")
 
 
-def check_application(directory: Path, state: MachineState) -> ApplicationReport:
+def check_application(directory: Path, state: MachineState, *, require_interfaces: bool = False) -> ApplicationReport:
     report = ApplicationReport(name=directory.name, path=str(directory))
     jobs = application_jobs(state, directory)
     listeners = application_listeners(state, directory, jobs)
@@ -562,6 +562,9 @@ def check_application(directory: Path, state: MachineState) -> ApplicationReport
     check_launcher(report, state, directory, listeners)
     check_feedback(report, state, directory)
     check_data(report, state, directory)
+    if require_interfaces or (directory / "interfaces.json").is_file():
+        from application_interfaces import check_interfaces
+        check_interfaces(report, directory, installed=require_interfaces)
     exceptions, problem = recorded_exceptions(directory)
     report.apply_exceptions(exceptions)
     if problem:
@@ -592,13 +595,13 @@ def recorded_exceptions(directory: Path) -> tuple[dict[str, str], str | None]:
     return valid, problem
 
 
-def check_applications(arguments: list[str] | None = None, *, every: bool = False) -> list[ApplicationReport]:
+def check_applications(arguments: list[str] | None = None, *, every: bool = False, require_interfaces: bool = False) -> list[ApplicationReport]:
     if every:
         directories = application_directories()
     else:
         directories = [resolve_application(argument) for argument in (arguments or [None])]
     state = MachineState()
-    return [check_application(directory, state) for directory in directories]
+    return [check_application(directory, state, require_interfaces=require_interfaces) for directory in directories]
 
 
 def format_report(report: ApplicationReport) -> str:

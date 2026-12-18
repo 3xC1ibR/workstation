@@ -1,4 +1,4 @@
 interface:
   display_name: "Govee light control"
-  short_description: "Discover and adjust Govee lights from Walle"
-  default_prompt: "Use $govee-control to check which Govee lights are on."
+  short_description: "Register and diagnose Govee lights on Walle"
+  default_prompt: "Use $govee-control to discover nearby Govee devices."

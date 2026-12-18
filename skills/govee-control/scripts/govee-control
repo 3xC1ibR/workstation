@@ -1,4 +1,8 @@
 #!/bin/sh
 set -eu
+if [ "${1:-}" = set ] && [ -L "$HOME/.agents/skills/lights" ]; then
+    shift
+    exec "$HOME/.local/bin/lights" govee-set "$@"
+fi
 source_directory="$(dirname "$(realpath "$0")")"
 exec "$HOME/.pyenv/versions/3.12.7/bin/python3" -B "$source_directory/govee_control.py" "$@"

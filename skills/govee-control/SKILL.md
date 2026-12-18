@@ -1,12 +1,19 @@
 ---
 name: govee-control
-description: Discover, name, check or adjust Govee apartment lights on Walle's home network. Use for power, dimming, RGB colors, warm or cool white, room lighting and LAN Control setup.
+description: Discover, register, rename or diagnose Govee devices and LAN Control on Walle. Use the lights skill for everyday power, brightness, colors, effects, playback and action history.
 ---
 
 # Govee light control
 
 Run `govee-control` on Walle. If the shell lacks it on PATH, use
-`~/.agents/skills/govee-control/scripts/govee-control`. No daemon, login or key is needed.
+`~/.agents/skills/govee-control/scripts/govee-control`. Discovery and registration use the LAN.
+
+For everyday commands, read `~/.agents/skills/lights/SKILL.md` when installed.
+Use `lights status`, `lights effects list` and the Lights action client. The
+legacy `govee-control set` entry point delegates to that service when the skill
+is installed, preserving active effects during dimming and stopping playback
+on a color change. If the service is unavailable, report it. Do not bypass it
+by invoking the underlying Python transport.
 
 ```sh
 govee-control discover

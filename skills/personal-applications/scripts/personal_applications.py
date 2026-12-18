@@ -62,6 +62,9 @@ def build_parser() -> argparse.ArgumentParser:
 
     chk = subparsers.add_parser("check", help="Check applications against their definition of done.")
     chk.add_argument("applications", nargs="*", help="Application names or paths under /opt/projects/apps (default: the current directory).")
+    chk.add_argument("--interfaces", action="store_true", help="Require the interface manifest and installed agent tools.")
+    discover = subparsers.add_parser("interfaces", help="Read app interface declarations without executing app code.")
+    discover.add_argument("application", nargs="?", help="Application name or path. Omit to list all declared applications.")
     chk.add_argument("--all", action="store_true", help="Check every application under /opt/projects/apps.")
     chk.add_argument("--json", action="store_true", help="Print machine-readable results.")
 
@@ -248,10 +251,22 @@ def main(argv: list[str] | None = None) -> int:
             print(json.dumps({"application": entry, **format_urls(store, entry)}, indent=2, ensure_ascii=False))
             return 0
 
+        if args.command == "interfaces":
+            from application_check import application_directories, resolve_application
+            from application_interfaces import read_interfaces
+
+            if args.application:
+                result = read_interfaces(resolve_application(args.application))
+            else:
+                result = [read_interfaces(path) for path in application_directories()
+                          if (path / "interfaces.json").is_file()]
+            print(json.dumps(result, indent=2, ensure_ascii=False))
+            return 0
+
         if args.command == "check":
             from application_check import check_applications, format_report, report_dictionary
 
-            reports = check_applications(args.applications, every=args.all)
+            reports = check_applications(args.applications, every=args.all, require_interfaces=args.interfaces)
             if args.json:
                 print(json.dumps([report_dictionary(report) for report in reports], indent=2))
             else:

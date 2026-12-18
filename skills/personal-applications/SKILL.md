@@ -5,6 +5,17 @@ description: Create, update, and verify App Hub widgets for iPhone and iPad Home
 
 # Personal Applications
 
+## Building or extending a personal application
+
+Read [the shared interface protocol](INTERFACES.md) before implementation.
+Ship a standalone experience, reusable controls, executable actions and an
+agent client backed by one owner. Record bounded, queryable action outcomes
+across all four. Inspect existing owners with `personal-applications interfaces`
+or `personal-applications interfaces <name>`. For a new application or an
+interface migration, run `personal-applications check <name> --interfaces`
+and exercise the declared behavior separately. A standalone link and open
+counts alone do not show whether someone completed a task.
+
 ## App Hub widgets for iPhone and iPad
 
 When asked for a widget, **build it, publish it and verify the live result**.
