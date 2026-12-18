@@ -416,7 +416,7 @@ async def native_playback(args, directory):
             receipt = await asyncio.to_thread(player.play, args.app, timeout=args.timeout,
                                               minutes=args.minutes, media_type=args.media_type)
     except Exception as error:
-        if launching and player and player.launched and receipt is None:
+        if launching and player and player.launch_possible and receipt is None:
             try:
                 log("unverified")
             except Exception:

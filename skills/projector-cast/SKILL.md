@@ -23,7 +23,7 @@ Lookup reads the live US catalog, lists subscription services, reports the last 
 
 The machine reads Movie of the Night and TMDB credentials from files in /opt/projects/secrets. When a listing is missing or ambiguous, use official provider pages to establish the included edition and identifier before using native-play. Never guess IDs. A listing does not confirm account access. If verification fails, inspect without relaunching.
 
-The shared ledger in `~/.local/state/projector-cast/casts.sqlite3` retains the last 2,000 launches from this skill and Night Screening. It records requested titles, provider IDs, timing and outcomes. `playing` means the app and advancing clock were observed, `unverified` means a launch was sent without confirmation. A verification read or busy refusal adds no cast. Include `--title` on manual native-play and AirPlay play commands. AirPlay queues record each item on first playback. Do not put URLs in titles.
+The shared ledger in `~/.local/state/projector-cast/casts.sqlite3` retains the last 2,000 launches from this skill and Night Screening. It records requested titles, provider IDs, timing and outcomes. `playing` means the app and advancing clock were observed. `unverified` means the launch may have reached the receiver but playback was not confirmed, including a timeout while sending the request or awaiting its response. Use `native-verify` to check playback before considering another launch. A verification read, busy refusal or failed connection before dispatch adds no cast. Include `--title` on manual native-play and AirPlay play commands. AirPlay queues record each item on first playback. Do not put URLs in titles.
 
 ## Play an included title in a Roku app
 

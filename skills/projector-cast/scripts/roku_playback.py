@@ -48,14 +48,22 @@ class Sample:
 class Roku:
     def __init__(self, address):
         self.address = str(address)
-        self.launched = False
+        self.launch_possible = False
 
     def request(self, method, path):
         connection = HTTPConnection(self.address, 8060, timeout=3)
+        launching = method == "POST" and path.startswith("/launch/")
         try:
+            if launching:
+                # Connect separately so a failed connection cannot count as a cast.
+                # Once writing starts, even a timeout can mean the Roku received it.
+                connection.connect()
+                self.launch_possible = True
             connection.request(method, path)
             response = connection.getresponse()
             if not 200 <= response.status < 300:
+                if launching:
+                    self.launch_possible = False
                 raise PlaybackError(f"{method} {path.split('?')[0]} returned HTTP {response.status}.")
             if method == "GET":
                 return ElementTree.fromstring(response.read(65536))
@@ -81,6 +89,7 @@ class Roku:
         )
 
     def play(self, app, content_id=None, *, timeout=60, minutes=None, media_type="movie", expected_minutes=None):
+        self.launch_possible = False
         channel = APPLICATIONS[app][0]
         if content_id is not None:
             path = launch_path(app, content_id, media_type)
@@ -88,7 +97,6 @@ class Roku:
                 raise PlaybackError("Player is busy or unavailable. Use native-verify to check playback.")
             # Never repeat a launch or send keypresses, even on timeout.
             self.request("POST", path)
-            self.launched = True
 
         deadline = time.monotonic() + timeout
         candidate = None
