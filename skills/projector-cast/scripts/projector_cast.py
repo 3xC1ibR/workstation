@@ -401,7 +401,8 @@ async def native_playback(args, directory):
                             media_type=args.media_type, tmdb=getattr(args, "tmdb", None),
                             season=getattr(args, "season", None), episode=getattr(args, "episode", None),
                             elapsed_ms=round((time.monotonic() - started) * 1000),
-                            duration_ms=duration, outcome=outcome)
+                            duration_ms=duration, outcome=outcome,
+                            takeover_from=player.takeover_from, idle_confirmed=player.idle_confirmed)
 
     try:
         receiver = await select_receiver(directory, args.receiver)
@@ -410,26 +411,32 @@ async def native_playback(args, directory):
             with exclusive_operation(directory, "playback.lock", "A projector operation is already active."):
                 receipt = await asyncio.to_thread(
                     player.play, args.app, args.content_id, timeout=args.timeout, minutes=args.minutes,
-                    media_type=args.media_type, expected_minutes=getattr(args, "expected_minutes", None))
+                    media_type=args.media_type, expected_minutes=getattr(args, "expected_minutes", None),
+                    takeover=getattr(args, "takeover", False))
                 log("playing", receipt["duration_ms"])
         else:
             receipt = await asyncio.to_thread(player.play, args.app, timeout=args.timeout,
                                               minutes=args.minutes, media_type=args.media_type)
     except Exception as error:
-        if launching and player and player.launch_possible and receipt is None:
-            try:
-                log("unverified")
-            except Exception:
-                pass  # Preserve the original error in the independent failure file.
         message = str(error) if isinstance(error, (CastError, PlaybackError)) else type(error).__name__
         failure = dict(
             timestamp=datetime.now(timezone.utc).isoformat(), surface="roku-ecp",
             operation=args.command, app=args.app, message=message,
         )
+        if launching and player and player.takeover_from:
+            failure.update(takeover=True, previous_state=player.takeover_from,
+                           idle_confirmed=player.idle_confirmed, launch_possible=player.launch_possible)
+        if launching and player and receipt is None and (player.launch_possible or player.takeover_from):
+            try:
+                log("unverified" if player.launch_possible else "not_launched")
+            except Exception as history_error:
+                failure["history_error"] = type(history_error).__name__
         save_private(directory, "last-native-failure.json", json.dumps(failure))
         raise CastError(message) from None
     if launching:
         receipt["requested_title"] = args.title
+        if player.takeover_from:
+            receipt.update(takeover=True, previous_state=player.takeover_from)
     report(**receipt)
 
 
@@ -504,8 +511,9 @@ def main():
 
     parser = argparse.ArgumentParser(description=__doc__)
     operations = parser.add_subparsers(dest="command", required=True)
+    takeover_help = "Exit active playback with Home and confirm idle before launching. Requires explicit permission."
     for name in ("lookup", "play-title"):
-        command = operations.add_parser(name)
+        command = operations.add_parser(name, allow_abbrev=name != "play-title")
         command.add_argument("title", help="Exact title or movie/ID or tv/ID from TMDB.")
         command.add_argument("--year", type=positive_integer)
         command.add_argument("--series", action="store_true", help="Look up a series without launching.")
@@ -514,6 +522,7 @@ def main():
         command.add_argument("--season", type=positive_integer)
         command.add_argument("--episode", type=positive_integer)
         if name == "play-title":
+            command.add_argument("--takeover", action="store_true", help=takeover_help)
             command.add_argument("--app", choices=["netflix", "max"])
             command.add_argument("--receiver")
             command.add_argument("--timeout", type=positive_integer, default=60)
@@ -525,9 +534,10 @@ def main():
         ("native-play", "Launch a native title and verify playback."),
         ("native-verify", "Check native playback without sending controls."),
     ):
-        native = operations.add_parser(name, help=description)
+        native = operations.add_parser(name, help=description, allow_abbrev=name != "native-play")
         native.add_argument("app", choices=APPLICATIONS)
         if name == "native-play":
+            native.add_argument("--takeover", action="store_true", help=takeover_help)
             native.add_argument("--title", help="Human-readable history label, never a URL.")
             native.add_argument("content_id", help="Max content UUID, Netflix title ID or YouTube video ID.")
         native.add_argument("--media-type", choices=["movie", "episode"], default="movie")

@@ -55,6 +55,46 @@ class NativePlaybackTests(unittest.TestCase):
                 self.roku.play("netflix", "1234")
         self.assertTrue(all(c.args[0] == "GET" for c in self.request.call_args_list))
 
+    def test_takeover_requires_idle_before_single_launch(self):
+        for state in ("play", "pause", "open", "buffer"):
+            with self.subTest(state=state):
+                self.request.reset_mock()
+                self.request.side_effect = [
+                    active(), player(state=state), None,
+                    active(), player(state="pause"), active("home"), player(state="stop"), None,
+                    active(), player(1000), active(), player(2000),
+                ]
+                receipt = self.roku.play("netflix", "1234", takeover=True)
+                sample = [call("GET", "/query/active-app"), call("GET", "/query/media-player")]
+                self.assertEqual(self.request.call_args_list, [
+                    *sample, call("POST", "/keypress/Home"), *sample, *sample,
+                    call("POST", "/launch/12?contentId=1234&mediaType=movie"), *sample, *sample])
+                self.assertEqual(receipt["position_ms"], 2000)
+
+    def test_takeover_skips_home_when_already_idle(self):
+        self.request.side_effect = [
+            active("home"), player(state="close"), None, active(), player(10), active(), player(20)]
+        self.roku.play("netflix", "1234", takeover=True)
+        self.assertNotIn(call("POST", "/keypress/Home"), self.request.call_args_list)
+        self.assertIsNone(self.roku.takeover_from)
+
+    def test_invalid_target_or_unknown_player_never_sends_home(self):
+        with self.assertRaises(PlaybackError):
+            self.roku.play("netflix", "invalid", takeover=True)
+        self.request.assert_not_called()
+        self.request.side_effect = [active(), player(state="unknown")]
+        with self.assertRaisesRegex(PlaybackError, "unavailable"):
+            self.roku.play("netflix", "1234", takeover=True)
+        self.assertTrue(all(c.args[0] == "GET" for c in self.request.call_args_list))
+
+    def test_takeover_times_out_without_launching_if_still_busy(self):
+        self.request.side_effect = [
+            active(), player(), None, active(), player(), active(), player(state="buffer")]
+        with self.assertRaisesRegex(PlaybackError, "No launch sent"):
+            self.roku.play("netflix", "1234", takeover=True, timeout=3)
+        self.assertEqual([c for c in self.request.call_args_list if c.args[0] == "POST"],
+                         [call("POST", "/keypress/Home")])
+
     def test_bad_sample_breaks_continuity(self):
         for app, middle in (
             (active("837"), player(200)), (active(), player(200, channel="837")),

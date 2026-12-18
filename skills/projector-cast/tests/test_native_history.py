@@ -27,12 +27,17 @@ def response(body=b"", status=200):
     return result
 
 
+def playing(position):
+    return response(f'<player state="play"><plugin id="12"/>'
+                    f'<position>{position} ms</position></player>'.encode())
+
+
 class NativeHistoryTests(unittest.TestCase):
     def setUp(self):
         self.directory = Path(self.enterContext(tempfile.TemporaryDirectory()))
         receiver = SimpleNamespace(device=SimpleNamespace(address="receiver.invalid"))
         self.enterContext(patch.object(projector_cast, "select_receiver", return_value=receiver))
-        self.enterContext(patch.object(projector_cast, "report"))
+        self.report = self.enterContext(patch.object(projector_cast, "report"))
         self.enterContext(patch("roku_playback.time")).monotonic.side_effect = range(100)
         self.active = response(b'<active-app><app id="12"/></active-app>')
         self.idle = response(b'<player state="close"/>')
@@ -40,7 +45,79 @@ class NativeHistoryTests(unittest.TestCase):
         self.args = SimpleNamespace(command="native-play", app="netflix", content_id="1234",
                                     title="Example", media_type="movie", receiver=None,
                                     timeout=10, minutes=None, year=None, series=False,
-                                    season=None, episode=None, advance=False)
+                                    season=None, episode=None, advance=False, takeover=False)
+
+    def command(self, *arguments):
+        with patch.object(projector_cast, "STATE_DIRECTORY", self.directory), \
+                patch.object(projector_cast.os, "umask"), patch.object(sys, "argv", ["projector_cast", *arguments]):
+            return projector_cast.main()
+
+    def test_native_takeover_records_verified_playback(self):
+        self.connection.getresponse.side_effect = [
+            self.active, response(b'<player state="play"/>'), response(), self.active, self.idle,
+            response(), self.active, playing(100), self.active, playing(900)]
+        self.assertEqual(self.command("native-play", "netflix", "1234", "--takeover"), 0)
+        row, = cast_history.recent(self.directory)
+        self.assertEqual(row["outcome"], "playing")
+        self.assertTrue(row["takeover"])
+        self.assertTrue(row["idle_confirmed"])
+        self.assertEqual(row["previous_state"], "play")
+        self.assertTrue(self.report.call_args.kwargs["takeover"])
+
+    def test_catalog_takeover_keeps_metadata_on_launch_timeout(self):
+        target = dict(app="netflix", content_id="5678", media_type="movie")
+        result = dict(targets=[target], title="Example (2020)", tmdb="movie/9",
+                      minutes=90, season=None, episode=None)
+        self.connection.getresponse.side_effect = [
+            self.active, response(b'<player state="pause"/>'), response(),
+            self.active, self.idle, TimeoutError()]
+        with patch.object(streaming_catalog, "lookup", return_value=result):
+            self.assertEqual(self.command("play-title", "Example", "--app", "netflix", "--takeover"), 1)
+        row, = cast_history.recent(self.directory)
+        self.assertEqual((row["content_id"], row["tmdb"], row["outcome"]), ("5678", "movie/9", "unverified"))
+        self.assertTrue(row["takeover"])
+        self.assertEqual(row["previous_state"], "pause")
+        self.assertTrue(row["idle_confirmed"])
+
+    def test_failed_home_records_attempt_without_claiming_launch(self):
+        self.connection.getresponse.side_effect = [
+            self.active, response(b'<player state="buffer"/>'), TimeoutError()]
+        self.assertEqual(self.command("native-play", "netflix", "1234", "--takeover"), 1)
+        row, = cast_history.recent(self.directory)
+        self.assertTrue(row["takeover"])
+        self.assertFalse(row["idle_confirmed"])
+        self.assertEqual(row["outcome"], "not_launched")
+        self.assertEqual(self.connection.request.call_args_list[-1], call("POST", "/keypress/Home"))
+
+    def test_idle_timeout_is_recorded_without_launch(self):
+        self.connection.getresponse.side_effect = [
+            self.active, playing(100), response(), self.active, playing(200), self.active, playing(300)]
+        self.assertEqual(self.command("native-play", "netflix", "1234", "--takeover", "--timeout", "3"), 1)
+        row, = cast_history.recent(self.directory)
+        self.assertEqual(row["outcome"], "not_launched")
+        self.assertFalse(row["idle_confirmed"])
+        failure = json.loads((self.directory / "last-native-failure.json").read_text())
+        self.assertTrue(failure["takeover"])
+        self.assertFalse(failure["launch_possible"])
+        self.assertIn("No launch sent", failure["message"])
+
+    def test_catalog_preview_without_takeover_is_untouched(self):
+        target = dict(app="netflix", content_id="5678", media_type="movie")
+        result = dict(targets=[target], title="Example (2020)", tmdb="movie/9",
+                      minutes=90, season=None, episode=None)
+        self.connection.getresponse.side_effect = [self.active, playing(100)]
+        with patch.object(streaming_catalog, "lookup", return_value=result):
+            self.assertEqual(self.command("play-title", "Example"), 1)
+        self.assertEqual(cast_history.recent(self.directory), [])
+        self.assertTrue(all(c.args[0] == "GET" for c in self.connection.request.call_args_list))
+
+    def test_takeover_requires_full_flag_and_a_launch_command(self):
+        for arguments in (("native-verify", "netflix", "--takeover"),
+                          ("native-play", "netflix", "1234", "--take"),
+                          ("play-title", "Example", "--take")):
+            with self.subTest(arguments=arguments), patch("sys.stderr"), self.assertRaises(SystemExit):
+                self.command(*arguments)
+        self.connection.request.assert_not_called()
 
     def check_timeout(self, expected):
         with self.assertRaisesRegex(projector_cast.CastError, "TimeoutError"):
@@ -103,10 +180,9 @@ class NativeHistoryTests(unittest.TestCase):
         self.assertEqual(cast_history.recent(self.directory), [])
 
     def test_verified_launch_records_only_playing(self):
-        def playing(position):
-            return response(f'<player state="play"><plugin id="12"/>'
-                            f'<position>{position} ms</position></player>'.encode())
         self.connection.getresponse.side_effect = [
             self.active, self.idle, response(), self.active, playing(100), self.active, playing(900)]
         asyncio.run(projector_cast.run(self.args, self.directory))
-        self.assertEqual([row["outcome"] for row in cast_history.recent(self.directory)], ["playing"])
+        row, = cast_history.recent(self.directory)
+        self.assertEqual(row["outcome"], "playing")
+        self.assertNotIn("takeover", row)

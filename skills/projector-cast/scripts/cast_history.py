@@ -13,11 +13,14 @@ def connection(directory):
 
 
 def record(directory, *, app, title=None, content_id=None, media_type=None, tmdb=None,
-           season=None, episode=None, duration_ms=None, elapsed_ms=None, outcome="playing"):
+           season=None, episode=None, duration_ms=None, elapsed_ms=None, outcome="playing",
+           takeover_from=None, idle_confirmed=None):
     entry = dict(timestamp=datetime.now(timezone.utc).isoformat(), app=app, outcome=outcome,
                  title=title[:240] if title and "://" not in title else None,
                  content_id=content_id, media_type=media_type, tmdb=tmdb,
                  season=season, episode=episode, duration_ms=duration_ms, elapsed_ms=elapsed_ms)
+    if takeover_from is not None:
+        entry.update(takeover=True, previous_state=takeover_from, idle_confirmed=idle_confirmed)
     with closing(connection(directory)) as database, database:
         database.execute("INSERT INTO casts(record) VALUES (?)", (json.dumps(
             {key: value for key, value in entry.items() if value is not None}),))

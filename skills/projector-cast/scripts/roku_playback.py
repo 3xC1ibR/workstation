@@ -49,6 +49,8 @@ class Roku:
     def __init__(self, address):
         self.address = str(address)
         self.launch_possible = False
+        self.takeover_from = None
+        self.idle_confirmed = False
 
     def request(self, method, path):
         connection = HTTPConnection(self.address, 8060, timeout=3)
@@ -88,14 +90,33 @@ class Roku:
             player.findtext("is_ad") == "true" or player.findtext("is_live") == "true",
         )
 
-    def play(self, app, content_id=None, *, timeout=60, minutes=None, media_type="movie", expected_minutes=None):
+    def prepare_launch(self, channel, takeover, timeout):
+        state = self.sample(channel).state
+        if state in ("close", "stop"):
+            return
+        if not takeover or state not in ("play", "pause", "buffer", "open"):
+            raise PlaybackError("Player is busy or unavailable. Use native-verify to check playback.")
+
+        self.takeover_from = state
+        self.request("POST", "/keypress/Home")
+        deadline = time.monotonic() + min(timeout, 10)
+        while time.monotonic() < deadline:
+            if self.sample(channel).state in ("close", "stop"):
+                self.idle_confirmed = True
+                return
+            time.sleep(0.5)
+        raise PlaybackError("Could not confirm an idle player after Home. No launch sent.")
+
+    def play(self, app, content_id=None, *, timeout=60, minutes=None, media_type="movie",
+             expected_minutes=None, takeover=False):
         self.launch_possible = False
+        self.takeover_from = None
+        self.idle_confirmed = False
         channel = APPLICATIONS[app][0]
         if content_id is not None:
             path = launch_path(app, content_id, media_type)
-            if self.sample(channel).state not in ("close", "stop"):
-                raise PlaybackError("Player is busy or unavailable. Use native-verify to check playback.")
-            # Never repeat a launch or send keypresses, even on timeout.
+            self.prepare_launch(channel, takeover, timeout)
+            # Never retry a launch, even on timeout.
             self.request("POST", path)
 
         deadline = time.monotonic() + timeout
