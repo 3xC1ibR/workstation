@@ -500,3 +500,7 @@ The SDK also exposes `getStatus()`, `subscribe()`, `unsubscribe()`, `send({title
 When both subscriptions share a device ID, the hub selects the application's own subscription first. The SDK stores the ID in local storage and a host cookie. WebKit can isolate storage between Home Screen installations. Integrations that pair devices can pass the same `deviceId` to both installations to deduplicate separate endpoints.
 
 The service installs its locked Python environment via `uv sync --locked`. Preserve `notifications.sqlite3` in the state directory, including its SQLite WAL when making a running backup. It holds the VAPID identity, subscriptions, inbox and delivery records. The worker retries temporary provider failures, respects Retry-After, and prunes expired endpoints. A provider acceptance records delivery to the push service. On-device presentation is controlled by the browser and OS.
+
+## Compare action history
+
+Run `personal-applications usage --days 30` to compare active days, submissions, agent usage, operations and outcomes for migrated applications. Coverage starts with instrumentation. See INTERFACES.md for the limits. Use the owner's history command for an individual outcome.

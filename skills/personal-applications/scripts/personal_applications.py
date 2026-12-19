@@ -63,6 +63,8 @@ def build_parser() -> argparse.ArgumentParser:
     chk = subparsers.add_parser("check", help="Check applications against their definition of done.")
     chk.add_argument("applications", nargs="*", help="Application names or paths under /opt/projects/apps (default: the current directory).")
     chk.add_argument("--interfaces", action="store_true", help="Require the interface manifest and installed agent tools.")
+    usage = subparsers.add_parser("usage", help="Summarize private submissions by app and surface.")
+    usage.add_argument("--days", type=int, default=30, choices=range(1,91), metavar="1..90")
     discover = subparsers.add_parser("interfaces", help="Read app interface declarations without executing app code.")
     discover.add_argument("application", nargs="?", help="Application name or path. Omit to list all declared applications.")
     chk.add_argument("--all", action="store_true", help="Check every application under /opt/projects/apps.")
@@ -249,6 +251,13 @@ def main(argv: list[str] | None = None) -> int:
                 repository=args.repository or current_application_repository(),
             )
             print(json.dumps({"application": entry, **format_urls(store, entry)}, indent=2, ensure_ascii=False))
+            return 0
+
+        if args.command == "usage":
+            import time
+            from application_check import application_directories
+            from application_usage import usage
+            print(json.dumps(usage(application_directories(), args.days, time.time()), indent=2))
             return 0
 
         if args.command == "interfaces":
