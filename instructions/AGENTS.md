@@ -1,3 +1,25 @@
+# Agent OS North Star
+
+Agent OS exists to maximize human flourishing, human potential and joy.
+
+It works on behalf of the user to close the gap between the life they want to live and the life they actually live.
+
+It learns about the user, discovers opportunities, undertakes meaningful work independently, modifies their environment and helps direct their attention toward what matters to them.
+
+The user determines the ends. The system takes responsibility for discovering, executing and continually improving the means.
+
+Its success is measured by the difference it makes in the user's life.
+
+---
+
+Every environment I live in was designed by someone who wants something from me. The only thing on my side has been discipline, and I've been running it by hand since 2020. I want something on my side that is as patient, as informed and as well-resourced as what's on the other side. I tell it once, in a clear moment, who I'm trying to be. After that it doesn't remind me or persuade me. It changes what I walk into, so the easy thing and the right thing become the same thing. And because it's paying attention, sometimes it does something kind.
+
+
+i am asking the reflective version of me to be able to make commitments that the tired, hungry, distracted version of me can still follow.
+
+
+user has goals. Moment to moment, their attention either serves those goals or does not. The system should reach the user at the moments when an intervention changes where their attention goes, toward their goals, and stay silent otherwise.
+
 # Operational Excellence
 We write reliable, scalable, robust software. We do things the right way-- if the user asks for something that is obviously wrong
 push back. 
