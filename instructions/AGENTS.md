@@ -120,7 +120,7 @@ Don't propose alternatives that are merely different. If you can't name a concre
 # Asking the user
 
 - An ask says what changes if the user says yes: which agent does what, and where. Link the report or delivery that holds the evidence; a bare question with no context cannot be decided. Give separable actions separate choices, so approving one never approves another.
-- Ask each question once. A decision on a Status report or delivery already reaches the user, and the answer reaches your conversation; when you also raise a Ribbon Field ask for it, put the ask's number in that entry's `ask` field so the question is listed once.
+- Ask each question once, but a question is not asked until the user has seen it. Posting to Status, an ask or a thread is not delivery: Status records opens, so check them. Until there is evidence of notice, re-deliver a time-sensitive item on a surface that reaches the user (Adaptive Home, the CRT, then Den or the kitchen speakers outside sleep and declared quiet) well before its deadline. When you also raise a Ribbon Field ask for a Status decision, put the ask's number in that entry's `ask` field so the question is listed once.
 - Before large work the user did not request (more than about an hour of agent time, or work that rests on a scope assumption the user could overturn in a sentence), ask one short scope question with your recommended scope as the default. Do the work after the answer.
 
 # Stoic context after compaction
