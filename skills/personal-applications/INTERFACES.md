@@ -13,6 +13,29 @@ List the user's real tasks, including how to undo, stop or return to normal. For
 3. **Executable actions**. Publish typed read and write operations with stable identifiers, accepted fields, units, bounds, target semantics, side effects, errors and receipts. Resolve the current scope at submission. Reject ambiguity, stale revisions and invalid combinations before writes. Preserve request identity across retries, guard against duplicates across restarts, and expose partial or unknown outcomes. Use one serialized executor for conflicting actions, including older commands and persistent background work. Distinguish accepted, sent, verified and completed where they differ. Provide safe previews for consequential operations.
 4. **Agents**. Provide a discoverable JSON command or equivalent client plus a short app-owned skill. Make common actions possible in a single invocation, including state and capability discovery. Provide structured input for composition. Agents must be able to perform the same tasks without reading source or driving the UI. Document scope, permission, ambiguity, verification limits and retry behavior. Keep credentials in the owner. Symlink the skill and install the command on PATH.
 
+## Home tasks
+
+A host such as Adaptive Home opens an application's task in place. The task replaces the host's cards in the same window, and one Back returns to them. A separate page or window is an exception: the owner declares `"presentation": "page"` with a `"reason"`, such as a third-party site or a sign-in flow that cannot run in a frame. Split views are outside version 1.
+
+- **Views.** Serve each focused task from the owner, for example at `?embedded=lesson`, rendered against live owner state in the host's palette and type. Omit the owner's navigation. Grading, validation and state stay with the owner.
+- **Full application.** The `app` presentation shows the complete application in the same document, so work in progress survives the switch. The host owns the switch control in its title area and fills the screen for `app`.
+- **Messages.** Use one namespace per owner and exchange only these messages with the host origin. Check origin, source and type on both sides. The owner sends `<namespace>/ready` and `<namespace>/presentation` with `presentation` set to the view name or `app`. The host sends `<namespace>/explore` for the full application and `<namespace>/focus` to return.
+- **Sections.** Name the sections that can be opened directly, so a request such as "open the Mandarin reading section" lands there.
+- **Requests.** When the owner has its own model or search, the host routes the person's words unchanged. The host sends `<namespace>/request` with `turn` and `message`. The owner answers `<namespace>/accepted` or `<namespace>/unconfirmed` for that turn and renders the result in its view.
+- Record submissions made in a host view with source `home`.
+
+Declare the task in `interfaces.json`:
+
+```json
+"home": {
+  "namespace": "mandarin",
+  "views": {"lesson": "?embedded=lesson"},
+  "sections": {"read": "#read", "drill": "#drill"},
+  "requests": false,
+  "presentation": "in-place"
+}
+```
+
 ## Record results at the owner
 
 Record one event per intentional submission across all entry points. Include a monotonic cursor, timestamp, request ID, source interface, operation, resolved scope, minimal parameters and relevant before/after state, outcome, duration and per-target partial results where meaningful. Keep sources separate from actor identity and authorization. Mark unchanged, rejected, failed, unconfirmed and interrupted attempts distinctly. Never count every animation frame, state poll, render, preview, duplicate retry or background refresh as a new decision.
