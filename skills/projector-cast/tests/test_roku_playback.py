@@ -72,11 +72,14 @@ class NativePlaybackTests(unittest.TestCase):
                 self.assertEqual(receipt["position_ms"], 2000)
 
     def test_takeover_skips_home_when_already_idle(self):
-        self.request.side_effect = [
-            active("home"), player(state="close"), None, active(), player(10), active(), player(20)]
-        self.roku.play("netflix", "1234", takeover=True)
-        self.assertNotIn(call("POST", "/keypress/Home"), self.request.call_args_list)
-        self.assertIsNone(self.roku.takeover_from)
+        for idle_state in ("close", "stop", "none"):
+            with self.subTest(idle_state=idle_state):
+                self.request.reset_mock()
+                self.request.side_effect = [
+                    active("home"), player(state=idle_state), None, active(), player(10), active(), player(20)]
+                self.roku.play("netflix", "1234", takeover=True)
+                self.assertNotIn(call("POST", "/keypress/Home"), self.request.call_args_list)
+                self.assertIsNone(self.roku.takeover_from)
 
     def test_invalid_target_or_unknown_player_never_sends_home(self):
         with self.assertRaises(PlaybackError):

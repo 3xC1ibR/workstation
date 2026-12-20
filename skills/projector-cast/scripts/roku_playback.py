@@ -77,7 +77,7 @@ class Roku:
         active = self.request("GET", "/query/active-app").find("app")
         player = self.request("GET", "/query/media-player")
         state = player.get("state")
-        if state not in ("close", "open", "buffer", "pause", "play", "stop"):
+        if state not in ("close", "open", "buffer", "pause", "play", "stop", "none"):
             state = "unknown"
         if player.get("error") == "true":
             state = "error"
@@ -93,7 +93,7 @@ class Roku:
 
     def prepare_launch(self, channel, takeover, timeout):
         state = self.sample(channel).state
-        if state in ("close", "stop"):
+        if state in ("close", "stop", "none"):
             return
         if not takeover or state not in ("play", "pause", "buffer", "open"):
             raise PlaybackError("Player is busy or unavailable. Use native-verify to check playback.")
@@ -102,7 +102,7 @@ class Roku:
         self.request("POST", "/keypress/Home")
         deadline = time.monotonic() + min(timeout, 10)
         while time.monotonic() < deadline:
-            if self.sample(channel).state in ("close", "stop"):
+            if self.sample(channel).state in ("close", "stop", "none"):
                 self.idle_confirmed = True
                 return
             time.sleep(0.5)
