@@ -51,7 +51,26 @@ SERVICE = "workstation-status"
 LABEL = "com.workstation.status"
 DEFAULT_PORT = 8766
 VERSION = 13
-FEEDBACK_ORIGIN = "https://rs-macbook-pro.tailffa31c.ts.net:8447"
+
+
+def read_peer_policy(path):
+    """A missing or malformed policy grants no remote peer access."""
+    try:
+        policy = json.loads(path.read_text(encoding="utf-8"))
+        labels = policy["trusted_peers"]
+        origin = policy["feedback_origin"]
+        if not isinstance(labels, list) or not all(isinstance(label, str) and re.fullmatch(r"[a-z0-9-]+", label) for label in labels):
+            raise ValueError
+        if not isinstance(origin, str) or not re.fullmatch(r"https://[a-z0-9.-]+:8447", origin):
+            raise ValueError
+        return frozenset(labels), origin
+    except (OSError, ValueError, TypeError, KeyError):
+        return frozenset(), "http://127.0.0.1:8768"
+
+
+TRUSTED_TAILSCALE_PEERS, FEEDBACK_ORIGIN = read_peer_policy(
+    Path.home() / ".local/state/agent-status/peer_policy.json"
+)
 FEEDBACK_SCRIPT = (f'<script src="{FEEDBACK_ORIGIN}/sdk/feedback.js" data-application="status" defer></script>').encode("utf-8")
 PAGE_CSP = (f"default-src 'none'; script-src 'self' {FEEDBACK_ORIGIN}; style-src 'self' {FEEDBACK_ORIGIN}; connect-src 'self'; img-src data:; "
             "base-uri 'none'; form-action 'none'; frame-ancestors 'none'")
@@ -145,14 +164,6 @@ def public_address(value):
                                                             for part in address.path.strip("/").split("/") if part)):
         raise ValueError("The public address must be an HTTPS address with an optional plain path, such as https://host.example/status.")
     return f"https://{address.netloc}", address.netloc, address.path.rstrip("/")
-
-
-TRUSTED_TAILSCALE_PEERS = frozenset({
-    "iphone-15-pro",
-    "ipad-air-gen-4",
-    "palma-2",
-    "ronnie-quinonez---fh3yxl504m",
-})
 
 
 def read_tailscale_self_addresses(trusted_peers=TRUSTED_TAILSCALE_PEERS):

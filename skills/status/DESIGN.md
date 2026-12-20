@@ -580,8 +580,8 @@ Preferences opens from the review header. Active instructions are editable in pl
   stop browsers rather than headless servers and VMs on the tailnet; instead,
   the Status service forwards for this Mac plus the four user-approved
   same-tailnet, same-owner (`DNSName` suffix and `UserID` matching `Self`,
-  non-sharee) personal client devices (`iphone-15-pro`, `ipad-air-gen-4`,
-  `palma-2`, and `ronnie-quinonez---fh3yxl504m`, asks #161 and #162) so
+  non-sharee) personal client devices listed in
+  `~/.local/state/agent-status/peer_policy.json` (asks #161 and #162) so
   isolated iOS/Android/macOS containers work without per-browser pairing while
   headless tailnet hosts gain zero forwarding authority.
 - 2026-12-10: **Change plans stay one framed surface.** The editable plan is
@@ -1115,3 +1115,9 @@ The inbox stores the measurements in `usage/reading.sqlite3`. Each view
 carries an anonymous identifier and an increasing elapsed counter, so repeat
 requests cannot add the same interval twice. The data contains no input
 contents, pointer positions, titles, notes, or answers.
+
+The private policy supplies `trusted_peers` (DNS labels) and `feedback_origin`
+(the HTTPS App Hub origin on port 8447). On restart an absent or invalid policy
+limits forwarding to the host. Owner, suffix and IP snapshots are diagnostic
+only. Resolve addresses and check the owner and suffix against live Self on
+each refresh. Never use historical addresses as grants.

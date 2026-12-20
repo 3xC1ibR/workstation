@@ -88,7 +88,7 @@ class LocalForwardingBrowserTests(unittest.TestCase):
         # Network-error tests must intercept the page's request rather than a service worker's pass-through fetch.
         self.context = browser.new_context(ignore_https_errors=True, service_workers="block",
                                            viewport={"width": 1280, "height": 900})
-        self.context.route("https://rs-macbook-pro.tailffa31c.ts.net:8447/**", lambda route: route.abort())
+        self.context.route("**/sdk/feedback.js", lambda route: route.abort())
         self.page = self.context.new_page()
         self.page.on("pageerror", lambda error: self.failures.append(str(error)))
         self.delivery = publish({"title": "Verification delivery", "summary": "The discrepancy was resolved."},

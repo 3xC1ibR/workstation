@@ -510,7 +510,7 @@
       const composer = make("div", null, "ask-composer"), footer = make("div", null, "ask-composer-footer");
       if (structured) {
         const feedback = make("a", "Feedback", "ask-feedback");
-        feedback.href = window.PersonalAppFeedback?.url?.() || "https://rs-macbook-pro.tailffa31c.ts.net:8447/feedback?application=status";
+        feedback.href = new URL("/feedback?application=status", document.querySelector('script[data-application="status"][src$="/sdk/feedback.js"]')?.src || location.origin).href;
         feedback.target = "_blank"; feedback.rel = "noopener";
         feedback.title = "Report a bug or request a feature";
         footer.append(feedback);

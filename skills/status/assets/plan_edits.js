@@ -67,9 +67,7 @@
   if (mainElement && !mainElement.querySelector(".plan-feedback-foot")) {
     const foot = make("p", null, "plan-feedback-foot");
     const link = make("a", "Feedback", "quiet-link");
-    const host = ["127.0.0.1", "localhost", "[::1]"].includes(location.hostname)
-      ? "rs-macbook-pro.tailffa31c.ts.net" : location.hostname;
-    link.href = `https://${host}:8447/feedback?application=status`;
+    link.href = new URL("/feedback?application=status", document.querySelector('script[data-application="status"][src$="/sdk/feedback.js"]')?.src || location.origin).href;
     link.target = "_blank";
     link.rel = "noopener";
     link.addEventListener("click", () => {

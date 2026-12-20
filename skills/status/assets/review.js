@@ -1313,7 +1313,7 @@
   };
   // The shared Feedback form has a fixed place at the foot of the page instead of a floating control.
   const feedback = element("review-feedback");
-  feedback.href = `https://${["127.0.0.1", "localhost", "[::1]"].includes(location.hostname) ? "rs-macbook-pro.tailffa31c.ts.net" : location.hostname}:8447/feedback?application=status`;
+  feedback.href = new URL("/feedback?application=status", document.querySelector('script[data-application="status"][src$="/sdk/feedback.js"]')?.src || location.origin).href;
   feedback.addEventListener("click", () => { const address = window.PersonalAppFeedback?.url?.(); if (address) feedback.href = address; });
   const parameters = new URLSearchParams(location.search);
   if (["triage", "brief", "all"].includes(parameters.get("mode"))) {

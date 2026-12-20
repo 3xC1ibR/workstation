@@ -16,14 +16,22 @@ from unittest.mock import patch
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts"))
 from delivery_store import publish
 from ribbon_field_asks import AskReader, AskReopenError
-from status_server import make_server, read_tailscale_self_addresses, TailscaleAddressCache
+from status_server import make_server, read_peer_policy, read_tailscale_self_addresses, TailscaleAddressCache
 
 HOST = "machine.example.ts.net"
 ORIGIN = "https://" + HOST
-SELF_IPS = ("100.98.56.80", "fd7a:115c:a1e0::b332:3851")
+SELF_IPS = ("192.0.2.19", "2001:db8::1")
 
 
 class TailscaleDiscoveryTests(unittest.TestCase):
+    def test_private_policy(self):
+        with tempfile.TemporaryDirectory() as root:
+            path = Path(root) / "peer_policy.json"
+            self.assertFalse(read_peer_policy(path)[0])
+            for labels in ["phone", [None], ["*"], ["a.b"], ["phone"]]:
+                path.write_text(json.dumps(dict(trusted_peers=labels, feedback_origin=ORIGIN + ":8447")))
+                self.assertEqual(read_peer_policy(path)[0], {"phone"} if labels == ["phone"] else set())
+
     def result(self, **changes):
         value = {"BackendState": "Running", "Self": {"TailscaleIPs": list(SELF_IPS)}}
         return subprocess.CompletedProcess([], 0, json.dumps({**value, **changes}), "")
@@ -56,24 +64,25 @@ class TailscaleDiscoveryTests(unittest.TestCase):
                 self.assertEqual(read_tailscale_self_addresses(), frozenset())
 
     def test_named_personal_client_peers_qualify_while_server_and_foreign_peers_do_not(self):
-        self_node = {"TailscaleIPs": list(SELF_IPS), "DNSName": "rs-macbook-pro.tailffa31c.ts.net.", "UserID": 7971507401759982}
+        self_node = {"TailscaleIPs": list(SELF_IPS), "DNSName": "machine.example.ts.net.", "UserID": 42}
         peers = {
-            "iphone": {"HostName": "localhost", "DNSName": "iphone-15-pro.tailffa31c.ts.net.", "UserID": 7971507401759982, "TailscaleIPs": ["100.95.6.101", "fd7a:115c:a1e0::f01:6b6"]},
-            "ipad": {"HostName": "localhost", "DNSName": "ipad-air-gen-4.tailffa31c.ts.net.", "UserID": 7971507401759982, "TailscaleIPs": ["100.118.52.49"]},
-            "palma": {"HostName": "Palma 2", "DNSName": "palma-2.tailffa31c.ts.net.", "UserID": 7971507401759982, "TailscaleIPs": ["100.121.101.79"]},
-            "second_mac": {"HostName": "MacBook", "DNSName": "ronnie-quinonez---fh3yxl504m.tailffa31c.ts.net.", "UserID": 7971507401759982, "TailscaleIPs": ["100.100.100.5"]},
-            "foreign_tailnet": {"HostName": "localhost", "DNSName": "iphone-15-pro.other-tailnet.ts.net.", "UserID": 7971507401759982, "TailscaleIPs": ["100.99.99.1"]},
-            "other_user": {"HostName": "localhost", "DNSName": "iphone-15-pro.tailffa31c.ts.net.", "UserID": 123456789, "TailscaleIPs": ["100.99.99.2"]},
-            "sharee": {"HostName": "localhost", "DNSName": "iphone-15-pro.tailffa31c.ts.net.", "UserID": 7971507401759982, "ShareeNode": True, "TailscaleIPs": ["100.99.99.3"]},
-            "printer": {"HostName": "bedside-printer", "DNSName": "bedside-printer.tailffa31c.ts.net.", "UserID": 7971507401759982, "TailscaleIPs": ["100.80.49.46"]},
-            "stoic": {"HostName": "stoic", "DNSName": "stoic.tailffa31c.ts.net.", "UserID": 7971507401759982, "TailscaleIPs": ["100.64.23.86"]},
-            "vm": {"HostName": "ribbon-field", "DNSName": "ribbon-field.tailffa31c.ts.net.", "UserID": 7971507401759982, "TailscaleIPs": ["100.90.151.92"]},
-            "devbox": {"HostName": "devbox", "DNSName": "devbox.tailffa31c.ts.net.", "UserID": 7971507401759982, "TailscaleIPs": ["100.87.15.45"]},
+            "iphone": {"HostName": "localhost", "DNSName": "client-b.example.ts.net.", "UserID": 42, "TailscaleIPs": ["192.0.2.18", "2001:db8::2"]},
+            "ipad": {"HostName": "localhost", "DNSName": "client-a.example.ts.net.", "UserID": 42, "TailscaleIPs": ["192.0.2.11"]},
+            "palma": {"HostName": "Reader", "DNSName": "client-c.example.ts.net.", "UserID": 42, "TailscaleIPs": ["192.0.2.12"]},
+            "second_mac": {"HostName": "Laptop", "DNSName": "client-d.example.ts.net.", "UserID": 42, "TailscaleIPs": ["192.0.2.10"]},
+            "foreign_tailnet": {"HostName": "localhost", "DNSName": "client-b.other-tailnet.ts.net.", "UserID": 42, "TailscaleIPs": ["192.0.2.20"]},
+            "other_user": {"HostName": "localhost", "DNSName": "client-b.example.ts.net.", "UserID": 43, "TailscaleIPs": ["192.0.2.21"]},
+            "sharee": {"HostName": "localhost", "DNSName": "client-b.example.ts.net.", "UserID": 42, "ShareeNode": True, "TailscaleIPs": ["192.0.2.22"]},
+            "printer": {"HostName": "printer", "DNSName": "printer.example.ts.net.", "UserID": 42, "TailscaleIPs": ["192.0.2.15"]},
+            "server-c": {"HostName": "server-c", "DNSName": "server-c.example.ts.net.", "UserID": 42, "TailscaleIPs": ["192.0.2.14"]},
+            "vm": {"HostName": "server-a", "DNSName": "server-a.example.ts.net.", "UserID": 42, "TailscaleIPs": ["192.0.2.17"]},
+            "server-b": {"HostName": "server-b", "DNSName": "server-b.example.ts.net.", "UserID": 42, "TailscaleIPs": ["192.0.2.16"]},
         }
         with patch("status_server.shutil.which", return_value="/test/tailscale"), \
              patch("status_server.subprocess.run", return_value=self.result(Self=self_node, Peer=peers)):
-            allowed = read_tailscale_self_addresses()
-        expected = frozenset(map(ipaddress.ip_address, (*SELF_IPS, "100.95.6.101", "fd7a:115c:a1e0::f01:6b6", "100.118.52.49", "100.121.101.79", "100.100.100.5")))
+            self.assertEqual(read_tailscale_self_addresses(set()), frozenset(map(ipaddress.ip_address, SELF_IPS)))
+            allowed = read_tailscale_self_addresses({"client-a", "client-b", "client-c", "client-d"})
+        expected = frozenset(map(ipaddress.ip_address, (*SELF_IPS, "192.0.2.18", "2001:db8::2", "192.0.2.11", "192.0.2.12", "192.0.2.10")))
         self.assertEqual(allowed, expected)
 
     def test_cache_normalizes_serializes_and_keeps_good_addresses_through_failures(self):
@@ -201,7 +210,7 @@ class LocalForwardingTests(unittest.TestCase):
 
     def test_loopback_and_normalized_self_ipv4_and_ipv6_forward_all_four_actions(self):
         for remote, forwarded in [(False, ()), (True, (SELF_IPS[0],)), (True, (SELF_IPS[1],)),
-                                  (True, (" FD7A:115C:A1E0:0:0:0:B332:3851 ",))]:
+                                  (True, (" 2001:0DB8:0:0:0:0:0:1 ",))]:
             with self.subTest(remote=remote, forwarded=forwarded):
                 self.assertTrue(self.request("/api/config", remote=remote, forwarded=forwarded)[1]["local_forwarding"])
                 for path, body in self.posts():
@@ -247,11 +256,11 @@ class LocalForwardingTests(unittest.TestCase):
         self.assertEqual((logged["route"], logged["source"], logged["status"]), ("/api/ask-resolution", "paired-browser", 503))
 
     def test_other_devices_missing_invalid_multi_hop_and_duplicate_headers_are_refused(self):
-        cases = [(), ("100.64.0.99",), ("",), ("invalid",), ("unknown",), ("100.98.56.80:443",),
+        cases = [(), ("192.0.2.13",), ("",), ("invalid",), ("unknown",), ("192.0.2.19:443",),
                  ("[" + SELF_IPS[1] + "]",), (SELF_IPS[1] + "%en0",),
-                 (SELF_IPS[0] + ", 100.64.0.99",), ("100.64.0.99, " + SELF_IPS[0],),
+                 (SELF_IPS[0] + ", 192.0.2.13",), ("192.0.2.13, " + SELF_IPS[0],),
                  (SELF_IPS[0] + ", " + SELF_IPS[1],), (SELF_IPS[0] + ",",),
-                 (SELF_IPS[0], "100.64.0.99"), ("100.64.0.99", SELF_IPS[0]),
+                 (SELF_IPS[0], "192.0.2.13"), ("192.0.2.13", SELF_IPS[0]),
                  (SELF_IPS[0], SELF_IPS[0]), (SELF_IPS[0], ""), (SELF_IPS[0] + ", " + SELF_IPS[0],)]
         for forwarded in cases:
             with self.subTest(forwarded=forwarded):
@@ -275,7 +284,7 @@ class LocalForwardingTests(unittest.TestCase):
         self.assertTrue(self.request("/api/config", forwarded=(SELF_IPS[0],))[1]["local_forwarding"])
         for path, body in self.posts():
             self.assertEqual(self.request(path, body, forwarded=(SELF_IPS[0],))[0], 200)
-        self.assertFalse(self.request("/api/config", forwarded=("100.64.0.99",))[1]["local_forwarding"])
+        self.assertFalse(self.request("/api/config", forwarded=("192.0.2.13",))[1]["local_forwarding"])
 
 
 if __name__ == "__main__":

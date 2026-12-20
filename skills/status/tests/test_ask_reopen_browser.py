@@ -71,7 +71,7 @@ class AskReopenBrowserTests(unittest.TestCase):
         page = self.browser.new_page(viewport={"width": width, "height": 844 if width == 390 else 900},
                                      color_scheme=color_scheme or ("light" if width == 390 else "dark"), reduced_motion="reduce",
                                      has_touch=width == 390, service_workers="block")
-        page.route("https://rs-macbook-pro.tailffa31c.ts.net:8447/**", lambda route: route.abort())
+        page.route("**/sdk/feedback.js", lambda route: route.abort())
         page.on("pageerror", lambda error: self.page_errors.append(str(error)))
         page.goto(self.origin + path)
         return page
