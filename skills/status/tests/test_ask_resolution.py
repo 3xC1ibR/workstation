@@ -7,7 +7,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts"))
 from ribbon_field_queue_fixture import ConversationQueue
-from ribbon_field_asks import AskReopenError, queue_message, reopen_ask, reply_message, reply_to_ask, resolve_ask  # noqa: E402
+from ribbon_field_asks import AskOwnerChanged, AskReopenError, queue_message, reopen_ask, reply_message, reply_to_ask, resolve_ask  # noqa: E402
 
 ADDRESS = "http://127.0.0.1:57523/"
 
@@ -135,7 +135,7 @@ class AskReplyTests(unittest.TestCase):
     ASK = {"id": 7, "session_id": "thread a/1", "title": "Which export format?", "thread_closed": True, "stale": True}
 
     def test_reply_is_queued_as_a_user_message_in_the_asking_conversation(self):
-        queue = ConversationQueue(self.ASK["session_id"], paused=[ConversationQueue.closure])
+        queue = ConversationQueue(self.ASK["session_id"], paused=[ConversationQueue.closure], ask=self.ASK)
         reply_to_ask(self.ASK, "  Neither: use Parquet.  ", address=ADDRESS, opener=queue.open)
         self.assertEqual(queue.operations, ["reopen", "inspect", "resume", "enqueue"])
         self.assertEqual((queue.attention, queue.quiet), ("now", False))
@@ -166,6 +166,87 @@ class AskReplyTests(unittest.TestCase):
             with self.subTest(text=str(text)[:10]), self.assertRaises(ValueError):
                 reply_to_ask(self.ASK, text, address=ADDRESS, opener=opener)
             self.assertEqual(opener.requests, [])
+
+
+class RoleAskTests(unittest.TestCase):
+    def setUp(self):
+        self.ask = dict(id=7, status="open", title="Proceed?", session_id="creator", thread_closed=True,
+                        role_id="inspection", role_name="Inspector", owner_session_id="first")
+        self.current = dict(self.ask, owner_session_id="second")
+        self.writes = []
+        self.failure = None
+        self.transport = dict(address=ADDRESS, opener=self.open)
+
+    def open(self, request, timeout):
+        path = request.full_url.removeprefix(ADDRESS + "api/browser/")
+        if path == "config":
+            return io.BytesIO(b'{"token":"test","askOwners":true,"askReopen":true}')
+        self.assertEqual(request.get_header("X-agent-coord-token"), "test")
+        record = dict(self.current)
+        if request.data is None:
+            self.assertEqual(path, "asks/7")
+        else:
+            body = json.loads(request.data)
+            self.writes.append((path, body))
+            if self.failure:
+                raise urllib.error.HTTPError(ADDRESS, 409, "Conflict", {}, io.BytesIO(json.dumps(self.failure).encode()))
+            if path == "asks/7/reply":
+                record["reply_delivery"] = dict(thread_id=record["owner_session_id"], request_id=body["requestId"])
+            elif path == "asks/7":
+                record.update(status="resolved", answer_message_id=None if not record["owner_session_id"] else 1)
+            elif path == "asks/7/reopen":
+                record.update(status="open")
+        response = io.BytesIO(json.dumps(record).encode())
+        response.status = 200
+        return response
+
+    def test_transfer_and_uncertain_retry_use_one_guarded_submission(self):
+        request_id = "review-page-reply-attempt"
+        self.failure = {"code": "submission_uncertain", "error": "Check delivery"}
+        with self.assertRaisesRegex(ValueError, "Check delivery"):
+            reply_to_ask(self.ask, " Proceed? ", request_id=request_id, **self.transport)
+        self.failure = None
+        result = reply_to_ask(self.ask, "Proceed?", request_id=request_id, **self.transport)
+        self.assertEqual(result["status"], "open")
+        self.assertEqual(self.writes, [("asks/7/reply", {"text": "Proceed?", "requestId": request_id,
+                                                       "owner_session_id": "second"})] * 2)
+
+    def test_refusals_never_fall_back_to_creator_or_queue(self):
+        self.failure = {"code": "ask_owner_changed", "error": "Owner changed"}
+        with self.assertRaises(AskOwnerChanged):
+            reply_to_ask(self.ask, "Proceed?", **self.transport)
+        self.current["owner_session_id"] = None
+        with self.assertRaisesRegex(AskOwnerChanged, "no holder"):
+            reply_to_ask(self.ask, "Proceed?", **self.transport)
+        for status in ("resolved", "withdrawn"):
+            self.current.update(status=status, owner_session_id="third")
+            with self.assertRaisesRegex(ValueError, "no longer open"):
+                reply_to_ask(self.ask, "Proceed?", **self.transport)
+            with self.assertRaisesRegex(ValueError, "no longer open"):
+                resolve_ask(7, {"resolution": "done"}, **self.transport)
+        self.assertEqual([path for path, _ in self.writes], ["asks/7/reply"])
+
+    def test_role_approval_answer_snooze_and_reopen_touch_only_the_ask(self):
+        for owner in ("second", None):
+            self.current.update(owner_session_id=owner, status="open")
+            for body in ({"resolution": "approved"}, {"resolution": "answered", "values": {"count": 5}},
+                         {"resolution": "dismissed"}):
+                result = resolve_ask(7, body, role_expected=True, **self.transport)
+                self.assertEqual(result["answer_message_id"] is None, owner is None)
+                self.assertEqual(self.writes.pop(), ("asks/7", body))
+            resolve_ask(7, {"until": 2000000000}, snooze=True, **self.transport)
+            self.current.update(status="resolved", resolution="dismissed")
+            self.assertEqual(reopen_ask(7, **self.transport)["owner_session_id"], owner)
+            self.assertEqual(self.writes, [("asks/7/snooze", {"until": 2000000000}), ("asks/7/reopen", {})])
+            self.writes.clear()
+
+    def test_role_listing_with_older_browser_api_cannot_reopen_the_creator(self):
+        older = RecordingOpener()
+        with self.assertRaisesRegex(ValueError, "verify the role"):
+            reply_to_ask(self.ask, "Proceed?", address=ADDRESS, opener=older)
+        with self.assertRaisesRegex(ValueError, "verify the role"):
+            resolve_ask(7, {"resolution": "approved"}, role_expected=True, address=ADDRESS, opener=older)
+        self.assertTrue(all(request.get_method() == "GET" for request in older.requests))
 
 
 if __name__ == "__main__":

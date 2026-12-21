@@ -286,6 +286,9 @@ def related_ask_links(base, asks, *, legacy=False):
     for ask in asks:
         status = ask.get("status", "open")
         href = (f'{base}/?mode=all#ask-{ask["id"]}' if status == "open" else ask["thread_link"])
+        if not href:
+            rows["closed"].append(f'<li>{escape(status.capitalize())} · {escape(ask["title"])}</li>')
+            continue
         target = "_blank" if legacy else "_top"
         rows["open" if status == "open" else "closed"].append(
             f'<li>{escape(status.capitalize())} · <a href="{escape(href)}" target="{target}" '

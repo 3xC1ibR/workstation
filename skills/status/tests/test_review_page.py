@@ -27,7 +27,7 @@ import interactive_documents
 import markdown_text
 from register_status import register
 from ribbon_field_queue_fixture import ConversationQueue
-from ribbon_field_asks import AskReader, for_operation, queue_message, read_asks, reply_to_ask, title_and_detail
+from ribbon_field_asks import AskOwnerChanged, AskReader, for_operation, queue_message, read_asks, reply_to_ask, title_and_detail
 from status_server import FEEDBACK_ORIGIN, make_server, public_address
 from status_store import ResponseConflict, StatusError, StatusReports
 from usage_events import UsageEvents, summarize
@@ -954,6 +954,28 @@ class AskTests(Workspace):
         path.chmod(path.stat().st_mode | stat.S_IXUSR)
         return str(path)
 
+    def test_role_links_follow_the_holder_and_vacant_history_has_no_thread_link(self):
+        import review_pages
+        role = {"role_id": "inspection", "role_name": "Inspector", "session_id": "creator", "question": "Proceed?"}
+        records = [{**role, "id": 7, "owner_session_id": "successor"},
+                   {**role, "id": 8, "owner_session_id": None, "status": "resolved"},
+                   {"id": 9, "session_id": "legacy", "question": "Export?"}]
+        listing = self.root / "asks.json"
+        listing.write_text(json.dumps(records))
+        result = read_asks(self.command(f'cat "{listing}"\n'))
+        current, legacy = result["asks"]
+        self.assertEqual((current["session_id"], current["owner_session_id"], current["thread_link"]),
+                         ("creator", "successor", "agentcoord://thread/successor"))
+        self.assertEqual((current["role_id"], current["role_name"]), ("inspection", "Inspector"))
+        self.assertNotIn("owner_session_id", legacy)
+        self.assertEqual(legacy["thread_link"], "agentcoord://thread/legacy")
+        vacant, = result["history"]
+        self.assertIsNone(vacant["thread_link"])
+        self.assertIsNone(vacant["owner_session_id"])
+        history = review_pages.related_ask_links("", [vacant])
+        self.assertIn("Proceed?", history)
+        self.assertNotIn("href=", history)
+
     def test_listing_is_read_through_and_unavailability_is_stated(self):
         records = [{"id": 7, "session_id": "thread-a", "kind": "approval", "question": "Approve the payout\nDetails follow.", "blocking": True,
                     "context": None, "unblocks": "Pricing for 18 actors.", "effort_minutes": 5, "link": None, "due_at": None, "status": "open",
@@ -1169,6 +1191,26 @@ class AskTests(Workspace):
         summary = summarize(self.reports, self.deliveries, events, since=now - timedelta(days=1), until=now, zone=ZoneInfo("UTC"))
         self.assertEqual(summary["asks_resolved_on_page"], {"total": 2, "by_resolution": {"answered": 1, "snoozed": 1}, "narrow_viewport": 2})
 
+    def test_role_reply_preserves_the_request_id_and_refuses_a_client_selected_recipient(self):
+        ask = {"id": 7, "session_id": "creator", "role_id": "inspection", "owner_session_id": "successor"}
+        attempts = []
+
+        def replier(record, text, *, request_id):
+            attempts.append(request_id)
+            if len(attempts) == 1:
+                raise AskOwnerChanged("Review the new holder.")
+            return {"id": record["id"], "status": "open", "reply_delivery": {"request_id": request_id}}
+
+        self.serve(ask_reader=AskReader(lambda: {"available": True, "asks": [ask]}), ask_replier=replier)
+        payload = {"id": 7, "text": "Check the figures.", "requestId": "review-page-reply-first"}
+        self.assertEqual(self.request("/api/ask-reply", {**payload, "owner_session_id": "creator"})[0], 400)
+        self.assertEqual(self.request("/api/ask-reply", payload)[0], 409)
+        self.assertEqual(self.request("/api/ask-reply", {**payload, "requestId": "review-page-reply-second"})[0], 200)
+        self.assertEqual(attempts, ["review-page-reply-first", "review-page-reply-second"])
+        log = (self.root / "viewer/ask-action-failures.jsonl").read_text()
+        self.assertEqual(json.loads(log)["route"], "/api/ask-reply")
+        self.assertNotIn(payload["text"], log)
+
     def test_reply_goes_to_the_asking_conversation_and_the_ask_stays_open_marked_replied(self):
         ask = {"id": 7, "session_id": "thread-a", "kind": "decision", "title": "Which export format?", "detail": None, "blocking": False,
                "created_at": "2026-11-22T09:00:00+00:00", "cwd": "/work", "thread_link": "agentcoord://thread/thread-a",
@@ -1283,7 +1325,7 @@ class SelectionMessageTests(Workspace):
 
     def test_local_message_routes_reopen_closed_quiet_conversations(self):
         session = "review-thread"
-        queue = ConversationQueue(session)
+        queue = ConversationQueue(session, ask={"id": 7})
         ask = {"id": 7, "session_id": session, "title": "Which format?"}
         report_id = self.register(report(), thread_id=session)
         delivery_id = self.publish(thread_id=session)

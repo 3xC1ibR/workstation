@@ -71,8 +71,8 @@
         history.open = Boolean(section.querySelector(".closed-asks")?.open);
         summary.append(make("span", String(closed.length), "count"));
         for (const ask of closed) {
-          const row = make("li"), link = make("a", ask.title);
-          link.href = ask.thread_link;
+          const row = make("li"), link = make(ask.thread_link ? "a" : "span", ask.title);
+          if (ask.thread_link) link.href = ask.thread_link;
           row.append(ask.status[0].toUpperCase() + ask.status.slice(1) + " · ", link);
           list.append(row);
         }

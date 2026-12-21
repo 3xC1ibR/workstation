@@ -58,7 +58,7 @@ class ReviewPageBrowserTests(unittest.TestCase):
         self.resolutions.append((ask_id, body, snooze))
         return {"id": ask_id, "status": "resolved"}
 
-    def reply(self, ask, text):
+    def reply(self, ask, text, *, request_id=None):
         """Stand in for Ribbon Field's message queue."""
         self.replies.append((ask["id"], ask["session_id"], text))
         return {"queued": True, "id": "queue-item"}
@@ -1181,7 +1181,7 @@ document.getElementById("copy").onclick = () => navigator.clipboard.writeText("T
 
     def test_ask_reply_resumes_closure_and_retries_the_same_submission(self):
         session = "asking thread/7"
-        queue = self.paired_queue(session, paused=[ConversationQueue.closure])
+        queue = self.paired_queue(session, paused=[ConversationQueue.closure], ask={"id": 7})
         queue.reject_first_submission = True
         self.asks.append({"id": 7, "session_id": session, "title": "Which format?", "kind": "decision",
                           "thread_closed": True, "stale": True,

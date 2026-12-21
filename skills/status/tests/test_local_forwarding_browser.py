@@ -42,6 +42,7 @@ class LocalForwardingBrowserTests(unittest.TestCase):
         self.queue, self.resolutions = ConversationQueue("publisher"), []
         self.pairings, self.request_paths = [], []
         self.ask_reopen_capability, self.reopen_refusal = False, False
+        self.reply_attempts, self.reply_errors = [], []
         self.ask = {"id": 7, "session_id": "asking-agent", "kind": "approval", "title": "Approve verification",
                     "options": [], "resolutions": ["approved", "declined", "dismissed"], "blocking": False,
                     "created_at": "2026-12-08T09:00:00+00:00", "cwd": "/ask-project", "thread_title": "Verification",
@@ -49,7 +50,7 @@ class LocalForwardingBrowserTests(unittest.TestCase):
         self.server = self.serve(make_server(self.root, 0, public_url=ORIGIN + "/status", tailscale_ip_reader=lambda: SELF_IPS,
             ask_reader=AskReader(self.ask_listing),
             ask_resolver=lambda *args, **kwargs: self.record("resolution", args),
-            ask_replier=lambda *args: self.record("reply", args),
+            ask_replier=lambda *args, **kwargs: self.record("reply", args),
             message_sender=lambda *args: self.record("message", args)))
         relay = ThreadingHTTPServer(("127.0.0.1", 0), self.relay_handler())
         encryption = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
@@ -168,18 +169,27 @@ class LocalForwardingBrowserTests(unittest.TestCase):
                         if self.command == "GET" and address.path == "/api/browser/asks/7":
                             return self.answer(200, {"status": "open", **test.ask})
                         payload = json.loads(body)
+                        if address.path == "/api/browser/asks/7/reply":
+                            test.reply_attempts.append(payload)
+                            if test.reply_errors:
+                                return self.answer(409, test.reply_errors.pop(0))
+                            return self.answer(200, {**test.ask, "status": "open", "reply_delivery": {
+                                "thread_id": test.ask["owner_session_id"], "request_id": payload["requestId"]}})
                         test.resolutions.append(payload)
                         if test.ask_reopen_capability:
                             if address.path == "/api/browser/asks/7/reopen":
                                 if test.reopen_refusal or payload != {} or test.ask.get("resolution") != "dismissed":
                                     return self.answer(400, {"error": "Only dismissed asks can be reopened."})
                                 test.ask.update(status="open", resolution=None)
-                                return self.answer(200, {"id": 7, "status": "open"})
+                                return self.answer(200, dict(test.ask))
                             if payload.get("resolution") == "dismissed":
                                 test.ask.update(status="resolved", resolution="dismissed")
-                        return self.answer(200, {"status": "resolved"})
+                        return self.answer(200, {**test.ask, "status": "resolved",
+                                                 "answer_message_id": 1 if test.ask.get("owner_session_id") else None})
                     status, result = test.queue.respond(self.command, self.path, {key.lower(): value for key, value in self.headers.items()},
                                                        json.loads(body) if body else None)
+                    if address.path == "/api/browser/config" and test.ask.get("role_id"):
+                        result["askOwners"] = True
                     if address.path == "/api/browser/config" and test.ask_reopen_capability:
                         result["askReopen"] = True
                     self.answer(status, result)
@@ -304,6 +314,86 @@ class LocalForwardingBrowserTests(unittest.TestCase):
         self.assertIn("Recheck the result.", self.queue.messages[0]["message"])
         self.assertFalse(self.page.evaluate("StatusAsks.ribbonField.local"))
         self.assertEqual(self.forwarded, [])
+        self.assertEqual(self.failures, [])
+
+    def paired_role(self, owner):
+        self.ask.update(role_id="inspection", role_name="Inspector", owner_session_id=owner, thread_closed=True)
+        self.ask_reopen_capability = True
+        self.forwarded_for = ("100.64.0.99",)
+        self.context.add_cookies([{"name": "__Host-agent-coord-device", "value": "paired", "url": ORIGIN,
+                                  "httpOnly": True, "secure": True, "sameSite": "Strict"}])
+        return self.open_ask()
+
+    def test_paired_role_rechecks_owner_and_keeps_the_draft_through_conflict_and_retry(self):
+        row = self.paired_role("first")
+        fixtures.expect(row.locator(".ask-source")).to_contain_text("Inspector")
+        fixtures.expect(row.locator(".conversation-link")).to_have_attribute("href", "agentcoord://thread/first")
+        field = row.locator(".ask-note")
+        field.fill("Check the figures.")
+        self.ask["owner_session_id"] = "second"
+        self.reply_errors = [{"code": "ask_owner_changed", "error": "Review the new owner."},
+                             {"code": "submission_uncertain", "error": "Check delivery."}]
+        reply = row.get_by_role("button", name="Reply without resolving")
+        reply.click()
+        fixtures.expect(row.locator(".conversation-link")).to_have_attribute("href", "agentcoord://thread/second")
+        fixtures.expect(field).to_have_value("Check the figures.")
+        reply.click()
+        fixtures.expect(row.locator(".failure")).to_have_text("Check delivery.")
+        fixtures.expect(field).to_have_value("Check the figures.")
+        reply.click()
+        fixtures.expect(row.locator(".ask-replied")).to_be_visible()
+        first, retry, confirmed = self.reply_attempts
+        self.assertNotEqual(first["requestId"], retry["requestId"])
+        self.assertEqual(retry, confirmed)
+        for payload in self.reply_attempts:
+            self.assertEqual(payload, {"text": "Check the figures.", "requestId": payload["requestId"], "owner_session_id": "second"})
+        self.assertEqual(self.resolutions, [])
+        self.assertFalse(any("/threads/" in path or "/sessions/" in path for path in self.browser_reads))
+        self.assertEqual(self.failures, [])
+
+    def test_paired_role_resolution_while_typing_prevents_delivery(self):
+        row = self.paired_role("first")
+        field = row.locator(".ask-note")
+        field.fill("Too late.")
+        self.ask.update(status="resolved")
+        row.get_by_role("button", name="Reply without resolving").click()
+        fixtures.expect(row.locator(".failure")).to_contain_text("no longer open")
+        fixtures.expect(field).to_have_value("Too late.")
+        self.assertEqual(self.reply_attempts, [])
+        self.assertFalse(any("/threads/" in path or "/sessions/" in path for path in self.browser_reads))
+        self.assertEqual(self.failures, [])
+
+    def test_paired_role_answer_after_transfer_uses_only_the_ask_endpoint(self):
+        self.ask.update(kind="decision", resolutions=["answered"], fields=[{"id": "count", "type": "number",
+                                                                          "label": "Count", "required": True}])
+        row = self.paired_role("first")
+        row.get_by_label("Count", exact=True).fill("7")
+        self.ask["owner_session_id"] = "second"
+        row.get_by_role("button", name="Send", exact=True).click()
+        fixtures.expect(self.page.locator("#review-notice")).to_contain_text("Sent to the holder of Inspector")
+        self.assertEqual(self.resolutions, [{"resolution": "answered", "values": {"count": 7}}])
+        self.assertFalse(any("/threads/" in path or "/sessions/" in path for path in self.browser_reads))
+        self.assertEqual(self.failures, [])
+
+    def test_paired_role_vacancy_dismiss_undo_then_transfer_and_approve(self):
+        self.page.set_viewport_size({"width": 390, "height": 844})
+        row = self.paired_role(None)
+        fixtures.expect(row.locator(".ask-composer")).to_contain_text("next holder")
+        fixtures.expect(row.locator(".conversation-link")).to_have_count(0)
+        fixtures.expect(row.get_by_role("button", name="Reply without resolving")).to_have_count(0)
+        row.get_by_role("button", name="Dismiss", exact=True).click()
+        notice = self.page.locator("#review-notice")
+        fixtures.expect(notice).to_contain_text("Saved for the next holder of Inspector")
+        self.ask["owner_session_id"] = "successor"
+        self.page.get_by_role("button", name="Undo", exact=True).click()
+        fixtures.expect(notice).to_contain_text("Ask reopened")
+        row.locator(".ask-toggle").click()
+        fixtures.expect(row.locator(".conversation-link")).to_have_attribute("href", "agentcoord://thread/successor")
+        self.ask["owner_session_id"] = None
+        row.get_by_role("button", name="Approve", exact=True).click()
+        fixtures.expect(notice).to_contain_text("Saved for the next holder of Inspector")
+        self.assertEqual(self.resolutions, [{"resolution": "dismissed"}, {}, {"resolution": "approved"}])
+        self.assertFalse(any("/threads/" in path or "/sessions/" in path for path in self.browser_reads))
         self.assertEqual(self.failures, [])
 
     def test_paired_reopen_uses_same_origin_and_logs_upstream_failure(self):

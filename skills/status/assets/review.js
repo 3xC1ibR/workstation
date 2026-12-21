@@ -72,11 +72,11 @@
   }
 
   function itemHref(item) {
-    if (item.kind === "ask") return item.thread_link || "#";
+    if (item.kind === "ask") return window.StatusAsks.threadLink(item) || "#";
     return item.kind === "delivery" ? `${base}/deliveries/${item.id}` : `${base}/reports/${item.latest}`;
   }
 
-  const itemSession = item => item.kind === "ask" ? item.session_id || null : responseTarget(item).session;
+  const itemSession = item => item.kind === "ask" ? window.StatusAsks.ownerOf(item) : responseTarget(item).session;
   const itemResponse = item => item.kind === "delivery" ? item.response : item.triage;
 
   function itemThreadLink(item) {
@@ -355,7 +355,7 @@
     const remaining = currentTriageQueue().length;
     const reverse = reopen && (async () => {
       notice("Reopening ask…");
-      try { await reopen(); }
+      try { window.StatusAsks.updateOwnership(ask, await reopen()); }
       catch (error) { notice(error.message, reverse); element("review-undo").focus({preventScroll: true}); return; }
       askReopened(ask, true);
     });
@@ -383,7 +383,7 @@
   function matchingReviewAsks(query, asks = review.asks.asks, {filter = true} = {}) {
     return asks.filter(ask => (!filter || (!filters.domain &&
       (!filters.maxMinutes || (ask.effort_minutes || 1) <= filters.maxMinutes))) &&
-      matches(query, ask.title, ask.detail, ask.context, ask.unblocks, ask.project_label, ask.thread_title, ask.withheld?.reason));
+      matches(query, ask.title, ask.detail, ask.context, ask.unblocks, ask.project_label, ask.role_name, ask.thread_title, ask.withheld?.reason));
   }
 
   function withheldQueue(query) {

@@ -310,10 +310,10 @@ class DeliveryTriageAndApiTests(UnifiedTriageWorkspace):
         rep_id = self.register(make_report(work_type="prototype", domain="research", impact="medium", effort_minutes=12), agent="lab")
         dlv_id = self.publish(make_delivery(work_type="staff_work", domain="infra", impact="high", effort_minutes=5))
 
-        # Health identifies the build that exposes withholding.
+        # Health identifies the build that forwards role-owned asks.
         status, _, body = self.request("/health")
         self.assertEqual(status, 200)
-        self.assertEqual(json.loads(body)["version"], 13)
+        self.assertEqual(json.loads(body)["version"], 14)
 
         # POST /api/operation-triage: close with a reason
         status, _, body = self.request("/api/operation-triage", {"id": rep_id, "action": "absorb", "reason": "noted"})

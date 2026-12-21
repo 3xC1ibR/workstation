@@ -41,7 +41,8 @@ sys.path.insert(0, str(DIRECTORY_SKILL / "scripts"))
 from application_notifications import NotificationStore
 from directory_store import default_state_home
 from notification_runtime import install_runtime
-from ribbon_field_asks import AskReader, AskReopenError, queue_message, reopen_ask, reply_to_ask, resolve_ask, reviewable_asks, ribbon_field_address
+from ribbon_field_asks import (AskOwnerChanged, AskReader, AskReopenError, queue_message, reopen_ask, reply_to_ask,
+                               resolve_ask, reviewable_asks, ribbon_field_address)
 from status_store import REPORT_CSP, ResponseConflict, StatusError, StatusReports
 from reading_store import EMPTY as EMPTY_READING, ReadingStore
 from usage_events import INTERACTIVE_OPEN, UsageEvents
@@ -50,7 +51,7 @@ ASSETS = Path(__file__).resolve().parents[1] / "assets"
 SERVICE = "workstation-status"
 LABEL = "com.workstation.status"
 DEFAULT_PORT = 8766
-VERSION = 13
+VERSION = 14
 
 
 def read_peer_policy(path):
@@ -97,10 +98,10 @@ POSTS = {"/api/preferences": ({"action", "revision"}, {"id", "fields"}, 24 * 102
          "/api/document-state": ({"kind", "id", "state"}, set(), 80 * 1024),
          "/api/reading": ({"kind", "id", "view", "active_ms"}, {"decision"}, 4096),
          "/api/events": ({"type"}, {"view", "item_kind", "item", "action", "narrow"}, 4096),
-         "/api/ask-resolution": ({"id", "body"}, {"snooze"}, 512 * 1024),
-         "/api/ask-reopen": ({"id"}, set(), 4096),
+         "/api/ask-resolution": ({"id", "body"}, {"snooze", "roleExpected"}, 512 * 1024),
+         "/api/ask-reopen": ({"id"}, {"roleExpected"}, 4096),
          "/api/ask-action-failure": ({"id", "action", "status", "source"}, set(), 4096),
-         "/api/ask-reply": ({"id", "text"}, set(), 32 * 1024),
+         "/api/ask-reply": ({"id", "text"}, {"requestId"}, 32 * 1024),
          "/api/item-message": ({"kind", "id", "message"}, set(), 64 * 1024),
          "/api/plan-edits": ({"kind", "id", "revision", "plans"}, set(), 192 * 1024)}
 
@@ -368,7 +369,8 @@ def make_server(root, port=DEFAULT_PORT, *, public_url=None, ask_reader=None, as
 
     def record_ask_failure(ask_id, action, status, source):
         append_failure(ask_failure_log, {
-            "at": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()), "route": "/api/ask-reopen" if action == "reopen" else "/api/ask-resolution",
+            "at": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
+            "route": {"reopen": "/api/ask-reopen", "reply": "/api/ask-reply"}.get(action, "/api/ask-resolution"),
             "ask_id": ask_id, "operation": action, "status": status, "source": source})
 
     def record_response_failure(route, kind, body, status, cause, *, conversation, remote, forwarding):
@@ -1081,10 +1083,25 @@ def make_server(root, port=DEFAULT_PORT, *, public_url=None, ask_reader=None, as
                 elif path == "/api/ask-reply":
                     if not self.local_forwarding():
                         raise PermissionError("On another device, replies require this browser's Ribbon Field pairing.")
-                    ask = next((entry for entry in reviewable_asks(asks.current()) if entry["id"] == body["id"]), None)
-                    if ask is None:
-                        raise ValueError("This ask is no longer open. Refresh the page.")
-                    self.send(200, ask_replier(ask, body["text"]))
+                    ask_id = body["id"]
+                    if type(ask_id) is not int or not 0 < ask_id < 10**18:
+                        raise ValueError("Choose an ask to reply to.")
+                    try:
+                        ask = next((entry for entry in reviewable_asks(asks.current()) if entry["id"] == ask_id), None)
+                        if ask is None:
+                            raise ValueError("This ask is no longer open. Refresh the page.")
+                        options = {"request_id": body["requestId"]} if "requestId" in body else {}
+                        result = ask_replier(ask, body["text"], **options)
+                    except AskOwnerChanged as error:
+                        record_ask_failure(ask_id, "reply", 409, "loopback")
+                        self.send(409, {"error": str(error)})
+                        return
+                    except (ValueError, OSError) as error:
+                        record_ask_failure(ask_id, "reply", getattr(error.__cause__, "code", 400), "loopback")
+                        raise
+                    finally:
+                        asks.invalidate()
+                    self.send(200, result)
                 elif path == "/api/item-message":
                     if not self.local_forwarding():
                         raise PermissionError("On another device, messages require this browser's Ribbon Field pairing.")
@@ -1099,13 +1116,14 @@ def make_server(root, port=DEFAULT_PORT, *, public_url=None, ask_reader=None, as
                     if not self.local_forwarding():
                         raise PermissionError("On another device, answers require this browser's Ribbon Field pairing.")
                     try:
-                        result = ask_resolver(body["id"], body["body"], snooze=body.get("snooze") is True)
+                        options = {"role_expected": True} if body.get("roleExpected") is True else {}
+                        result = ask_resolver(body["id"], body["body"], snooze=body.get("snooze") is True, **options)
                     except (ValueError, OSError) as error:
-                        if isinstance(body["body"], dict) and body["body"].get("resolution") == "dismissed":
-                            ask_id = body["id"] if type(body["id"]) is int else None
-                            cause = error.__cause__
-                            status = cause.code if isinstance(cause, urllib.error.HTTPError) else 0 if cause or isinstance(error, OSError) else 400
-                            record_ask_failure(ask_id, "dismiss", status, "loopback")
+                        dismiss = isinstance(body["body"], dict) and body["body"].get("resolution") == "dismissed"
+                        ask_id = body["id"] if type(body["id"]) is int else None
+                        cause = error.__cause__
+                        status = cause.code if isinstance(cause, urllib.error.HTTPError) else 0 if cause or isinstance(error, OSError) else 400
+                        record_ask_failure(ask_id, "dismiss" if dismiss else "resolve", status, "loopback")
                         raise
                     if type(body["id"]) is int and 0 < body["id"] < 10**18:
                         holds.settle_ask(body["id"])
@@ -1118,7 +1136,8 @@ def make_server(root, port=DEFAULT_PORT, *, public_url=None, ask_reader=None, as
                     if type(ask_id) is not int or not 0 < ask_id < 10**18:
                         raise ValueError("Choose an ask to reopen.")
                     try:
-                        result = ask_reopener(ask_id)
+                        options = {"role_expected": True} if body.get("roleExpected") is True else {}
+                        result = ask_reopener(ask_id, **options)
                     except AskReopenError as error:
                         record_ask_failure(ask_id, "reopen", error.status, "loopback")
                         self.send(error.status, {"error": str(error)})
@@ -1127,7 +1146,7 @@ def make_server(root, port=DEFAULT_PORT, *, public_url=None, ask_reader=None, as
                         self.send(200, result)
                 elif path == "/api/ask-action-failure":
                     ask_id, action, status, source = (body[key] for key in ("id", "action", "status", "source"))
-                    if (type(ask_id) is not int or not 0 < ask_id < 10**18 or action not in ("dismiss", "reopen")
+                    if (type(ask_id) is not int or not 0 < ask_id < 10**18 or action not in ("dismiss", "reopen", "reply", "resolve")
                             or type(status) is not int or not (status == 0 or 400 <= status <= 599)
                             or source not in ("paired-browser", "status-connection")):
                         raise ValueError("Invalid ask action failure.")

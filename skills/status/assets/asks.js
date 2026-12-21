@@ -160,7 +160,7 @@
     try {
       const response = await fetch("/api/browser/config", {cache: "no-store", credentials: "same-origin"});
       const body = await response.json().catch(() => null);
-      connection = response.ok && body && typeof body.token === "string" && "askKinds" in body ? {state: "ready", token: body.token, askReopen: body.askReopen === true}
+      connection = response.ok && body && typeof body.token === "string" && "askKinds" in body ? {state: "ready", token: body.token, askOwners: body.askOwners === true, askReopen: body.askReopen === true}
         : response.status === 401 ? {state: "unpaired"} : {state: "elsewhere"};
     } catch { connection = {state: "elsewhere"}; }
     return announce(connection);
@@ -251,7 +251,56 @@
       connection = {state: "unpaired"};
       throw Object.assign(Error("This browser is no longer paired with Ribbon Field."), {status: 401});
     }
-    if (!response.ok) throw Object.assign(Error(result.error || "Ribbon Field did not accept this. Your text is still here."), {status: response.status});
+    if (!response.ok) throw Object.assign(Error(result.error || "Ribbon Field did not accept this. Your text is still here."), {status: response.status, code: result.code});
+    return result;
+  }
+
+  // session_id is provenance. Only a pre-ownership backend omits the owner field.
+  const ownerOf = ask => Object.hasOwn(ask, "owner_session_id") ? ask.owner_session_id : ask.role_id ? null : ask.session_id;
+  const roleOwned = ask => Boolean(ask.role_id) || ownerOf(ask) !== ask.session_id;
+  const roleName = ask => ask.role_name || "Workspace role";
+  const threadLink = ask => roleOwned(ask)
+    ? (ownerOf(ask) ? "agentcoord://thread/" + encodeURIComponent(ownerOf(ask)) : null) : ask.thread_link;
+
+  function updateOwnership(ask, result) {
+    if (!ask || !result || !Object.hasOwn(result, "owner_session_id")) return;
+    if (ownerOf(ask) !== ownerOf(result)) ask.thread_title = null;
+    for (const key of ["role_id", "role_name", "owner_session_id"]) ask[key] = result[key];
+    ask.thread_link = threadLink(ask);
+  }
+
+  async function requireRoleSupport() {
+    if (!connection.askOwners && !(await connect(true)).askOwners) {
+      throw Object.assign(Error("Update Ribbon Field to respond to role asks here."), {status: 503});
+    }
+  }
+
+  async function openAsk(ask) {
+    const current = await ribbonRequest(`/api/browser/asks/${ask.id}`);
+    if (current.id !== ask.id || current.status !== "open") throw Error("This ask is no longer open. Refresh the page.");
+    if (roleOwned(ask) && !roleOwned(current)) throw Error("Ribbon Field could not verify the role. Refresh and try again.");
+    return current;
+  }
+
+  async function sendReply(ask, text, requestId, local) {
+    let result;
+    if (local) {
+      result = await request("/api/ask-reply", {id: ask.id, text, requestId});
+    } else {
+      const current = await openAsk(ask), owner = ownerOf(current);
+      if (!owner) throw Object.assign(Error("This role has no holder. You can still answer the ask for the next holder."),
+        {code: "ask_owner_changed"});
+      if (!roleOwned(current)) {
+        if (owner !== ownerOf(ask)) throw Error("The asking conversation changed. Refresh the page.");
+        return queueMessage(owner, {message: replyMessage(ask, text), requestId});
+      }
+      await requireRoleSupport();
+      result = await ribbonRequest(`/api/browser/asks/${ask.id}/reply`, {text, requestId, owner_session_id: owner});
+      if (result.reply_delivery?.thread_id !== owner) throw Error("Ribbon Field did not confirm the recipient. Check the conversation.");
+    }
+    if ((roleOwned(ask) || result.reply_delivery) && (result.id !== ask.id || result.reply_delivery?.request_id !== requestId)) {
+      throw Error("Ribbon Field did not confirm this reply. Check the conversation before retrying.");
+    }
     return result;
   }
 
@@ -264,17 +313,20 @@
   async function reopenAsk(ask) {
     const local = (await connect()).state === "local";
     try {
-      const result = local ? await request("/api/ask-reopen", {id: ask.id})
+      if (!local && roleOwned(ask)) await requireRoleSupport();
+      const result = local ? await request("/api/ask-reopen", {id: ask.id, roleExpected: roleOwned(ask) || undefined})
         : await ribbonRequest(`/api/browser/asks/${ask.id}/reopen`, {});
       if (result.id !== ask.id || result.status !== "open") {
         throw Object.assign(Error("Ribbon Field did not confirm the reopen. Refresh to check where the ask is."), local ? {} : {status: 502});
       }
+      updateOwnership(ask, result);
+      void measure({type: "ask_resolution", view: "review", item_kind: "ask", item: String(ask.id), action: "reopened"});
+      return result;
     } catch (error) {
       recordActionFailure(ask, "reopen", error, local);
       if (!local && !error.status) throw Error("Could not reach Ribbon Field. Try again.");
       throw error;
     }
-    void measure({type: "ask_resolution", view: "review", item_kind: "ask", item: String(ask.id), action: "reopened"});
   }
 
   function reopenConversation(id) {
@@ -398,7 +450,8 @@
     item.dataset.key = "ask-" + ask.id; item.dataset.kind = "ask"; item.dataset.state = ask.blocking ? "blocking" : "waiting";
     const marker = make("span", null, "marker"); marker.setAttribute("aria-hidden", "true"); marker.append(createChevron());
     const main = make("div", null, "row-main"), toggle = make("button", null, "ask-toggle"), heading = make("h3", null, "ask-heading");
-    const sourceText = within !== "operation" ? (ask.thread_title || ask.project_label || "") : "";
+    const role = roleOwned(ask), vacant = role && !ownerOf(ask);
+    const sourceText = role ? roleName(ask) : within !== "operation" ? (ask.thread_title || ask.project_label || "") : "";
     const ageStamp = reviewAge(ask.created_at);
     const aside = make("span", null, "row-aside"); if (ageStamp) aside.append(ageStamp);
     toggle.type = "button"; toggle.append(make("span", listTitle(ask.title), "row-title"));
@@ -432,29 +485,40 @@
       const local = connection?.state === "local";
       state.busy = true; state.error = ""; draw();
       try {
+        let result;
         if (local) {
-          await request("/api/ask-resolution", {id: ask.id, body: payload, snooze: payload.until !== undefined});
+          result = await request("/api/ask-resolution", {id: ask.id, body: payload, snooze: payload.until !== undefined, roleExpected: role || undefined});
         } else {
           const path = `/api/browser/asks/${ask.id}`;
+          if (role && payload.until === undefined) await requireRoleSupport();
           if (payload.until === undefined && (payload.resolution !== "dismissed" || payload.values)) {
-            const current = await ribbonRequest(path);
-            if (current.status === "open") {
-              const thread = encodeURIComponent(current.session_id);
+            const current = await openAsk(ask);
+            if (!roleOwned(current) && ownerOf(current)) {
+              const thread = encodeURIComponent(ownerOf(current));
               // Ask resolutions enter the inbox independently of the composer queue.
               if (current.thread_closed) await prepareConversationQueue(thread, {requireClear: false});
               else if (payload.values) await reopenConversation(thread);
             }
           }
-          await ribbonRequest(payload.until === undefined ? path : path + "/snooze", payload);
+          result = await ribbonRequest(payload.until === undefined ? path : path + "/snooze", payload);
         }
+        if (role && action !== "snoozed" && (result.id !== ask.id || result.status !== "resolved" ||
+            !Object.hasOwn(result, "owner_session_id") || !Object.hasOwn(result, "answer_message_id"))) {
+          throw Error("Ribbon Field did not confirm this resolution. Refresh to check the ask.");
+        }
+        updateOwnership(ask, result);
         recordReading?.();
         drafts.delete(ask.id);
         measure({type: "ask_resolution", view: "review", item_kind: "ask", item: String(ask.id), action});
         const undo = action === "dismissed" && connection?.askReopen ? () => reopenAsk(ask) : null;
-        changed(`${OUTCOMES[action] || "Resolved"}. Ribbon Field ${action === "snoozed" ? "will show it again later" : "has told the agent"}.`, ask.id,
-          {action, undo});
+        const outcome = OUTCOMES[action] || "Resolved";
+        const message = action === "snoozed" ? "Not now. Ribbon Field will show it again later."
+          : !roleOwned(ask) ? `${outcome}. Ribbon Field has told the agent.`
+          : result.answer_message_id === null ? `${outcome} · Saved for the next holder of ${roleName(ask)}.`
+          : `${outcome} · Sent to the holder of ${roleName(ask)}.`;
+        changed(message, ask.id, {action, undo});
       } catch (error) {
-        if (action === "dismissed") recordActionFailure(ask, "dismiss", error, local);
+        recordActionFailure(ask, action === "dismissed" ? "dismiss" : "resolve", error, local);
         state.busy = false; state.error = error.message; draw();
         if (action === "dismissed") body.querySelector(".ask-dismiss button")?.focus({preventScroll: true});
       }
@@ -497,14 +561,14 @@
       // words and no offered resolution takes them as the answer.
       const updateAvailability = () => {
         if (sendButton) sendButton.disabled = state.busy || (!structured && !state.option && !state.text.trim());
-        const replying = Boolean(state.text.trim()) && !sendButton && !structured;
+        const replying = !vacant && Boolean(state.text.trim()) && !sendButton && !structured;
         if (replyButton) { replyButton.className = replying ? "primary" : "secondary"; replyButton.dataset.armed = String(Boolean(state.text.trim())); }
         resolutionButtons.forEach((button, index) => { button.className = !replying && index === 0 ? "primary" : "secondary"; });
       };
       const decision = resolutions.includes("answered"), options = ask.options || [];
       if (decision && options.length) panel.append(createChoices(`ask-${ask.id}-choice`, "Choices", options.map(option => ({value: option, label: option})),
         state.option, state.busy, option => { state.option = option; updateAvailability(); }));
-      const field = createLine("ask-note", state.text, structured ? "Optional note" : !decision ? "Reply or note for the agent" : options.length ? "Other answer or note" : "Your answer",
+      const field = createLine("ask-note", state.text, structured || (vacant && !decision) ? "Optional note" : !decision ? "Reply or note for the agent" : options.length ? "Other answer or note" : "Your answer",
         structured ? "Optional note" : decision ? "Your answer or a note" : "Note for the agent", 8000, text => { state.text = text; updateAvailability(); });
       field.disabled = state.busy;
       const composer = make("div", null, "ask-composer"), footer = make("div", null, "ask-composer-footer");
@@ -536,30 +600,45 @@
         else resolutionButtons.push(add(buttons, LABELS[resolution] || resolution.replace(/_/g, " "), () => { if (!structured || structured.validate()) resolve({resolution, ...note(), ...(structured ? {values: {...structured.values}} : {})}, resolution); }, primary));
         primary = "secondary";
       }
-      // A reply sends his own words to the asking conversation and leaves the ask open: for when no offered answer fits.
+      // Keep one request ID for a draft through an uncertain response, including token renewal.
       const reply = async () => {
         const text = state.text.trim();
         if (!text) { field.focus(); return; }
         if (state.busy) return;
         const recordReading = window.StatusReading?.stage("ask", ask.id);
         state.busy = true; state.error = ""; draw();
+        const local = connection?.state === "local";
         try {
-          if (connection && connection.state === "local") await request("/api/ask-reply", {id: ask.id, text});
-          else await queueMessage(ask.session_id,
-            {message: replyMessage(ask, text), requestId: "review-page-reply-" + crypto.randomUUID()});
+          if (state.attempt?.text !== text) state.attempt = {text, id: "review-page-reply-" + crypto.randomUUID()};
+          const result = await sendReply(ask, text, state.attempt.id, local);
+          state.attempt = null;
+          updateOwnership(ask, result);
           recordReading?.();
           state.text = ""; state.option = undefined; state.busy = false;
           await measure({type: "ask_resolution", view: "review", item_kind: "ask", item: String(ask.id), action: "replied"});
           ask.replied_at = new Date().toISOString();
           draw();
-          changed("Replied in the conversation. The ask stays open until the agent acts.", null);
-        } catch (error) { state.busy = false; state.error = error.message; draw(); }
+          const effect = result.status && result.status !== "open" ? "The ask has since closed." : "The ask stays open until the agent acts.";
+          changed((roleOwned(ask) ? `Reply sent to the holder of ${roleName(ask)}. ` : "Replied in the conversation. ") + effect, null);
+        } catch (error) {
+          recordActionFailure(ask, "reply", error, local);
+          state.busy = false; state.error = error.message; draw();
+          if (local ? error.status === 409 : error.code === "ask_owner_changed") {
+            state.attempt = null;
+            changed(error.message, null);  // Reload ownership while preserving the unsent draft.
+          }
+        }
       };
       // The note travels with whichever answer is pressed; the reply sends it alone. The footer says so in one line.
-      if (!structured) footer.append(make("span", "Sent with your answer, or", "ask-composer-caption"));
-      replyButton = add(footer, "Reply without resolving", reply, "secondary");
+      if (vacant) {
+        footer.append(make("span", "This role is vacant. The next holder will receive your answer.", "ask-composer-caption"));
+      } else {
+        if (!structured) footer.append(make("span", "Sent with your answer, or", "ask-composer-caption"));
+        replyButton = add(footer, "Reply without resolving", reply, "secondary");
+        replyButton.title = role ? `Reply to the holder of ${roleName(ask)} and keep the ask open`
+          : "Send your words to the agent's conversation and keep the ask open";
+      }
       updateAvailability();
-      replyButton.title = "Send your words to the agent's conversation and keep the ask open";
       const later = make("details", null, "ask-snooze"), menu = make("div", null, "ask-snooze-choices");
       const snooze = make("summary", "Not now"); snooze.append(createChevron());
       later.append(snooze, menu);
@@ -573,7 +652,7 @@
         if (reopened) {
           const end = make("div", null, "ask-dismiss");
           const button = add(end, "Dismiss", dismiss, "quiet");
-          const effect = make("span", "Closes the ask and tells the agent.", "ask-dismiss-effect");
+          const effect = make("span", vacant ? "Closes the ask for the next holder." : "Closes the ask and tells the agent.", "ask-dismiss-effect");
           effect.id = `ask-${ask.id}-dismiss-effect`;
           button.setAttribute("aria-describedby", effect.id);
           end.append(effect); panel.append(end);
@@ -604,15 +683,15 @@
     }
     // The conversation itself is one step away for anything the controls here do not cover.
     const discuss = () => {
-      const link = make("a", "Open conversation ↗", "quiet-link conversation-link"); link.href = ask.thread_link;
-      link.title = "Open this conversation in Ribbon Field";
+      const link = make("a", "Open conversation ↗", "quiet-link conversation-link"); link.href = threadLink(ask);
+      link.title = role && ask.thread_title ? `Open ${ask.thread_title} in Ribbon Field` : "Open this conversation in Ribbon Field";
       return link;
     };
     // The open ask names its conversation beside the link to it, so the metadata line stays one line.
     const source = () => {
       const block = make("div", null, "ask-source");
-      if (sourceText) block.append(make("h3", "From", "margin-label"), inlineText("p", sourceText));
-      block.append(discuss());
+      if (sourceText) block.append(make("h3", role ? "Role" : "From", "margin-label"), inlineText("p", sourceText));
+      if (threadLink(ask)) block.append(discuss());
       return block;
     };
     function unavailable() {
@@ -624,7 +703,7 @@
         const address = make("a", publicUrl + "/"); address.href = publicUrl + "/";
         note.append("Answers are sent through Ribbon Field's tailnet address. Open this page at ", address, " to answer here, or answer in Ribbon Field.");
       } else note.append("Ribbon Field is not reachable at this address, so answer this ask in Ribbon Field.");
-      note.append(" ", discuss());                  // the conversation is always one step away, also when nothing can be sent from here
+      if (threadLink(ask)) note.append(" ", discuss());
       return note;
     }
     function draw() {
@@ -652,7 +731,8 @@
         if (dismissed && reopened) content.push(reopenControls());
       } else content.push(!connection ? make("p", "Checking Ribbon Field…", "note") : ["ready", "local"].includes(connection.state) ? controls() : unavailable());
       if (state.error) { const alert = make("p", state.error, "failure"); alert.setAttribute("role", "alert"); content.push(alert); }
-      if (ask.replied_at) content.push(make("p", `You replied in the conversation ${elapsed(ask.replied_at)}. The ask stays open until the agent acts.`, "note ask-replied"));
+      if (!closed && ask.replied_at) content.push(make("p", role ? `You replied ${elapsed(ask.replied_at)}. The ask is still open.`
+        : `You replied in the conversation ${elapsed(ask.replied_at)}. The ask stays open until the agent acts.`, "note ask-replied"));
       const focused = body.contains(document.activeElement) && document.activeElement.className;
       const column = make("div", null, "ask-main"); column.append(...content.filter(Boolean));
       body.replaceChildren(column, margin);
@@ -669,7 +749,7 @@
   // True while the user is part-way through an answer, so a list refresh must not disturb it.
   const editing = () => pairingBusy || [...drafts.values()].some(state => state.busy) || Boolean(document.activeElement?.closest?.(".ask-detail"));
   // The same way to Ribbon Field serves messages about a selection (selection_messages.js).
-  window.StatusAsks = {appendRelatedLinks, createAskRow, editing, ribbonField: {connect, queueMessage, createPairingForm,
+  window.StatusAsks = {ownerOf, threadLink, updateOwnership, appendRelatedLinks, createAskRow, editing, ribbonField: {connect, queueMessage, createPairingForm,
     get state() { return LOCAL ? "local" : connection?.state || null; },
     get local() { return LOCAL || connection?.state === "local"; },
     get unreachable() { return connection?.state === "local" && connection.reachable === false; }}};
