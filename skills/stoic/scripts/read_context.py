@@ -123,6 +123,8 @@ def select_instructions(document, requested):
 def display_context(bundle):
     # The app embeds named JSON sections inside a string. Decode the envelope
     # before displaying it. Unknown formats and fields pass through intact.
+    # Stoic directives are retired; prompts live in Stoic notes instead.
+    bundle = {key: value for key, value in bundle.items() if key != "llm_directives"}
     context = bundle.get("context")
     if isinstance(context, str):
         match = re.fullmatch(

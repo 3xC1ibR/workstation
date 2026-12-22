@@ -63,7 +63,9 @@ class ContextReaderTests(unittest.TestCase):
             self.assertEqual(restored, rendered)
             self.assertNotIn(brief, displayed)
             expected_sections = {**sections, "long_term_memory": displayed}
-            self.assertEqual(result, {**bundle, "context": expected_sections})
+            retained = {k: v for k, v in bundle.items() if k != "llm_directives"}
+            self.assertNotIn("llm_directives", result)
+            self.assertEqual(result, {**retained, "context": expected_sections})
         future = {"context": "Another format", "long_term_memory": snapshot}
         self.assertEqual(json.loads(reader.display_context(future)), future)
 
