@@ -130,6 +130,26 @@ Never use recurring `agent-coord schedule` (`schedule_prompt`) polling loops to 
 - Wait on delegated app agents or specific turns with `agent-coord thread create` (which subscribes to initial turn completion automatically) or `agent-coord subscribe --session <id>` / `--turn <session>:<turn>` / `--job <job-id>`.
 - When an automatic or scheduled wake finds nothing worth interrupting the user for, run `agent-coord turn silent` before ending the turn.
 
+# Dispatching agents
+
+## Provider quota
+
+- Before dispatching, read `agent-coord thread provider-limits` and `agent-coord thread models`. Spread load across every paid pool with headroom instead of concentrating on Codex, Claude Max and Antigravity Gemini:
+  - Antigravity 3P Claude (`--client antigravity --model claude-opus-5-5-high` or `claude-sonnet-5-5-high`) has its own 5-hour and weekly allowance. It is the first choice for Opus and Sonnet implementers, design-hill-climb builders and critics, and verifiers when Claude Max and Antigravity Gemini need conserving.
+  - Muse (`--client muse --model muse-wonder-1.0` or `muse-wonder-full-1.0`): independent verifiers, blind critics, research and code tasks, and provider diversity.
+  - Kimi (`--client kimi`, `kimi-code/kimi-for-coding` (`K2.8 Preview`, efforts `low`, `high`, `max`) or `kimi-code/kimi-for-coding-highspeed`): a lower-tier plan with 5-hour and monthly windows and 1M context. `provider-limits` reports it as `unsupported`, so confirm it is signed in and pace it conservatively (blind critics, verifiers, scoped research and code tasks).
+  - Claude Max (`--client claude`), Codex (`--client codex`) and Antigravity Gemini (`--client antigravity --model gemini-4-*`): match effort and headroom to the task.
+- Codex is the cheapest cap to hit, because OpenAI sells resets and credits. Protect pools that cannot be reset (Antigravity Gemini, Claude non-Fable weekly, Muse) more strictly.
+- `~/.local/state/token-utilization/banked_resets.json` records the resets the user holds. Never let one expire unused: route suitable work to a provider whose resets are near expiry. Read quantities and dates from that file; do not copy them into memory.
+- The monthly $200 OpenAI and Anthropic API credits are not earmarked. Spend them on useful work before they expire.
+
+## Architecture and design proposals
+
+- **Separate problem framing from deep design.** A coordinating agent may clarify intent, verify targeted facts, weigh priority and attention cost, and state quick instincts labeled as an unvetted initial take. Never present a multi-component engineering or architecture proposal from partial reads as a vetted recommendation.
+- **Default to a fresh, quiet, unprimed design worker.** For a non-trivial architectural or multi-module, multi-provider or multi-repository design question, dispatch a fresh, quiet worker with a full context budget (loading the `deep-inquiry` and `bitter-lesson` skills, ideally on a different model or provider) to inspect full code paths and upstream behavior and return two or three distinct options, including the simplest viable path, before recommending or parking a specification.
+- **Zero-priming handoff.** Give the design worker only the user's raw problem statement, constraints and repository paths, never your own sketched architecture, so it cannot anchor on it.
+- **State inspection depth.** Any technical design or feasibility reply states its basis in one line (for example, surface read only and not architecture-vetted, versus grounded in a completed clean-slate report).
+
 # Edge models (2026-12-12)
 
 These small models are available on Walle. They postdate most agents' training data, so they are listed here. Use them for high-volume, narrow or latency-bound work instead of a frontier model; keep planning, writing to the user and multi-step engineering on frontier models.
