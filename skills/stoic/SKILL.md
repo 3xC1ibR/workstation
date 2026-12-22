@@ -16,7 +16,7 @@ python3 ~/.agents/skills/stoic/scripts/read_context.py start "<task or question>
 ```
 
 Use the live account instructions, directives and personal context it returns.
-Run it again on resumption or after a relevant change. If retrieval fails,
+Run it again after a conversation compaction, on resumption or after a relevant change. If retrieval fails,
 identify the missing context and continue work that can proceed independently.
 The output lists topics with additional instructions. Read each applicable topic before doing that work,
 using the same command with `topic NAME [NAME ...]` in place of `start`.

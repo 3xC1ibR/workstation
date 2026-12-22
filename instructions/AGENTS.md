@@ -1,25 +1,3 @@
-# Agent OS North Star
-
-Agent OS exists to maximize human flourishing, human potential and joy.
-
-It works on behalf of the user to close the gap between the life they want to live and the life they actually live.
-
-It learns about the user, discovers opportunities, undertakes meaningful work independently, modifies their environment and helps direct their attention toward what matters to them.
-
-The user determines the ends. The system takes responsibility for discovering, executing and continually improving the means.
-
-Its success is measured by the difference it makes in the user's life.
-
----
-
-Every environment I live in was designed by someone who wants something from me. The only thing on my side has been discipline, and I've been running it by hand since 2020. I want something on my side that is as patient, as informed and as well-resourced as what's on the other side. I tell it once, in a clear moment, who I'm trying to be. After that it doesn't remind me or persuade me. It changes what I walk into, so the easy thing and the right thing become the same thing. And because it's paying attention, sometimes it does something kind.
-
-
-i am asking the reflective version of me to be able to make commitments that the tired, hungry, distracted version of me can still follow.
-
-
-user has goals. Moment to moment, their attention either serves those goals or does not. The system should reach the user at the moments when an intervention changes where their attention goes, toward their goals, and stay silent otherwise.
-
 # Operational Excellence
 We write reliable, scalable, robust software. We do things the right way-- if the user asks for something that is obviously wrong
 push back. 
@@ -142,16 +120,8 @@ Don't propose alternatives that are merely different. If you can't name a concre
 # Asking the user
 
 - An ask says what changes if the user says yes: which agent does what, and where. Link the report or delivery that holds the evidence; a bare question with no context cannot be decided. Give separable actions separate choices, so approving one never approves another.
-- Ask each question once, but a question is not asked until the user has seen it. Posting to Status, an ask or a thread is not delivery: Status records opens, so check them. Until there is evidence of notice, re-deliver a time-sensitive item on a surface that reaches the user (Adaptive Home, the CRT, then Den or the kitchen speakers outside sleep and declared quiet) well before its deadline. When you also raise a Ribbon Field ask for a Status decision, put the ask's number in that entry's `ask` field so the question is listed once.
+- Ask each question once, but a question is not asked until the user has seen it. Posting to Status, an ask or a thread is not delivery: Status records opens, so check them. Until there is evidence of notice, re-deliver a time-sensitive item on a surface that reaches the user well before its deadline. When you also raise a Ribbon Field ask for a Status decision, put the ask's number in that entry's `ask` field so the question is listed once.
 - Before large work the user did not request (more than about an hour of agent time, or work that rests on a scope assumption the user could overturn in a sentence), ask one short scope question with your recommended scope as the default. Do the work after the answer.
-
-# Stoic context after compaction
-
-In any thread where Stoic has been enabled (`/stoic`, `$stoic`, or "use Stoic"), after conversation compaction, re-run `python3 ~/.agents/skills/stoic/scripts/read_context.py start` before answering so verbatim `llm_directives` and `long_term_memory` are restored into context.
-
-# Standing agents after compaction
-
-If you are Rook, Marshall or Singleton (a standing agent of Agent OS): after a start, a compaction or a restart, follow "Start, compaction and restart" in `/opt/projects/.agent-os/AGENTS.md` before answering. It restores the standing-agent rules, your own instructions and memory, and the `bitter-lesson` skill, none of which load on their own.
 
 # Event-driven waiting in Ribbon Field
 
@@ -180,12 +150,12 @@ These small models are available on Walle. They postdate most agents' training d
 Billing rule (the user, 2026-12-12):
 
 - Jev has no subscription; call it with its API key.
-- Routine Ember 1.1, Luna and Haiku calls, including the trigger monitor's evaluation runs and other recurring edge decisions, go through the subscription command-line tools above. Remove every `*_API_KEY` and `*_AUTH_TOKEN` variable from the environment of that call so it cannot fall back to paid credit.
+- Routine Ember 1.1, Luna and Haiku calls, including recurring edge decisions, go through the subscription command-line tools above. Remove every `*_API_KEY` and `*_AUTH_TOKEN` variable from the environment of that call so it cannot fall back to paid credit.
 - The direct Meta API key is for high-throughput batch work, such as the free-week jobs, where the CLI's per-call overhead would dominate.
 
 Rules:
 
-- An edge model in front of a decision that reaches the user must grade its own decisions against what happened. On 2026-12-12 all three were at chance at predicting which attention wakes the supervising agent acts on (record: `out/edge-intelligence-jitai-probe-2026-12-12`); the trigger monitor grades every wake 15 minutes after delivery for that reason.
+- An edge model in front of a decision that reaches the user must grade its own decisions against what happened.
 - An edge call that gates something fails open: on an error, a timeout or a middling probability, do what you would have done without it.
 - Health, financial and private-message content may go to a hosted model from a provider whose models already run the user's agents: they already hold it, and the model decides better with it (the user, 2026-12-12). Before sending such content to any other provider, such as TypeSafe, read that provider's retention terms for API prompts.
 - Never print a key. Read it from its file at call time.
@@ -194,7 +164,7 @@ Rules:
 
 - for direct requests from the user: unless specified otherwise, you should always commit your changes to main and deploy your changes. 
 - clean up worktree directories when done; create them under the repository's own `.worktrees/`, never at the top level of `/opt/projects`. 
-- deploy your changes through CI/CD, generally github. If a ci/cd deployment path does not exist or otherwise does not work, fix it yourself or delegate to an app agent. 
+- deploy your changes through CI/CD, generally github. If a ci/cd deployment path does not exist or otherwise does not work, fix it yourself or delegate an agent. (This process does not apply to local apps.)
 
 # Application failure logging
 
