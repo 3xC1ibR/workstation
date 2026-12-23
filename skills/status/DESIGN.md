@@ -247,8 +247,9 @@ margin column and the two-column Brief and All begin at 1184 px.
     the save line has its own line.
   - *Forms* replace the row inline on the quiet surface with the ink edge: a
     heading (Edit change, Propose a change, Add a change, Edit your change) with
-    the kind at the right, the value Now (and the agent's version once the user
-    has replaced it) above the fields, then Target, Proposed and Note for the
+    the kind at the right, Now and the agent's version as reference rows
+    above the fields (so the agent's proposal stays in view while the user
+    rewrites it), then Target, Proposed and Note for the
     agent as wrapping fields; a target takes no line breaks and Enter submits
     it. Editing a row focuses Proposed. One solid Done or Add beside a text
     Cancel, with "Use agent's version" as quiet text on the same line. Add stays

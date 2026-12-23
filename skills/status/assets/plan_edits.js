@@ -604,7 +604,8 @@
     // The field already holds the agent's proposal until the user changes it; only then is it repeated for reference.
     const referencePairs = [];
     if (row.current !== null) referencePairs.push(["Now", row.current]);
-    if ("proposed" in edit && row.proposed !== null) referencePairs.push(["Agent's version", row.proposed]);
+    // The agent's proposal stays in view as a reference while the person rewrites the Proposed field below it.
+    if (row.proposed !== null) referencePairs.push(["Agent's version", row.proposed]);
 
     const close = () => {
       drawPlan(plan);
