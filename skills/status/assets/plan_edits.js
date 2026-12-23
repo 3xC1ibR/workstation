@@ -36,7 +36,6 @@
       effect: textOf(row, ".plan-state-effect dd"),
     }));
     const owner = textOf(element, ":scope > .plan-counts .plan-owner");
-    const described = Boolean(owner) && (textOf(element, ":scope > .plan-summary") || "").toLowerCase().includes(owner.toLowerCase());
     // A plan that proposes one kind of change names it once, in its header, instead of on every row.
     const kinds = new Set(rows.map(row => row.action).filter(action => action !== "unchanged"));
     const kind = kinds.size === 1 ? [...kinds][0] : null;
@@ -51,7 +50,7 @@
     list.before(ledger);
     ledger.append(bar, list, footer);
     footer.append(status);
-    return {element, position, location: element.dataset.plan, owner, described, kind, ledger, bar, list, footer, status, rows};
+    return {element, position, location: element.dataset.plan, owner, kind, ledger, bar, list, footer, status, rows};
   });
   if (!plans.length) return;
 
@@ -78,7 +77,8 @@
   const newIdentifier = () => Math.random().toString(36).slice(2, 10);
   const plural = (count, singular, pluralWord = singular + "s") => `${count} ${count === 1 ? singular : pluralWord}`;
   // "By Marshall", "By this agent": an owner that opens with an article reads as a phrase, not a name.
-  const byline = owner => `By ${owner.replace(/^(This|The|An?) /, article => article.toLowerCase())}`;
+  // "By" is bound to the owner's first word with a no-break space, so a wrapped header never strands "By" at a line end.
+  const byline = owner => `By\u00a0${owner.replace(/^(This|The|An?) /, article => article.toLowerCase().replace(" ", "\u00a0"))}`;
 
   // The response buttons of this item that carry the edits, named as its response panel names them. The edits are
   // stored with that response whether or not a conversation is linked, so the names hold either way.
@@ -194,11 +194,11 @@
       unchanged && `${unchanged} unchanged`,
     ].filter(Boolean);
     // One run of text: it stays on one line where it fits and otherwise wraps word by word, separators kept at line ends.
-    // The owner stands at the right on wide screens. On phones it trails the run instead ("… · By Marshall"), and is left
-    // out when the plan's own description already names it, so the count keeps to one line.
+    // The owner stands at the right on wide screens. On phones it trails the run instead ("… · By Marshall"), on every plan,
+    // so who proposed a plan never depends on the width of the screen.
     const outcome = make("span", null, "plan-outcome");
     outcome.append(make("span", lead, "plan-tally"), ...detail.map(part => make("span", part, "plan-tally-detail")));
-    if (plan.owner && !plan.described) outcome.append(make("span", byline(plan.owner), "plan-by-inline"));
+    if (plan.owner) outcome.append(make("span", byline(plan.owner), "plan-by-inline"));
     plan.bar.replaceChildren(outcome);
     if (plan.owner) plan.bar.append(make("span", byline(plan.owner), "plan-by"));
   }

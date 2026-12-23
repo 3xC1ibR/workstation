@@ -199,8 +199,8 @@ margin column and the two-column Brief and All begin at 1184 px.
     · 1 note · 1 unchanged". It is one run of text that wraps word by word with
     each separator kept on the word before it. On desktop the shared owner
     stands at the right. Below 641 px the owner trails the same left-aligned run
-    ("4 additions · By Marshall") and is left out where the plan's own
-    description already names it, so the phone header keeps to one line.
+    on every plan ("4 additions · By Marshall"), never as a right-aligned
+    wrapped fragment, so who proposed a plan never depends on screen width.
   - *Row.* Two columns. The decision column (28 px desktop, 30 px phone) holds
     one native graphite checkbox (16 px, 18 px phone) centred on the title's
     first line with a 32 px (44 px phone) target, named "Include <target>".
@@ -563,8 +563,9 @@ Preferences opens from the review header. Active instructions are editable in pl
   effect labelled "Agent's estimate" (so it is never read as the verified effect
   of the edit), Your note, and the closed disclosure holding only the agent's
   original proposal; every row keeps that order. On phones the owner no longer
-  wraps to a right-aligned second line: it trails the count as running text, or
-  is left out where the plan's description names it.
+  wraps to a right-aligned second line: it trails the count as running text on
+  every plan (a final review found it left out on one plan and shown on the
+  next, so it is no longer omitted where the description names it).
 
 - 2026-12-23: **A change plan's header states its outcome; skipped rows have
   Details (reference-rethink, round 4).** Blind critics found "4 of 6 changes
