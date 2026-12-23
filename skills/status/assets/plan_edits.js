@@ -153,36 +153,49 @@
     }
   }
 
-  // The header states what the plan will do in words: how many changes the agent proposes (named by kind when there is
-  // one kind), how many are still included once the user has skipped any, what the user changed, and the shared owner.
+  // The header states the outcome in words. Untouched, it reads as the proposal: "7 removals", "6 proposed changes".
+  // Once the user skips, edits, notes or adds, it counts what will be carried, the user's added rows included ("5 changes
+  // included"), then what the user changed ("2 skipped · 1 edited · 1 added"). The owner every row shares is at its right.
   function drawBar(plan) {
     const edit = edits[plan.location] || {};
     const rowEdits = edit.rows || {};
     const added = (edit.added || []).length;
-    let proposed = 0, included = 0, unchanged = 0, edited = 0, notes = 0, oneKind = Boolean(plan.kind);
+    let proposed = 0, kept = 0, skipped = 0, unchanged = 0, edited = 0, notes = 0, oneKind = Boolean(plan.kind);
     for (const row of plan.rows) {
       const change = rowEdits[row.index] || {};
       const amended = "target" in change || "proposed" in change;
-      if (row.action === "unchanged" && !amended) unchanged += 1;
-      else {
+      if (row.action === "unchanged" && !amended) {
+        unchanged += 1;
+      } else {
         proposed += 1;
-        if (change.included !== false) included += 1;
+        if (change.included === false) skipped += 1;
+        else kept += 1;
         if (row.action === "unchanged") oneKind = false;     // the user proposed a change to a row the agent left alone
       }
       if (amended) edited += 1;
       else if (change.note) notes += 1;
     }
-    const noun = oneKind ? [KINDS[plan.kind].toLowerCase(), KIND_PLURALS[plan.kind]] : ["change", "changes"];
-    const lead = !proposed ? "No proposed changes"
-      : included < proposed ? `${included} of ${plural(proposed, ...noun)} included` : plural(proposed, ...noun);
+    const kindNoun = oneKind ? [KINDS[plan.kind].toLowerCase(), KIND_PLURALS[plan.kind]] : null;
+    const adjusted = skipped || edited || added || notes;
+    const included = kept + added;
+    let lead;
+    if (!adjusted) {
+      lead = !proposed ? "No proposed changes" : kindNoun ? plural(proposed, ...kindNoun) : plural(proposed, "proposed change");
+    } else {
+      const noun = kindNoun && !added ? kindNoun : ["change", "changes"];
+      lead = included ? `${plural(included, ...noun)} included` : `No ${noun[1]} included`;
+    }
     const detail = [
+      skipped && `${skipped} skipped`,
       edited && `${edited} edited`,
       added && `${added} added`,
       notes && plural(notes, "note"),
       unchanged && `${unchanged} unchanged`,
     ].filter(Boolean);
-    plan.bar.replaceChildren(make("span", lead, "plan-tally"));
-    if (detail.length) plan.bar.append(make("span", detail.join(" · "), "plan-tally-detail"));
+    // One run of text: it stays on one line where it fits and otherwise wraps word by word, separators kept at line ends.
+    const outcome = make("span", null, "plan-outcome");
+    outcome.append(make("span", lead, "plan-tally"), ...detail.map(part => make("span", part, "plan-tally-detail")));
+    plan.bar.replaceChildren(outcome);
     if (plan.owner) plan.bar.append(make("span", byline(plan.owner), "plan-by"));
   }
 
@@ -243,6 +256,8 @@
     element.dataset.action = row.action;
     element.dataset.included = String(included);
     element.dataset.edited = String(amended);
+    // Every row whose words the user changed, by an edit or a note, carries the ink edge.
+    element.dataset.touched = String(amended || Boolean(edit.note));
 
     // The decision sits in the left column: checked means the change goes ahead. Unchanged rows propose nothing to
     // include; a skip that an earlier page saved on one stays reversible.
@@ -279,16 +294,25 @@
 
     const header = make("div", null, "plan-target");
     const titleLine = make("div", null, "plan-title-line");
-    const title = make("strong", currentTarget);
-    const marks = [
-      amended && make("span", "Edited", "plan-mark plan-mark--edited"),
-      !included && make("span", "Skipped", "plan-mark plan-mark--skipped"),
-    ];
+    titleLine.append(make("strong", currentTarget));
+    if (targetEdited) titleLine.append(make("span", `Was ${row.target}`, "plan-was"));
+    // A skipped row ends the line under its title with Details, which opens its values in place and never changes
+    // whether the change is included.
+    const hidden = included ? [] : [...pairs, ...agentPairs.map(([label, value, kind]) => [`Agent's ${label.toLowerCase()}`, value, kind])];
+    let details = null, detailsToggle = null;
+    if (hidden.length) {
+      detailsToggle = make("button", "Details", "quiet plan-details-toggle");
+      details = make("div", null, "plan-details");
+      details.append(valueList(hidden));
+      disclosure(`${key}:details`, detailsToggle, details);
+    }
     header.append(titleLine, subline(
       (!plan.kind || row.action === "unchanged") && make("span", KINDS[row.action] || row.action, "plan-action"),
       row.scope !== null && make("span", row.scope, "plan-context"),
       row.owner !== null && make("span", row.owner, "plan-context"),
-      ...marks,
+      amended && make("span", "Edited", "plan-mark plan-mark--edited"),
+      !included && make("span", "Skipped", "plan-mark plan-mark--skipped"),
+      detailsToggle,
     ));
     if (connection.editable) {
       const strip = make("div", null, "plan-controls");
@@ -299,7 +323,6 @@
     const body = make("div", null, "plan-body");
     body.append(header);
     if (included) {
-      titleLine.append(title);
       if (pairs.length) body.append(valueList(pairs));
       if (agentPairs.length) {
         const agent = make("div", null, "plan-agent");
@@ -311,22 +334,10 @@
         body.append(agent);
       }
     } else {
-      // A skipped row is one compact line: its title opens the values in place without changing inclusion.
-      const hidden = [...pairs, ...agentPairs.map(([label, value, kind]) => [`Agent's ${label.toLowerCase()}`, value, kind])];
-      if (hidden.length) {
-        const toggle = make("button", null, "plan-title-toggle");
-        toggle.append(title);
-        const region = make("div", null, "plan-details");
-        region.append(valueList(hidden));
-        disclosure(`${key}:details`, toggle, region);
-        titleLine.append(toggle);
-        body.append(region);
-      } else {
-        titleLine.append(title);
-      }
+      if (details) body.append(details);
+      // The user's own note stays in view on a skipped row: it is what the agent will read.
       if (notePair) body.append(valueList([notePair]));
     }
-    if (targetEdited) titleLine.append(make("span", `Was ${row.target}`, "plan-was"));
 
     element.append(check, body);
     row.element.replaceWith(element);
@@ -337,6 +348,7 @@
     const element = make("li", null, "plan-row plan-row--yours");
     element.dataset.included = "true";
     element.dataset.edited = "true";
+    element.dataset.touched = "true";
     element.dataset.added = change.id;
 
     const header = make("div", null, "plan-target");

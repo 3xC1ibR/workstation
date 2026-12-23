@@ -411,11 +411,14 @@ button.primary:disabled { background: color-mix(in srgb, var(--action) var(--dis
 .plan-counts > li:not(:last-child, :has(+ .plan-by))::after { content: "·"; margin-inline-start: var(--space-2); color: var(--ink-tertiary); }
 
 .plan-ledger, .plan-diff:not([data-enhanced="true"]) > .plan-rows { margin-top: var(--space-3); background: var(--surface); border: var(--stroke) solid var(--rule); border-radius: var(--radius); overflow: hidden; }
-/* The header: the count in ink, what the user changed after it, and the owner every row shares at the right. */
+/* The header: the outcome in ink, what the user changed after it, and the owner every row shares at the right. The
+   outcome is one run of text: on one line where it fits, otherwise wrapping word by word with each separator kept on
+   the word before it, so a line never opens with a separator. */
 .plan-bar { display: flex; flex-wrap: wrap; align-items: baseline; gap: var(--text-gap) var(--space-2); padding: var(--space-2) var(--plan-row-inset); background: var(--surface-quiet); border-bottom: var(--stroke) solid var(--rule); font-size: var(--meta); line-height: var(--leading-18); font-variant-numeric: tabular-nums; }
 .plan-tally { color: var(--ink); font-weight: var(--weight-strong); }
+.plan-outcome { min-width: 0; }
 .plan-tally-detail { color: var(--ink-secondary); }
-.plan-tally + .plan-tally-detail::before { content: "·"; margin-inline-end: var(--space-2); color: var(--ink-tertiary); }
+.plan-outcome > :not(:last-child)::after { content: "\00a0· "; color: var(--ink-tertiary); font-weight: var(--weight-regular); }
 .plan-by { margin-inline-start: auto; color: var(--ink-tertiary); }
 
 .plan-rows > li { position: relative; padding: var(--plan-row-pad) var(--plan-row-inset); border-top: var(--stroke) solid var(--rule); background: var(--surface); }
@@ -463,27 +466,27 @@ button.plan-edit, button.plan-remove { min-height: var(--control-height); paddin
 
 /* The agent's version of an edited row: its proposal and the effect that describes it, together behind one control. */
 .plan-agent { margin-top: var(--space-1); }
-button.plan-agent-toggle, button.plan-title-toggle { display: inline-flex; align-items: center; gap: var(--space-1); border: 0; background: none; text-align: start; white-space: normal; }
+button.plan-agent-toggle, button.plan-details-toggle { display: inline-flex; align-items: center; gap: var(--space-1); border: 0; background: none; text-align: start; white-space: normal; }
 button.plan-agent-toggle { min-height: var(--control-height); margin-inline-start: calc(-1 * var(--space-2)); padding-inline: var(--space-2); color: var(--ink); font-size: var(--text-14); }
-:is(.plan-agent-toggle, .plan-title-toggle)[aria-expanded="true"] .control-chevron { transform: rotate(180deg); }
+:is(.plan-agent-toggle, .plan-details-toggle)[aria-expanded="true"] .control-chevron { transform: rotate(180deg); }
 .plan-agent-region { padding-bottom: var(--space-1); }
 .plan-agent-region .plan-states { margin-top: var(--space-1); }
 .plan-agent-region dd, .plan-details dd { color: var(--ink-secondary); font-weight: var(--weight-regular); }
 :is(.plan-agent-region, .plan-details)[hidden] { display: none; }
 
-/* Edited rows the user still includes and rows the user added carry the 3 px ink edge. */
-.plan-row[data-edited="true"][data-included="true"]::before,
-.plan-row--yours::before,
+/* Every row whose words the user changed (edited, noted or added) and every open form carries the 3 px ink edge, from
+   the row's top divider to its bottom divider. */
+.plan-row[data-touched="true"]::before,
 .plan-row[data-editing="true"]::before,
 .plan-row--form::before { content: ""; position: absolute; inset-block: 0; left: 0; width: var(--accent-edge); background: var(--ink); }
 
-/* A skipped row is one compact line on the quiet surface; its title opens the values in place. */
+/* A skipped row is its plain title and one line on the quiet surface. Details ends that line and opens the values in
+   place; it never changes whether the change is included. */
 .plan-row[data-included="false"] { background: var(--surface-quiet); padding-block: var(--space-2); }
 .plan-row[data-included="false"] .plan-target strong { color: var(--ink-secondary); font-weight: var(--weight-medium); }
-button.plan-title-toggle { position: relative; z-index: var(--layer-row-action); min-height: var(--control-height); margin-block: calc((var(--plan-title-leading) - var(--control-height)) / 2); margin-inline-start: calc(-1 * var(--space-1)); padding-inline: var(--space-1); font-size: inherit; font-weight: inherit; }
-button.plan-title-toggle:hover { background: none; }
-button.plan-title-toggle:hover strong { color: var(--ink); }
-.plan-title-toggle .control-chevron { color: var(--ink-secondary); }
+button.plan-details-toggle { min-height: var(--control-height); margin-block: calc((var(--leading-18) - var(--control-height)) / 2); margin-inline-start: calc(-1 * var(--space-1)); padding-inline: var(--space-1); color: var(--ink); font-size: var(--meta); font-weight: var(--weight-medium); vertical-align: baseline; }
+button.plan-details-toggle:hover { background: none; text-decoration: underline; }
+.plan-details { padding-bottom: var(--space-1); }
 
 /* An unchanged row is reference: quiet surface, smaller title, no checkbox. */
 .plan-row[data-action="unchanged"][data-edited="false"][data-included="true"] { background: var(--surface-quiet); padding-block: var(--space-2); }
@@ -536,7 +539,8 @@ body:has(.plan-form) personal-app-feedback { display: none; }
   .plan-target strong { font-size: var(--table); }
   .plan-target { grid-template-areas: "title controls" "subline subline"; }
   button.plan-edit, button.plan-remove { min-width: var(--touch-height); justify-content: center; }
-  .plan-include, button.plan-edit, button.plan-remove, button.plan-add, .plan-save-status button, .plan-form-buttons button, button.plan-agent-toggle, button.plan-title-toggle { min-height: var(--touch-height); }
+  .plan-include, button.plan-edit, button.plan-remove, button.plan-add, .plan-save-status button, .plan-form-buttons button, button.plan-agent-toggle, button.plan-details-toggle { min-height: var(--touch-height); }
+  button.plan-details-toggle { margin-block: calc((var(--leading-18) - var(--touch-height)) / 2); margin-inline-start: calc(-1 * var(--space-2)); padding-inline: var(--space-2); }
   button.plan-agent-toggle { margin-block: calc((var(--leading-20) - var(--touch-height)) / 2); }
   .plan-agent { margin-top: var(--space-2); }
   .plan-save-status { flex-basis: 100%; margin-inline-start: 0; }

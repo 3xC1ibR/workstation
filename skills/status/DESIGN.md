@@ -184,15 +184,22 @@ margin column and the two-column Brief and All begin at 1184 px.
   - *Words, not symbols.* A kind of change is a plain noun in 13 px secondary
     ink at medium weight (Addition, Update, Replacement, Removal, No change), so
     it reads as a fact, never as a command, and never shares a word with a
-    control. Counts use the same nouns, in a plan drawn without the editor and
-    in cards and the triage sheet ("Change plan · 3 additions · 1 update"). A
-    plan that proposes one kind names it once, in its header ("7 removals"), and
-    its rows do not repeat it. An owner shared by every row of a plan of two or
-    more rows is stated once at the header's right ("By Marshall", "By this
-    agent").
-  - *Header.* The count of the agent's proposals in ink at 600 ("6 changes");
-    once the user skips any, "4 of 6 changes included". After it, in secondary
-    ink, what the user changed: "1 edited · 1 added · 1 note · 1 unchanged".
+    control. Counts use the same nouns and the same singular and plural forms in
+    the editor header, in a plan drawn without the editor, and in cards and the
+    triage sheet ("Change plan · 3 additions · 1 update"). A plan that proposes
+    one kind names it once, in its header ("7 removals"), and its rows do not
+    repeat it; in a mixed plan every row names its kind. An owner shared by
+    every row of a plan of two or more rows is stated once at the header's right
+    ("By Marshall", "By this agent").
+  - *Header.* The outcome in ink at 600. An untouched plan reads as its
+    proposal: "7 removals" for one kind, otherwise "6 proposed changes". Once
+    the user skips, edits, notes or adds, it counts what will be carried out,
+    rows the user added included ("5 changes included", "6 removals included"),
+    then in secondary ink what the user changed: "2 skipped · 1 edited · 1 added
+    · 1 note · 1 unchanged". It is one run of text, on one line wherever it
+    fits, phones included; when it must wrap it wraps word by word with each
+    separator kept on the word before it, and the owner moves to the next line
+    at the right.
   - *Row.* Two columns. The decision column (28 px desktop, 30 px phone) holds
     one native graphite checkbox (16 px, 18 px phone) centred on the title's
     first line with a 32 px (44 px phone) target, named "Include <target>".
@@ -211,14 +218,21 @@ margin column and the two-column Brief and All begin at 1184 px.
     64 px column and every value shares one edge; on phones each label stands
     above its value so values use the body's full width. Two states never stand
     side by side.
-  - *Edited row.* The 3 px ink edge. "Your edit" takes Proposed's place; the
-    agent's proposal and the effect that describes it stay together, readable
-    and unstruck, behind one "Agent's version" disclosure, so the row never
-    states an effect for a version it no longer proposes.
-  - *Skipped row.* One compact line on the quiet surface: the empty checkbox,
-    the title in secondary ink (not struck), its description ending in Skipped.
-    The title is the disclosure (chevron, `aria-expanded`) that opens the values
-    in place without changing inclusion. A note the user wrote stays visible.
+  - *Touched rows.* Every row the user changed carries a 3 px ink edge: an
+    edited row, a row with only a note, a row the user added, and every open
+    form. The edge stays inside the row, from its top divider to its bottom
+    divider.
+  - *Edited row.* "Your edit" takes Proposed's place; the agent's proposal and
+    the effect that describes it stay together, readable and unstruck, behind
+    one "Agent's version" disclosure, so the row never states an effect for a
+    version it no longer proposes.
+  - *Skipped row.* Two lines on the quiet surface: the empty checkbox and the
+    title in secondary ink (plain text, not struck), then the description line,
+    which ends "Skipped · Details" (after the kind, where the plan shows kinds
+    on rows) with the shared chevron after Details. Details (`aria-expanded`)
+    opens the values in place and never changes inclusion; on phones it has its
+    own 44 px target, clear of the checkbox's. A note the user wrote stays
+    visible.
   - *Unchanged rows* are reference: quiet surface, 15 px secondary title, No
     change, Edit alone. Rows the user added stand before them with the ink edge
     and no checkbox.
@@ -537,6 +551,17 @@ work already available for attention.
 Preferences opens from the review header. Active instructions are editable in place. Proposed instructions show the applicable scope and condition, with supporting evidence and counterevidence in one disclosure. Accepting a proposal preserves its evidence. Wide screens place the active list beside proposals. Phones read active instructions first.
 
 ## Decision record
+
+- 2026-12-23: **A change plan's header states its outcome; skipped rows have
+  Details (reference-rethink, round 4).** Blind critics found "4 of 6 changes
+  included" did not add up to the rows on screen once the user had added one,
+  and a skipped row whose title was also its disclosure. Three changes only: the
+  header counts what will be carried out, added rows included ("5 changes
+  included · 2 skipped · 1 edited · 1 added"), as one run of text that stays on
+  one line where it fits; a skipped row's title is plain text and its
+  description line ends "Skipped · Details"; and every row the user changed, a
+  note-only row included, carries the ink edge inside the row. Everything else
+  in the entry below stands.
 
 - 2026-12-23: **Change plans read as a checklist in words (reference-rethink).**
   The user found plan diffs incredibly hard to parse. Blind critics named the
