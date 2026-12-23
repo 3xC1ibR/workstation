@@ -73,6 +73,45 @@ class FakeClient(cli.TaskClient):
         return [call for call in self.calls if call[0] != "GET"]
 
 
+USER = {"state": "confirmed", "responsibility": "user"}
+AGENT = {"state": "confirmed", "responsibility": "agent"}
+
+
+class UserSliceTest(unittest.TestCase):
+    def rows(self):
+        return [
+            task("a" * 32, "Today todo", agreement=USER, metadata={"personal_date": "2026-12-09"}),
+            task("b" * 32, "Past todo", agreement=USER, metadata={"personal_date": "2026-12-01"}),
+            task("c" * 32, "Dated obligation", agreement=USER, due_date="2026-12-15T16:00:00Z"),
+            task("d" * 32, "Undated someday", agreement=USER),
+            task("e" * 32, "Role held", agreement=USER, assignee_role="Pet Care", due_date="2026-12-10T16:00:00Z"),
+            task("f" * 32, "Agent work", agreement=AGENT, due_date="2026-12-10T16:00:00Z"),
+        ]
+
+    def test_slice_selects_and_orders_user_dated_work(self):
+        code, out, _ = run(FakeClient(self.rows()), "inbox", "--user")
+        self.assertEqual(code, 0)
+        ids = [line.split()[0] for line in out.splitlines()[1:]]
+        self.assertEqual(ids, ["b" * 32, "a" * 32, "c" * 32])
+        self.assertIn("2026-12-01", out)
+        for excluded in ("Role held", "Agent work", "Undated"):
+            self.assertNotIn(excluded, out)
+
+    def test_slice_caps_and_reports_truncation(self):
+        code, out, _ = run(FakeClient(self.rows()), "inbox", "--user", "--limit", "2")
+        self.assertEqual(len(out.splitlines()), 4)
+        self.assertIn("1 more not shown", out)
+        code, out, _ = run(FakeClient(self.rows()), "inbox", "--user", "--format", "json")
+        data = json.loads(out)
+        self.assertEqual(data["truncated"], 0)
+        self.assertEqual(data["tasks"][1]["personal_date"], "2026-12-09")
+
+    def test_all_open_shows_today_date(self):
+        _, out, _ = run(FakeClient(self.rows()), "inbox", "--all-open")
+        line = next(l for l in out.splitlines() if "Past todo" in l)
+        self.assertIn("2026-12-01", line)
+
+
 def run(client, *argv):
     out, err = io.StringIO(), io.StringIO()
     with patch.object(cli, "now_utc", return_value=NOW), redirect_stdout(out), redirect_stderr(err):

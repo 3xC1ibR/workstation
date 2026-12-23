@@ -53,9 +53,14 @@ Stoic tasks are the shared agenda. `agreement.responsibility` says who is respon
 tasks="$HOME/.agents/skills/stoic/scripts/tasks.py"
 python3 "$tasks" park "Renew passport" --who agent --role Adjutant --remind 21:30 --source URL
 python3 "$tasks" inbox                    # agent agenda; --role R, --unassigned, --all-open, --format json
+python3 "$tasks" inbox --user [--limit N] # the user's own dated tasks: Today to-dos and dated obligations
 python3 "$tasks" touch TASK_ID --hold "Not urgent until Friday"
 python3 "$tasks" touch TASK_ID --punt "User deferred to tomorrow" --remind 2026-12-10T09:00
 ```
+
+`inbox --user` lists tasks the user holds (no agent role) that have a `due_date` or a Today
+`metadata.personal_date`, soonest first, capped at `--limit` (default 25) with a truncation line.
+It omits undated Someday items and all agent-held or role-assigned work.
 
 `park` adds a mention to an open task with the same title (typos and word order aside) instead
 of duplicating it; a distinct name, number or date creates a new task, and near-duplicates are

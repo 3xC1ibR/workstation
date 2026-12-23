@@ -404,8 +404,41 @@ def touch(client, args, now=None):
     return receipt("+".join(actions), updated)
 
 
-def agenda_key(task, now):
+def personal_moment(task):
+    """The Today to-do date (midnight UTC), or None; Today to-dos have no due_date."""
+    value = (task.get("metadata") or {}).get("personal_date")
+    return parse_moment(value[:10]) if value else None
+
+
+def effective_moment(task):
+    return parse_moment(task.get("due_date")) or personal_moment(task)
+
+
+def date_flag(task, now):
+    """OVERDUE, TODAY (a Today to-do for the current local date) or due, else -."""
     due = parse_moment(task.get("due_date"))
+    personal = personal_moment(task)
+    if due:
+        return "OVERDUE" if due <= now else "due"
+    if personal:
+        today = now.astimezone().date()
+        if personal.date() == today:
+            return "TODAY"
+        return "OVERDUE" if personal.date() < today else "due"
+    return "-"
+
+
+def is_user_slice(task):
+    """The user's own active work: user-held, no agent role, with a date."""
+    return (
+        (task.get("agreement") or {}).get("responsibility") == "user"
+        and not task.get("assignee_role")
+        and effective_moment(task) is not None
+    )
+
+
+def agenda_key(task, now):
+    due = effective_moment(task)
     c = counts(task)
     bucket = 0 if due and due <= now else 1 if due else 2
     return (
@@ -421,7 +454,11 @@ def agenda_key(task, now):
 
 def inbox(client, args, now=None):
     now = now or now_utc()
-    if args.role:
+    truncated = 0
+    if args.user:
+        rows = [t for t in client.tasks(open="true") if is_user_slice(t)]
+        scope = "user"
+    elif args.role:
         rows = client.tasks(open="true", assignee_role=args.role)
         scope = "role " + args.role
     elif args.unassigned:
@@ -439,15 +476,20 @@ def inbox(client, args, now=None):
             ]
             scope = "agent agenda"
     rows.sort(key=lambda task: agenda_key(task, now))
+    if args.user:
+        truncated = max(0, len(rows) - args.limit)
+        rows = rows[: args.limit]
     if args.format == "json":
         return {
             "scope": scope,
             "at": iso(now),
+            "truncated": truncated,
             "tasks": [
                 {
                     **receipt("listed", t),
                     "responsibility": (t.get("agreement") or {}).get("responsibility"),
                     "last_reviewed_at": (t.get("metadata") or {}).get("last_reviewed_at"),
+                    "personal_date": (t.get("metadata") or {}).get("personal_date"),
                     "overdue": agenda_key(t, now)[0] == 0,
                 }
                 for t in rows
@@ -456,7 +498,9 @@ def inbox(client, args, now=None):
     lines = [f"{len(rows)} tasks ({scope}) at {iso(now)}; id flag due m/p/h role | title"]
     for t in rows:
         due = parse_moment(t.get("due_date"))
-        flag = "OVERDUE" if due and due <= now else "due" if due else "-"
+        personal = personal_moment(t)
+        flag = date_flag(t, now)
+        shown = iso(due)[:16] if due else personal.date().isoformat() if personal else "-"
         c = counts(t)
         reminder = (
             f" r={t['reminder_time']}:{t.get('reminder_target', 'user')}"
@@ -464,10 +508,12 @@ def inbox(client, args, now=None):
             else ""
         )
         lines.append(
-            f"{t['id']} {flag} {iso(due)[:16] if due else '-'} "
+            f"{t['id']} {flag} {shown} "
             f"{c['mentions']}/{c['punts']}/{c['held']} {t.get('assignee_role') or '-'}"
             f"{reminder} | {t['title'][:100]}"
         )
+    if truncated:
+        lines.append(f"... {truncated} more not shown (truncated at --limit {args.limit})")
     return "\n".join(lines)
 
 
@@ -493,6 +539,12 @@ def parser():
     scope.add_argument("--role")
     scope.add_argument("--unassigned", action="store_true")
     scope.add_argument("--all-open", action="store_true")
+    scope.add_argument(
+        "--user",
+        action="store_true",
+        help="The user's own dated tasks (Today to-dos and dated obligations), no role-held work",
+    )
+    i.add_argument("--limit", type=int, default=25, help="Cap for --user (default 25)")
     i.add_argument("--format", choices=["compact", "json"], default="compact")
 
     t = commands.add_parser("touch", help="Record a decision on one task in one update")
