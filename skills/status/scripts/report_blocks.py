@@ -58,6 +58,11 @@ BLOCKS = {
 METRIC_NUMBERS = {"current", "target", "better", "series"}
 TOP_LEVEL = set(BLOCKS) | {"state", "timeline_window", "plan_diffs"}
 PLAN_SYMBOLS = {"add": "+", "modify": "~", "replace": "−/+", "remove": "−", "unchanged": "="}
+# What each action is called on the page, in the singular and as a count: plain nouns, so a kind of change never
+# reads as a command and never shares a word with a control.
+PLAN_KINDS = {"add": ("Addition", "addition", "additions"), "modify": ("Update", "update", "updates"),
+              "replace": ("Replacement", "replacement", "replacements"), "remove": ("Removal", "removal", "removals"),
+              "unchanged": ("No change", "unchanged", "unchanged")}
 
 
 def plan_blocks(record, prefix=""):
@@ -78,38 +83,54 @@ def document_plans(document):
 
 
 def plan_counts(plans, *, include_zero=False):
+    """Non-zero counts in words, in action order: "3 additions", "1 update", "1 unchanged"."""
     counts = Counter(change["action"] for plan in plans for change in plan["changes"])
-    return [f"{symbol}{counts[action]} {action}" for action, symbol in PLAN_SYMBOLS.items()
-            if counts[action] or (include_zero and action != "unchanged")]
+    return [f"{counts[action]} {PLAN_KINDS[action][1] if counts[action] == 1 else PLAN_KINDS[action][2]}"
+            for action in PLAN_SYMBOLS if counts[action] or (include_zero and action != "unchanged")]
+
+
+def shared_owner(plan):
+    """The owner every row names, when a plan of two or more rows has one, so it is stated once."""
+    owners = {change.get("owner") for change in plan["changes"]}
+    return owners.pop() if len(plan["changes"]) > 1 and len(owners) == 1 and None not in owners else None
 
 
 def render_plan_diffs(record, *, nested=False, prefix=""):
-    """Plans as plain HTML. `data-plan` and `data-row` name each plan and row, so the served page can attach editing."""
+    """Plans as plain HTML. `data-plan` and `data-row` name each plan and row, so the served page can attach editing.
+
+    Each row is its target, one line naming the kind of change and where it applies, then labelled values (Now,
+    Proposed, Effect) in one definition list. An owner shared by every row is stated once, in the counts line."""
     blocks = []
     for location, plan in plan_blocks(record, prefix):
         title = plan.get("title") or ("" if nested else "Change plan")
         level = "h3" if nested else "h2"
         heading = f'<{level}>{escape(title)}</{level}>' if title else ""
         summary = f'<p class="plan-summary">{escape(plan["summary"])}</p>' if "summary" in plan else ""
-        counts = plan_counts([plan])
-        bar = "".join(f"<li>{count}</li>" for count in counts)
+        owner = shared_owner(plan)
+        kinds = {change["action"] for change in plan["changes"]} - {"unchanged"}
+        counts = [f"<li>{count}</li>" for count in plan_counts([plan])]
+        if owner:
+            article = re.match(r"(This|The|An?) ", owner)
+            phrase = article.group(0).lower() + owner[article.end():] if article else owner
+            counts.append(f'<li class="plan-by">By <span class="plan-owner">{escape(phrase)}</span></li>')
         rows = []
         for index, change in enumerate(plan["changes"]):
             action = change["action"]
-            context = " · ".join(escape(change[key]) for key in ("scope", "owner") if key in change)
-            meta = f'<span class="plan-context">{context}</span>' if context else ""
-            states = "".join(f'<div><dt>{key.title()}</dt><dd>{escape(change[key])}</dd></div>'
-                             for key in ("current", "proposed") if key in change)
+            context = "".join(f'<span class="plan-{key}">{escape(change[key])}</span>' for key in ("scope", "owner")
+                              if key in change and not (key == "owner" and owner))
+            states = "".join(f'<div class="plan-state-{name}"><dt>{label}</dt><dd>{escape(change[key])}</dd></div>'
+                             for key, name, label in (("current", "current", "Now"), ("proposed", "proposed", "Proposed"),
+                                                      ("effect", "effect", "Effect")) if key in change)
             details = f'<dl class="plan-states">{states}</dl>' if states else ""
-            effect = (f'<p class="plan-effect"><span class="plan-effect-label">Effect</span> '
-                      f'<span class="plan-effect-text">{escape(change["effect"])}</span></p>'
-                      if "effect" in change else "")
+            # A plan of one kind names it in its counts line; its rows do not repeat it.
+            kind = (f'<span class="plan-action">{PLAN_KINDS[action][0]}</span>'
+                    if len(kinds) > 1 or action == "unchanged" else "")
             rows.append(f'<li data-row="{index}" data-action="{action}"><div class="plan-target">'
                         f'<div class="plan-title-line"><strong>{escape(change["target"])}</strong></div>'
-                        f'<div class="plan-subline"><span class="plan-action"><span class="plan-action-symbol" aria-hidden="true">'
-                        f'{PLAN_SYMBOLS[action]}</span> {action.title()}</span>{meta}</div></div>{details}{effect}</li>')
+                        f'<div class="plan-subline">{kind}{context}</div>'
+                        f'</div>{details}</li>')
         blocks.append(f'<div class="plan-diff" data-plan="{escape(location)}">{heading}{summary}<ul class="plan-counts" aria-label="Change counts">'
-                      f'{bar}</ul><ul class="plan-rows">{"".join(rows)}</ul></div>')
+                      f'{"".join(counts)}</ul><ul class="plan-rows">{"".join(rows)}</ul></div>')
     return "".join(blocks)
 
 

@@ -34,12 +34,12 @@ class PlanDiffTests(unittest.TestCase):
         report = {**REPORT, "plan_diffs": [plan]}
         validate_report(report)
         markup = render_plan_diffs(report)
-        for count in ["+1 add", "~1 modify", "−/+1 replace", "−1 remove", "=1 unchanged"]:
+        for count in ["1 addition", "1 update", "1 replacement", "1 removal", "1 unchanged"]:
             self.assertEqual(markup.count(count), 1)
         self.assertEqual(sorted(ROWS, key=lambda row: markup.index(row["target"])), ROWS)
         for value in (plan["title"], plan["summary"], "Operations", "Night shift", ROWS[2]["effect"]):
             self.assertIn(value, markup)
-        self.assertEqual(markup.count("<dt>Current</dt>"), 3)
+        self.assertEqual(markup.count("<dt>Now</dt>"), 3)
         self.assertEqual(markup.count("<dt>Proposed</dt>"), 3)
         self.assertIn(markup, render(report))
 
@@ -52,9 +52,9 @@ class PlanDiffTests(unittest.TestCase):
         self.assertEqual(markup.count('class="plan-diff"'), 4)
         disclosed = markup.split("<details><summary>Optional detail</summary>", 1)[1].split("</details>", 1)[0]
         self.assertEqual(disclosed.count('class="plan-diff"'), 2)
-        self.assertNotIn("=0 unchanged", markup)
+        self.assertNotIn("0 unchanged", markup)
         summary = card(draft_report(report), "operation")
-        self.assertIn("Change plan · +3 add · ~1 modify", summary)
+        self.assertIn("Change plan · 3 additions · 1 update", summary)
         self.assertNotIn(ROWS[0]["proposed"], summary)
 
     def test_delivery_page_and_card_accept_both_forms(self):
@@ -70,7 +70,7 @@ class PlanDiffTests(unittest.TestCase):
                 self.assertIn(render_plan_diffs(document), markup)
                 self.assertLess(markup.index('class="plan-diff"'), markup.index('id="delivery-decision"'))
                 count = 1 if field == "plan_diff" else 2
-                self.assertIn(f"Change plan · −/+{count} replace", card(record, "delivery"))
+                self.assertIn(f"Change plan · {count} replacement" + ("s" if count > 1 else ""), card(record, "delivery"))
 
     def test_documents_without_plans_need_no_migration(self):
         for item, kind in ((draft_report(REPORT), "operation"), (draft_delivery(DELIVERY), "delivery")):

@@ -400,119 +400,123 @@ button.primary:disabled { background: color-mix(in srgb, var(--action) var(--dis
 .response-status .status-detail { color: var(--ink-tertiary); font-size: var(--meta); }
 .response-choice { overflow-wrap: anywhere; }
 
-/* Operational change plans: a hairline-framed ledger comparing current and proposed states across targets. */
+/* Operational change plans: a framed checklist of changes. A row is its target, one quiet line naming the kind of change
+   and where it applies, then labelled values (Now, Proposed, Effect) on one value edge. The checkbox in the left column
+   decides whether the change goes ahead; the controls are the only ink words at the right. */
 .plan-diff { max-width: var(--measure); margin-block: var(--space-5); overflow-wrap: anywhere; }
 .plan-diff h2, .plan-diff h3 { font-weight: var(--display-weight); }
 .plan-summary { margin-top: var(--space-1); color: var(--ink-secondary); font-size: var(--table); line-height: var(--leading-22); }
 .plan-counts, .plan-rows { list-style: none; padding: 0; margin: 0; }
-.plan-counts { display: flex; flex-wrap: wrap; gap: var(--space-1) var(--space-4); padding-block: var(--space-2); color: var(--ink-secondary); font-size: var(--meta); font-variant-numeric: tabular-nums; }
+.plan-counts { display: flex; flex-wrap: wrap; gap: var(--space-1) var(--space-2); padding-block: var(--space-2); color: var(--ink-secondary); font-size: var(--meta); font-variant-numeric: tabular-nums; }
+.plan-counts > li:not(:last-child, :has(+ .plan-by))::after { content: "·"; margin-inline-start: var(--space-2); color: var(--ink-tertiary); }
 
 .plan-ledger, .plan-diff:not([data-enhanced="true"]) > .plan-rows { margin-top: var(--space-3); background: var(--surface); border: var(--stroke) solid var(--rule); border-radius: var(--radius); overflow: hidden; }
-.plan-bar { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: var(--space-1) var(--space-3); padding: var(--space-2) var(--plan-row-inset); background: var(--surface-quiet); border-bottom: var(--stroke) solid var(--rule); font-size: var(--meta); line-height: var(--leading-18); font-variant-numeric: tabular-nums; }
-.plan-tally-primary { color: var(--ink); font-weight: var(--weight-strong); }
-.plan-tally-detail, .plan-tally-quiet { color: var(--ink-secondary); }
+/* The header: the count in ink, what the user changed after it, and the owner every row shares at the right. */
+.plan-bar { display: flex; flex-wrap: wrap; align-items: baseline; gap: var(--text-gap) var(--space-2); padding: var(--space-2) var(--plan-row-inset); background: var(--surface-quiet); border-bottom: var(--stroke) solid var(--rule); font-size: var(--meta); line-height: var(--leading-18); font-variant-numeric: tabular-nums; }
+.plan-tally { color: var(--ink); font-weight: var(--weight-strong); }
+.plan-tally-detail { color: var(--ink-secondary); }
+.plan-tally + .plan-tally-detail::before { content: "·"; margin-inline-end: var(--space-2); color: var(--ink-tertiary); }
+.plan-by { margin-inline-start: auto; color: var(--ink-tertiary); }
 
-.plan-rows > li { position: relative; padding: var(--space-3) var(--plan-row-inset); border-top: var(--stroke) solid var(--rule); background: var(--surface); }
+.plan-rows > li { position: relative; padding: var(--plan-row-pad) var(--plan-row-inset); border-top: var(--stroke) solid var(--rule); background: var(--surface); }
 .plan-rows > li:first-child { border-top: 0; }
+/* The editable row: the decision column, then the body. Every text in the body starts on one edge. */
+.plan-ledger--editable .plan-row:not([data-editing="true"]) { display: grid; grid-template-columns: var(--plan-gutter) minmax(0, 1fr); }
+.plan-ledger:not(.plan-ledger--editable) .plan-check { display: none; }
+.plan-body { min-width: 0; }
 
-/* Row header: stable two-column grid with target + action/provenance on the left and pinned controls at top-right. */
-.plan-target { display: grid; grid-template-columns: minmax(0, 1fr) auto; grid-template-areas: "title controls" "subline controls"; column-gap: var(--space-3); align-items: start; }
-.plan-title-line { grid-area: title; min-width: 0; display: flex; flex-wrap: wrap; align-items: baseline; gap: var(--text-gap) var(--space-2); }
-.plan-target strong { font-size: var(--reading); line-height: var(--leading-22); font-weight: var(--weight-strong); color: var(--ink); }
-.plan-was { font-size: var(--meta); line-height: var(--leading-18); font-weight: var(--weight-regular); color: var(--ink-tertiary); }
-/* The metadata line: separators trail the item before them, so a wrapped line never begins with one. */
-.plan-subline { grid-area: subline; min-width: 0; display: flex; flex-wrap: wrap; align-items: baseline; gap: var(--space-1) var(--space-2); margin-top: var(--space-1); }
-.plan-subline > :not(:last-child)::after { content: "·"; margin-inline-start: var(--space-2); color: var(--ink-tertiary); font-weight: var(--weight-regular); }
-/* The action word: neutral ink at 600 after its symbol in a fixed-width slot. No fill and no frame. */
-.plan-action { display: inline-flex; align-items: baseline; color: var(--ink); font-size: var(--meta); line-height: var(--leading-18); font-weight: var(--weight-strong); white-space: nowrap; }
-.plan-action-symbol { display: inline-block; width: var(--plan-symbol-width); }
-.plan-context { font-size: var(--meta); line-height: var(--leading-18); color: var(--ink-tertiary); }
-.plan-mark { font-size: var(--meta); line-height: var(--leading-18); font-weight: var(--weight-strong); white-space: nowrap; }
-.plan-mark--edited { color: var(--attention); }
-.plan-mark--yours { color: var(--ink-secondary); font-weight: var(--weight-medium); }
-.plan-mark--skipped { color: var(--ink-tertiary); font-weight: var(--weight-medium); }
-
-/* Pinned row controls: one Include checkbox, labelled Skipped when cleared and framed the same way, beside Edit. */
-.plan-controls { grid-area: controls; display: flex; align-items: center; gap: var(--space-1); margin-block: calc(-1 * var(--space-1)); margin-inline-end: calc(-1 * var(--space-2)); }
-.plan-include { display: inline-flex; align-items: center; gap: var(--gap-6); min-height: var(--control-height); padding-inline: var(--space-2); border: var(--stroke) solid transparent; border-radius: var(--radius-control); color: var(--ink-secondary); font-size: var(--meta); font-weight: var(--weight-medium); white-space: nowrap; cursor: pointer; user-select: none; transition: background var(--quick), border-color var(--quick), color var(--quick); }
-.plan-include:hover { background: var(--surface-quiet); color: var(--ink); }
+/* The checkbox, centred on the title's first line, with a touch target wider than the column it marks. */
+.plan-include { display: flex; align-items: center; justify-content: center; width: var(--control-height); height: var(--control-height); margin-block-start: calc((var(--plan-title-leading) - var(--control-height)) / 2); margin-inline-start: calc((var(--plan-check-size) - var(--control-height)) / 2); border-radius: var(--radius-control); cursor: pointer; transition: background var(--quick); }
+.plan-include:hover { background: var(--surface-quiet); }
 .plan-include:has(input:focus-visible) { outline: var(--focus) solid var(--accent); outline-offset: calc(-1 * var(--focus)); }
 .plan-include input { width: var(--plan-check-size); height: var(--plan-check-size); min-height: 0; margin: 0; padding: 0; flex-shrink: 0; accent-color: var(--action); cursor: pointer; }
 .plan-include input:focus-visible { outline: none; }
-.plan-edit, .plan-remove { min-height: var(--control-height); padding-inline: var(--space-2); font-size: var(--meta); }
 
-/* Before/after comparison: side-by-side with a hairline divider when comparing two states on desktop; hanging-label rows for single states and phones. */
-.plan-states { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: var(--space-2) var(--space-4); margin-top: var(--space-3); }
-.plan-states > div, .plan-effect > span, .plan-note > span, .plan-form-reference > div, .plan-field { min-width: 0; }
-.plan-states > div + div { padding-inline-start: var(--space-4); border-inline-start: var(--stroke) solid var(--rule); }
-.plan-states dt { font-size: var(--meta); line-height: var(--leading-18); color: var(--ink-tertiary); }
-.plan-states dd { margin-top: var(--text-gap); font-size: var(--table); line-height: var(--leading-22); color: var(--ink); font-weight: var(--weight-medium); }
-.plan-state-current dd { color: var(--ink-secondary); font-weight: var(--weight-regular); }
-.plan-row[data-edited="true"] .plan-state-proposed dt { color: var(--ink-secondary); font-weight: var(--weight-strong); }
-.plan-original { display: block; margin-top: var(--text-gap); font-size: var(--meta); line-height: var(--leading-18); font-weight: var(--weight-regular); color: var(--ink-tertiary); }
-.plan-states:has(> :only-child) { grid-template-columns: minmax(0, 1fr); margin-top: var(--space-2); }
-.plan-states > :only-child { display: grid; grid-template-columns: var(--plan-label-width) minmax(0, 1fr); column-gap: var(--space-3); align-items: baseline; }
-.plan-states > :only-child dd { margin-top: 0; }
+/* Title line with the controls at its right; the description line beneath the title only. */
+.plan-target { display: grid; grid-template-columns: minmax(0, 1fr) auto; grid-template-areas: "title controls" "subline controls"; column-gap: var(--space-3); align-items: start; }
+.plan-title-line { grid-area: title; min-width: 0; display: flex; flex-wrap: wrap; align-items: baseline; gap: var(--text-gap) var(--space-2); }
+.plan-target strong { font-size: var(--reading); line-height: var(--plan-title-leading); font-weight: var(--weight-strong); color: var(--ink); }
+.plan-was { font-size: var(--meta); line-height: var(--leading-18); font-weight: var(--weight-regular); color: var(--ink-tertiary); }
+/* The description line is running text, so a long scope wraps word by word; a separator stays with the word before it. */
+.plan-subline { grid-area: subline; min-width: 0; margin-top: var(--text-gap); font-size: var(--meta); line-height: var(--leading-18); color: var(--ink-tertiary); }
+.plan-subline > :not(:last-child)::after { content: "\00a0· "; color: var(--ink-tertiary); font-weight: var(--weight-regular); }
+/* The kind of change and the state words are the row's facts, in secondary ink; where it applies is tertiary. */
+.plan-action { color: var(--ink-secondary); font-weight: var(--weight-medium); }
+.plan-mark { font-weight: var(--weight-medium); white-space: nowrap; }
+.plan-mark--edited { color: var(--attention); font-weight: var(--weight-strong); }
+.plan-mark--skipped, .plan-mark--yours { color: var(--ink-secondary); }
 
-/* Hanging-label rows for Effect and Your note so wrapped lines align to the value column rather than under the label. */
-.plan-effect, .plan-note { display: grid; grid-template-columns: var(--plan-label-width) minmax(0, 1fr); column-gap: var(--space-3); align-items: baseline; margin-top: var(--space-2); font-size: var(--text-14); line-height: var(--leading-20); }
-.plan-effect { color: var(--ink-secondary); }
-.plan-effect-label { font-size: var(--meta); line-height: var(--leading-18); color: var(--ink-tertiary); }
-.plan-row[data-edited="true"] .plan-effect { color: var(--ink-tertiary); }
-.plan-note { color: var(--ink); font-size: var(--table); line-height: var(--leading-22); }
-.plan-note-label { font-size: var(--meta); line-height: var(--leading-18); font-weight: var(--weight-medium); color: var(--ink-secondary); }
+/* Controls are ink words at the right edge; descriptions are tertiary words at the left. */
+.plan-controls { grid-area: controls; display: flex; align-items: center; margin-block: calc((var(--plan-title-leading) - var(--control-height)) / 2); margin-inline-end: calc(-1 * var(--space-2)); }
+button.plan-edit, button.plan-remove { min-height: var(--control-height); padding-inline: var(--space-2); color: var(--ink); font-size: var(--text-14); }
 
-/* Three-tier row hierarchy: user-amended/added rows carry the 3 px ink left bar; skipped and unchanged rows recede onto the quiet surface. */
+/* Labelled values: the label column on the left, one value edge for Now, Proposed, the note and the effect. */
+.plan-states { display: grid; grid-template-columns: var(--plan-label-width) minmax(0, 1fr); column-gap: var(--space-3); row-gap: var(--gap-6); align-items: baseline; margin: var(--gap-10) 0 0; }
+.plan-states > div { display: contents; }
+.plan-states dt { font-size: var(--meta); line-height: var(--leading-20); color: var(--ink-tertiary); }
+.plan-states dd { min-width: 0; margin: 0; font-size: var(--table); line-height: var(--leading-22); color: var(--ink); }
+.plan-state-current dd { color: var(--ink-secondary); }
+/* The proposed state is the one value in ink at medium weight, so the eye lands on what will be. */
+.plan-state-proposed dd { font-weight: var(--weight-medium); }
+.plan-state-note dd { font-size: var(--text-14); line-height: var(--leading-20); }
+.plan-state-effect dd { font-size: var(--text-14); line-height: var(--leading-20); color: var(--ink-secondary); }
+
+/* The agent's version of an edited row: its proposal and the effect that describes it, together behind one control. */
+.plan-agent { margin-top: var(--space-1); }
+button.plan-agent-toggle, button.plan-title-toggle { display: inline-flex; align-items: center; gap: var(--space-1); border: 0; background: none; text-align: start; white-space: normal; }
+button.plan-agent-toggle { min-height: var(--control-height); margin-inline-start: calc(-1 * var(--space-2)); padding-inline: var(--space-2); color: var(--ink); font-size: var(--text-14); }
+:is(.plan-agent-toggle, .plan-title-toggle)[aria-expanded="true"] .control-chevron { transform: rotate(180deg); }
+.plan-agent-region { padding-bottom: var(--space-1); }
+.plan-agent-region .plan-states { margin-top: var(--space-1); }
+.plan-agent-region dd, .plan-details dd { color: var(--ink-secondary); font-weight: var(--weight-regular); }
+:is(.plan-agent-region, .plan-details)[hidden] { display: none; }
+
+/* Edited rows the user still includes and rows the user added carry the 3 px ink edge. */
 .plan-row[data-edited="true"][data-included="true"]::before,
 .plan-row--yours::before,
 .plan-row[data-editing="true"]::before,
 .plan-row--form::before { content: ""; position: absolute; inset-block: 0; left: 0; width: var(--accent-edge); background: var(--ink); }
 
+/* A skipped row is one compact line on the quiet surface; its title opens the values in place. */
 .plan-row[data-included="false"] { background: var(--surface-quiet); padding-block: var(--space-2); }
-.plan-row[data-included="false"] .plan-target strong { color: var(--ink-tertiary); font-weight: var(--weight-regular); text-decoration: line-through; }
-.plan-row[data-included="false"] .plan-action { color: var(--ink-tertiary); font-weight: var(--weight-medium); }
-/* Details on a skipped row: one quiet control on its metadata line, opening Current and Effect in place. */
-.plan-details-toggle { position: relative; z-index: var(--layer-row-action); display: inline-flex; align-items: center; gap: var(--space-1); min-height: var(--control-height); margin-block: calc((var(--leading-18) - var(--control-height)) / 2); padding-inline: var(--space-1); color: var(--ink-secondary); font-size: var(--meta); font-weight: var(--weight-medium); }
-.plan-details-toggle .control-chevron { width: var(--phase-mark); height: var(--phase-mark); fill: none; stroke: currentColor; stroke-width: var(--glyph-stroke); transition: transform var(--quick); }
-.plan-details-toggle[aria-expanded="true"] .control-chevron { transform: rotate(180deg); }
-.plan-details { margin-top: var(--space-2); }
-.plan-details[hidden] { display: none; }
-.plan-details .plan-states { margin-top: 0; }
-.plan-details :is(dd, .plan-effect) { color: var(--ink-tertiary); }
+.plan-row[data-included="false"] .plan-target strong { color: var(--ink-secondary); font-weight: var(--weight-medium); }
+button.plan-title-toggle { position: relative; z-index: var(--layer-row-action); min-height: var(--control-height); margin-block: calc((var(--plan-title-leading) - var(--control-height)) / 2); margin-inline-start: calc(-1 * var(--space-1)); padding-inline: var(--space-1); font-size: inherit; font-weight: inherit; }
+button.plan-title-toggle:hover { background: none; }
+button.plan-title-toggle:hover strong { color: var(--ink); }
+.plan-title-toggle .control-chevron { color: var(--ink-secondary); }
 
+/* An unchanged row is reference: quiet surface, smaller title, no checkbox. */
 .plan-row[data-action="unchanged"][data-edited="false"][data-included="true"] { background: var(--surface-quiet); padding-block: var(--space-2); }
 .plan-row[data-action="unchanged"][data-edited="false"][data-included="true"] .plan-target strong { font-size: var(--table); color: var(--ink-secondary); font-weight: var(--weight-medium); }
-.plan-row[data-action="unchanged"][data-edited="false"][data-included="true"] .plan-action { color: var(--ink-tertiary); font-weight: var(--weight-medium); }
-.plan-row[data-action="unchanged"][data-edited="false"][data-included="true"] .plan-states { margin-top: var(--space-1); }
-.plan-row[data-action="unchanged"][data-edited="false"][data-included="true"] .plan-states dd { font-size: var(--text-14); color: var(--ink-secondary); font-weight: var(--weight-regular); }
+.plan-row[data-action="unchanged"][data-edited="false"][data-included="true"] .plan-states dd { font-size: var(--text-14); line-height: var(--leading-20); color: var(--ink-secondary); font-weight: var(--weight-regular); }
 
-/* Ledger footer: Add a change aligned left and concise save state aligned right within the same frame. */
+/* Footer: Add a change on the left, the save line on the right. */
 .plan-footer { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: var(--space-1) var(--space-3); padding: var(--space-2) var(--plan-row-inset); border-top: var(--stroke) solid var(--rule); background: var(--surface); }
 .plan-footer[hidden], .plan-footer:not(:has(> :not([hidden]))), .plan-add[hidden], .plan-save-status[hidden] { display: none; }
-.plan-add { min-height: var(--control-height); padding-inline: var(--space-2); margin-inline-start: calc(-1 * var(--space-2)); font-size: var(--meta); }
-.plan-add > span { color: var(--ink-tertiary); }
+button.plan-add { min-height: var(--control-height); padding-inline: var(--space-2); margin-inline-start: calc(-1 * var(--space-2)); color: var(--ink); font-size: var(--text-14); }
+.plan-add > span { color: var(--ink-secondary); }
 .plan-save-status { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-1); margin-inline-start: auto; color: var(--ink-tertiary); font-size: var(--meta); line-height: var(--leading-18); }
-.plan-save-status button { min-height: var(--control-height); padding-inline: var(--space-2); font-size: var(--meta); }
+.plan-save-status button { min-height: var(--control-height); padding-inline: var(--space-2); font-size: var(--meta); color: var(--ink); }
 .plan-save-status.tone-critical { color: var(--critical); }
 .plan-save-status.tone-critical button { color: var(--critical); }
 
-/* Inline edit and add forms retain row action, current value, and agent proposal context above compact fields. */
+/* Inline edit and add forms keep the kind of change and the value now above compact fields. */
 .plan-row[data-editing="true"], .plan-row--form { background: var(--surface-quiet); padding-block: var(--space-4); }
 .plan-form { display: grid; gap: var(--space-3); }
-.plan-form-head { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: var(--space-1) var(--space-3); }
+.plan-form-head { display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between; gap: var(--space-1) var(--space-3); }
 .plan-form-head .plan-subline { margin-top: 0; }
 .plan-form-heading { font-size: var(--table); line-height: var(--leading-20); font-weight: var(--weight-strong); color: var(--ink); }
 /* Reference values stand above the fields as plain definition rows, side by side when both are short. */
 .plan-form-reference { display: grid; gap: var(--space-2); margin: 0; padding-bottom: var(--space-3); border-bottom: var(--stroke) solid var(--rule-strong); }
 .plan-form-reference--paired { grid-template-columns: repeat(2, minmax(0, 1fr)); column-gap: var(--space-4); }
-.plan-form-reference > div { display: grid; align-content: start; gap: var(--text-gap); }
+.plan-form-reference > div { display: grid; align-content: start; gap: var(--text-gap); min-width: 0; }
 .plan-form-reference--paired > div + div { padding-inline-start: var(--space-4); border-inline-start: var(--stroke) solid var(--rule-strong); }
 .plan-form-reference dt { font-size: var(--meta); line-height: var(--leading-18); color: var(--ink-tertiary); }
 .plan-form-reference dd { margin: 0; font-size: var(--text-14); line-height: var(--leading-20); color: var(--ink-secondary); }
 .plan-form-fields { display: grid; gap: var(--gap-10); }
-.plan-field { display: grid; gap: var(--space-1); }
+.plan-field { display: grid; gap: var(--space-1); min-width: 0; }
 .plan-field-label { font-size: var(--meta); line-height: var(--leading-18); font-weight: var(--weight-medium); color: var(--ink-secondary); }
-.plan-field :is(input, textarea) { min-height: var(--control-height); font-size: var(--table); line-height: var(--leading-22); }
+.plan-field textarea { min-height: var(--control-height); font-size: var(--table); line-height: var(--leading-22); }
 .plan-form-buttons { display: flex; flex-wrap: wrap; gap: var(--space-2); align-items: center; }
 .plan-form-buttons .plan-restore { margin-inline-start: auto; }
 /* A commit button that waits for words is a disabled outline, not a grey fill. */
@@ -528,19 +532,21 @@ body:has(.plan-form) personal-app-feedback { display: none; }
 }
 
 @media (max-width: 640px) {
-  .plan-target strong { font-size: var(--table); line-height: var(--leading-20); }
-  /* The title has the first line beside the 44 px controls, which stay centred on it; the metadata line below takes the full width. */
+  /* Phone: the title takes the width beside the 44 px Edit; labels stand above their values so values use the full body width. */
+  .plan-target strong { font-size: var(--table); }
   .plan-target { grid-template-areas: "title controls" "subline subline"; }
-  .plan-controls { margin-block: calc((var(--leading-20) - var(--touch-height)) / 2); }
-  .plan-edit, .plan-remove { min-width: var(--touch-height); justify-content: center; }
-  .plan-include, .plan-edit, .plan-remove, .plan-add, .plan-save-status button, .plan-form-buttons button { min-height: var(--touch-height); }
+  button.plan-edit, button.plan-remove { min-width: var(--touch-height); justify-content: center; }
+  .plan-include, button.plan-edit, button.plan-remove, button.plan-add, .plan-save-status button, .plan-form-buttons button, button.plan-agent-toggle, button.plan-title-toggle { min-height: var(--touch-height); }
+  button.plan-agent-toggle { margin-block: calc((var(--leading-20) - var(--touch-height)) / 2); }
+  .plan-agent { margin-top: var(--space-2); }
   .plan-save-status { flex-basis: 100%; margin-inline-start: 0; }
   .plan-form-buttons :is(.quiet, .plan-restore) { padding-inline: var(--space-2); }
   .plan-form-buttons .plan-restore { font-size: var(--text-14); }
-  .plan-states { grid-template-columns: minmax(0, 1fr); gap: var(--space-1); margin-top: var(--space-2); }
-  .plan-states > div, .plan-states > :only-child, .plan-effect, .plan-note { display: grid; grid-template-columns: var(--plan-label-width) minmax(0, 1fr); column-gap: var(--space-2); align-items: baseline; }
-  .plan-states > div + div { padding-inline-start: 0; border-inline-start: 0; }
-  .plan-states dd { margin-top: 0; }
+  .plan-states { display: block; margin-top: var(--space-2); }
+  .plan-states > div { display: block; }
+  .plan-states > div + div { margin-top: var(--space-2); }
+  .plan-states dt { line-height: var(--leading-18); }
+  .plan-states dd { margin-top: var(--text-gap); }
   .choice-tag { grid-column: 2; grid-row: auto; line-height: var(--leading-18); }
   .choice-disclosure { grid-column: 3; grid-row: 1 / span 2; align-self: start; position: relative; z-index: var(--layer-row-action); display: inline-flex; align-items: center; gap: var(--space-1); min-height: var(--touch-height); margin-block: calc(-1 * var(--gap-10)); margin-inline-end: calc(-1 * var(--space-2)); padding-inline: var(--space-2); border: 0; background: none; color: var(--ink-secondary); font-size: var(--meta); font-weight: var(--weight-medium); }
   .choice-disclosure[aria-expanded="true"] .control-chevron { transform: rotate(180deg); }

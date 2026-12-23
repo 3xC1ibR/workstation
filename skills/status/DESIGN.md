@@ -178,42 +178,65 @@ margin column and the two-column Brief and All begin at 1184 px.
   list names only, with Recommended under the name, and each row has its own
   Details control (44 px target) that opens the whole rationale in place.
 - **Operational plan diffs** show schedule, rule, budget and service changes in
-  reports and deliveries. Added 2026-12-10 so the user can compare and amend
-  each target in place before responding. A plan drawn without the editor (a
-  static report or card) states its non-zero counts with symbol and action word in neutral ink (+1 add, ~1 modify,
-  −/+1 replace, −1 remove, =1 unchanged). An editable plan is one white surface
-  framed by a hairline: a quiet count header ("4 proposed changes · 1 unchanged";
-  once the user has changed something, "4 changes included · 1 edited · 1
-  skipped · 1 added"), hairline-divided rows, and a footer pairing + Add a change
-  with the save line. The save line names the buttons that send the edits with
-  the response they belong to, as the item's response panel names them ("Saved ·
-  Sent with your next Approve or Reply"); it reads "Saving…" while saving and,
-  in critical ink, "Not saved · Try again", keeping the edits. On phones it has
-  its own line under + Add a change. Each row leads with the target; beneath it
-  one metadata line: the action word in neutral ink at 600 after its symbol in a
-  fixed-width slot (no fill, no frame), provenance, and the amber Edited.
-  Separators trail the item before them, so a wrapped line never begins with
-  one. Include is one labelled native checkbox, reading Skipped when cleared,
-  with the same framing in both states; Edit stands beside it at the row's top
-  right. Unchanged rows propose nothing and offer Edit alone. Rows the user
-  added stand before unchanged rows and offer one-tap Remove (with Undo in the
-  footer) beside Edit. Two states compare side by side across a vertical
-  hairline on desktop; single states, notes and effects hang on one label
-  column (100 px desktop, 60 px phone, so phone values start about 80 px in).
-  An edited row carries the 3 px ink edge, "Your proposal" over "Agent
-  proposed" with the agent's value struck through, and "Agent's effect". A
-  skipped row stays one compact line on the quiet surface (struck target,
-  action and provenance, Include cleared, Edit) with a Details control on its
-  metadata line that opens Current and Effect in place without changing
-  inclusion. On phones the title shares its first line with Include and Edit
-  (44 px targets centred on it) and the metadata line takes the full width.
-  Inline edit and add forms keep the row's action and provenance in their
-  heading, list reference values as plain definition rows above the fields
-  (side by side when both are short), and commit with one solid Done or Add
-  beside a text Cancel, with "Use agent's version" as quiet text on the same
-  line. Add stays a disabled outline until Target and Proposed both have words;
-  nothing is saved before it is pressed. The triage sheet shows a single count
-  line across all plans.
+  reports and deliveries, so the user can read each change, keep or skip it, and
+  amend it in place before responding. A plan is a framed checklist: one white
+  surface under a hairline, a quiet header, hairline-divided rows and a footer.
+  - *Words, not symbols.* A kind of change is a plain noun in 13 px secondary
+    ink at medium weight (Addition, Update, Replacement, Removal, No change), so
+    it reads as a fact, never as a command, and never shares a word with a
+    control. Counts use the same nouns, in a plan drawn without the editor and
+    in cards and the triage sheet ("Change plan · 3 additions · 1 update"). A
+    plan that proposes one kind names it once, in its header ("7 removals"), and
+    its rows do not repeat it. An owner shared by every row of a plan of two or
+    more rows is stated once at the header's right ("By Marshall", "By this
+    agent").
+  - *Header.* The count of the agent's proposals in ink at 600 ("6 changes");
+    once the user skips any, "4 of 6 changes included". After it, in secondary
+    ink, what the user changed: "1 edited · 1 added · 1 note · 1 unchanged".
+  - *Row.* Two columns. The decision column (28 px desktop, 30 px phone) holds
+    one native graphite checkbox (16 px, 18 px phone) centred on the title's
+    first line with a 32 px (44 px phone) target, named "Include <target>".
+    Checked means the change goes ahead; the box carries no word, so it never
+    reads as its own opposite. Everything else starts on one edge: the target
+    (16 px, 15 px phone, 600), then one 13 px description line (the kind and the
+    state words, amber Edited, Skipped and Added by you, in secondary ink; scope
+    and an owner that is not shared in tertiary), set as running text that wraps
+    word by word with each separator kept on the word before it. Edit is the
+    only ink word at the title line's right (14 px medium); a row the user added
+    has Remove beside it. Controls are ink words at the right; descriptions sit
+    at the left in secondary and tertiary ink.
+  - *Values.* One definition list: Now in secondary ink, Proposed in ink at
+    medium weight (the one emphasised value, never a semibold paragraph), the
+    user's note, then Effect at 14 px secondary. On desktop the labels hang in a
+    64 px column and every value shares one edge; on phones each label stands
+    above its value so values use the body's full width. Two states never stand
+    side by side.
+  - *Edited row.* The 3 px ink edge. "Your edit" takes Proposed's place; the
+    agent's proposal and the effect that describes it stay together, readable
+    and unstruck, behind one "Agent's version" disclosure, so the row never
+    states an effect for a version it no longer proposes.
+  - *Skipped row.* One compact line on the quiet surface: the empty checkbox,
+    the title in secondary ink (not struck), its description ending in Skipped.
+    The title is the disclosure (chevron, `aria-expanded`) that opens the values
+    in place without changing inclusion. A note the user wrote stays visible.
+  - *Unchanged rows* are reference: quiet surface, 15 px secondary title, No
+    change, Edit alone. Rows the user added stand before them with the ink edge
+    and no checkbox.
+  - *Footer.* + Add a change, and the save line naming the buttons that send the
+    edits as the item's response panel names them ("Saved · Sent with your next
+    Approve or Reply"); "Saving…" while saving; in critical ink "Not saved · Try
+    again", keeping the edits; "Removed “…” · Undo" after a removal. On phones
+    the save line has its own line.
+  - *Forms* replace the row inline on the quiet surface with the ink edge: a
+    heading (Edit change, Propose a change, Add a change, Edit your change) with
+    the kind at the right, the value Now (and the agent's version once the user
+    has replaced it) above the fields, then Target, Proposed and Note for the
+    agent as wrapping fields; a target takes no line breaks and Enter submits
+    it. Editing a row focuses Proposed. One solid Done or Add beside a text
+    Cancel, with "Use agent's version" as quiet text on the same line. Add stays
+    a disabled outline until Target and Proposed both have words; nothing is
+    saved before it is pressed.
+  - The triage sheet shows a single count line across all plans.
 - **Figures:** above the question on a one-column sheet they are a compact
   block between two hairlines, two per row, value first (20 px semibold over a
   13 px label) when every value is nine characters or fewer. In the desktop
@@ -514,6 +537,22 @@ work already available for attention.
 Preferences opens from the review header. Active instructions are editable in place. Proposed instructions show the applicable scope and condition, with supporting evidence and counterevidence in one disclosure. Accepting a proposal preserves its evidence. Wide screens place the active list beside proposals. Phones read active instructions first.
 
 ## Decision record
+
+- 2026-12-23: **Change plans read as a checklist in words (reference-rethink).**
+  The user found plan diffs incredibly hard to parse. Blind critics named the
+  causes: symbol-led action words in bold that looked like buttons, an Include
+  box relabelled Skipped (an empty box beside "Skipped" reads "not skipped"),
+  Remove meaning both an agent's deletion and dropping the user's own row,
+  three value edges in one row from side-by-side states, an edited row whose
+  effect described the version the user had replaced, phone titles squeezed by
+  two controls, and the same owner on every row. The plan is now a checklist:
+  a wordless checkbox in a left column, one value edge, plain kind nouns
+  (named once in the header when a plan has one kind), Now and
+  Proposed stacked rather than side by side, the agent's version and its
+  effect together behind one disclosure, skipped rows whose title opens their
+  values, a shared owner stated once, and counts in words everywhere. It
+  supersedes the side-by-side states and the Include/Skipped label of
+  2026-12-10; the framed surface and its quiet header remain.
 
 - 2026-12-13: **Closure requires irrelevance or a landed fix; withholding preserves access.**
   A completed unread report can still contain useful findings and follow-up.

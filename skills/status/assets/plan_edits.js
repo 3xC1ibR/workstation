@@ -8,32 +8,20 @@
   const controls = window.StatusControls;
   if (!connection || !controls) return;
   const {make, request} = controls;
-  const ACTIONS = {add: "Add", modify: "Modify", replace: "Replace", remove: "Remove", unchanged: "Unchanged"};
-  const SYMBOLS = {add: "+", modify: "~", replace: "−/+", remove: "−", unchanged: "="};
+  // Each kind of change is a plain noun, so it never reads as a command or shares a word with a control.
+  const KINDS = {add: "Addition", modify: "Update", replace: "Replacement", remove: "Removal", unchanged: "No change"};
+  const KIND_PLURALS = {add: "additions", modify: "updates", replace: "replacements", remove: "removals"};
   const PAIRED_LIMIT = 28;            // reference values this short stand side by side in an edit form
 
   let record = connection.record || {revision: 0, plans: {}};
   let edits = structuredClone(record.plans || {});
   let saving = null, queued = false, conflict = false, failed = "";
   let removal = null;                  // {plan, change, position}: the added change last removed, until the next edit
-  const openDetails = new Set();       // skipped rows whose details the user opened, as "location:index"
+  const openDetails = new Set();       // disclosures the user opened, as "location:index:part", kept across redraws
 
-  function stateText(row, label) {
-    const term = [...row.querySelectorAll(".plan-states dt")].find(dt => dt.textContent === label);
-    return term ? term.nextElementSibling.textContent : null;
-  }
+  const textOf = (row, selector) => row.querySelector(selector)?.textContent ?? null;
 
-  function effectText(row) {
-    const textNode = row.querySelector(".plan-effect-text");
-    if (textNode) return textNode.textContent;
-    const paragraph = row.querySelector(".plan-effect");
-    if (!paragraph) return null;
-    const clone = paragraph.cloneNode(true);
-    clone.querySelector("span")?.remove();
-    return clone.textContent.trim() || null;
-  }
-
-  // Read the server-rendered plans once and upgrade each into a framed review ledger.
+  // Read the server-rendered plans once and upgrade each into the editable checklist.
   const plans = [...document.querySelectorAll(".plan-diff[data-plan]")].map((element, position) => {
     const list = element.querySelector(":scope > .plan-rows");
     const rows = [...(list?.querySelectorAll(":scope > li[data-row]") || [])].map(row => ({
@@ -41,14 +29,20 @@
       index: row.dataset.row,
       action: row.dataset.action,
       target: row.querySelector(".plan-target strong")?.textContent || "",
-      context: row.querySelector(".plan-context")?.textContent || "",
-      current: stateText(row, "Current"),
-      proposed: stateText(row, "Proposed"),
-      effect: effectText(row),
+      scope: textOf(row, ".plan-scope"),
+      owner: textOf(row, ".plan-owner"),
+      current: textOf(row, ".plan-state-current dd"),
+      proposed: textOf(row, ".plan-state-proposed dd"),
+      effect: textOf(row, ".plan-state-effect dd"),
     }));
+    const owner = textOf(element, ":scope > .plan-counts .plan-owner");
+    // A plan that proposes one kind of change names it once, in its header, instead of on every row.
+    const kinds = new Set(rows.map(row => row.action).filter(action => action !== "unchanged"));
+    const kind = kinds.size === 1 ? [...kinds][0] : null;
     element.dataset.enhanced = "true";
     element.querySelector(":scope > .plan-counts")?.remove();
     const ledger = make("div", null, "plan-ledger");
+    if (connection.editable) ledger.classList.add("plan-ledger--editable");
     const bar = make("div", null, "plan-bar");
     const footer = make("div", null, "plan-footer");
     const status = make("p", null, "plan-save-status");
@@ -56,7 +50,7 @@
     list.before(ledger);
     ledger.append(bar, list, footer);
     footer.append(status);
-    return {element, position, location: element.dataset.plan, ledger, bar, list, footer, status, rows};
+    return {element, position, location: element.dataset.plan, owner, kind, ledger, bar, list, footer, status, rows};
   });
   if (!plans.length) return;
 
@@ -82,6 +76,8 @@
   const rowEdit = (location, index) => edits[location]?.rows?.[index] || {};
   const newIdentifier = () => Math.random().toString(36).slice(2, 10);
   const plural = (count, singular, pluralWord = singular + "s") => `${count} ${count === 1 ? singular : pluralWord}`;
+  // "By Marshall", "By this agent": an owner that opens with an article reads as a phrase, not a name.
+  const byline = owner => `By ${owner.replace(/^(This|The|An?) /, article => article.toLowerCase())}`;
 
   // The response buttons of this item that carry the edits, named as its response panel names them. The edits are
   // stored with that response whether or not a conversation is linked, so the names hold either way.
@@ -93,15 +89,6 @@
     return primary ? `${primary} or Reply` : "Reply";
   }
   const savedCaption = `Saved · Sent with your next ${sendingButtons()}`;
-
-  // The action word in neutral ink, its symbol in a fixed-width slot so the words line up from row to row.
-  function actionWord(action) {
-    const word = make("span", null, "plan-action");
-    const symbol = make("span", SYMBOLS[action] || "", "plan-action-symbol");
-    symbol.setAttribute("aria-hidden", "true");
-    word.append(symbol, ACTIONS[action] || action);
-    return word;
-  }
 
   function prune() {
     for (const [location, edit] of Object.entries(edits)) {
@@ -166,105 +153,90 @@
     }
   }
 
-  // Compute plain-language counts for the ledger header bar without algebraic symbols or duplicated summary lines.
+  // The header states what the plan will do in words: how many changes the agent proposes (named by kind when there is
+  // one kind), how many are still included once the user has skipped any, what the user changed, and the shared owner.
   function drawBar(plan) {
     const edit = edits[plan.location] || {};
     const rowEdits = edit.rows || {};
-    const addedCount = (edit.added || []).length;
-
-    let activeIncluded = addedCount;
-    let proposedTotal = 0;
-    let unchangedCount = 0;
-    let skippedCount = 0;
-    let amendedCount = 0;
-    let standaloneNotes = 0;
-
+    const added = (edit.added || []).length;
+    let proposed = 0, included = 0, unchanged = 0, edited = 0, notes = 0, oneKind = Boolean(plan.kind);
     for (const row of plan.rows) {
-      const currentEdit = rowEdits[row.index] || {};
-      const included = currentEdit.included !== false;
-      const amended = "target" in currentEdit || "proposed" in currentEdit;
-      if (row.action === "unchanged" && !amended) {
-        unchangedCount += 1;
-        if (!included) skippedCount += 1;
-      } else {
-        proposedTotal += 1;
-        if (included) activeIncluded += 1;
-        else skippedCount += 1;
+      const change = rowEdits[row.index] || {};
+      const amended = "target" in change || "proposed" in change;
+      if (row.action === "unchanged" && !amended) unchanged += 1;
+      else {
+        proposed += 1;
+        if (change.included !== false) included += 1;
+        if (row.action === "unchanged") oneKind = false;     // the user proposed a change to a row the agent left alone
       }
-      if (amended) amendedCount += 1;
-      else if (currentEdit.note && included) standaloneNotes += 1;
+      if (amended) edited += 1;
+      else if (change.note) notes += 1;
     }
-
-    const modifications = [
-      amendedCount && `${amendedCount} edited`,
-      skippedCount && `${skippedCount} skipped`,
-      addedCount && `${addedCount} added`,
-      standaloneNotes && plural(standaloneNotes, "note"),
+    const noun = oneKind ? [KINDS[plan.kind].toLowerCase(), KIND_PLURALS[plan.kind]] : ["change", "changes"];
+    const lead = !proposed ? "No proposed changes"
+      : included < proposed ? `${included} of ${plural(proposed, ...noun)} included` : plural(proposed, ...noun);
+    const detail = [
+      edited && `${edited} edited`,
+      added && `${added} added`,
+      notes && plural(notes, "note"),
+      unchanged && `${unchanged} unchanged`,
     ].filter(Boolean);
-
-    plan.bar.replaceChildren();
-    if (modifications.length) {
-      const lead = make("span", plural(activeIncluded, "change") + " included", "plan-tally-primary");
-      const detail = make("span", modifications.join(" · "), "plan-tally-detail");
-      plan.bar.append(lead, detail);
-    } else {
-      const parts = [];
-      if (proposedTotal > 0) parts.push(plural(proposedTotal, "proposed change"));
-      else parts.push("No proposed changes");
-      if (unchangedCount > 0) parts.push(`${unchangedCount} unchanged`);
-      plan.bar.append(make("span", parts.join(" · "), "plan-tally-quiet"));
-    }
+    plan.bar.replaceChildren(make("span", lead, "plan-tally"));
+    if (detail.length) plan.bar.append(make("span", detail.join(" · "), "plan-tally-detail"));
+    if (plan.owner) plan.bar.append(make("span", byline(plan.owner), "plan-by"));
   }
 
-  function buildNoteLine(text) {
-    const note = make("p", null, "plan-note");
-    note.append(make("span", "Your note", "plan-note-label"), make("span", text, "plan-note-text"));
-    return note;
+  // A disclosure that keeps its state across redraws: a button with aria-expanded controlling a region.
+  function disclosure(key, button, region) {
+    const open = openDetails.has(key);
+    region.id = `plan-region-${key.replace(/[^a-z0-9]+/gi, "-")}`;
+    region.hidden = !open;
+    button.type = "button";
+    button.setAttribute("aria-expanded", String(open));
+    button.setAttribute("aria-controls", region.id);
+    button.append(controls.createChevron());
+    button.onclick = () => {
+      const opening = region.hidden;
+      region.hidden = !opening;
+      button.setAttribute("aria-expanded", String(opening));
+      if (opening) openDetails.add(key);
+      else openDetails.delete(key);
+    };
   }
 
-  function buildEffectLine(text, amended) {
-    const effect = make("p", null, "plan-effect");
-    effect.append(
-      make("span", amended ? "Agent's effect" : "Effect", "plan-effect-label"),
-      make("span", text, "plan-effect-text"),
-    );
-    return effect;
+  // Labelled values in one list: Now, the proposed state, the user's note, the effect. Each pair is a term and its value.
+  function valueList(pairs) {
+    const list = make("dl", null, "plan-states");
+    for (const [label, value, kind] of pairs) {
+      const pair = make("div", null, `plan-state-${kind}`);
+      pair.append(make("dt", label), make("dd", value));
+      list.append(pair);
+    }
+    return list;
   }
 
-  function buildStates(row, edit) {
-    const hasProposedEdit = "proposed" in edit;
-    const showCurrent = row.current !== null;
-    const showProposed = hasProposedEdit || row.proposed !== null;
-    if (!showCurrent && !showProposed) return null;
-    const states = make("dl", null, "plan-states");
-    if (showCurrent) {
-      const pair = make("div", null, "plan-state-current");
-      pair.append(make("dt", "Current"), make("dd", row.current));
-      states.append(pair);
-    }
-    if (showProposed) {
-      const pair = make("div", null, "plan-state-proposed");
-      pair.append(make("dt", hasProposedEdit ? "Your proposal" : "Proposed"));
-      const valueNode = make("dd");
-      const activeValue = (hasProposedEdit ? edit.proposed : row.proposed) || "—";
-      valueNode.append(make("span", activeValue, "plan-state-value"));
-      if (hasProposedEdit && row.proposed) {
-        const original = make("span", "Agent proposed ", "plan-original");
-        original.append(make("s", row.proposed));
-        valueNode.append(original);
-      }
-      pair.append(valueNode);
-      states.append(pair);
-    }
-    return states;
+  function subline(...parts) {
+    const line = make("div", null, "plan-subline");
+    line.append(...parts.filter(Boolean));
+    return line;
+  }
+
+  function controlButton(label, name, className, handler) {
+    const button = make("button", label, `quiet ${className}`);
+    button.type = "button";
+    button.setAttribute("aria-label", name);
+    button.onclick = handler;
+    return button;
   }
 
   function drawRow(plan, row) {
     const edit = rowEdit(plan.location, row.index);
     const included = edit.included !== false;
-    const hasTargetEdit = "target" in edit;
-    const amended = hasTargetEdit || "proposed" in edit;
+    const targetEdited = "target" in edit;
+    const proposedEdited = "proposed" in edit;
+    const amended = targetEdited || proposedEdited;
     const key = `${plan.location}:${row.index}`;
+    const currentTarget = edit.target ?? row.target;
 
     const element = make("li", null, "plan-row");
     element.dataset.row = row.index;
@@ -272,84 +244,91 @@
     element.dataset.included = String(included);
     element.dataset.edited = String(amended);
 
-    // The title line, the metadata line beneath it, and the controls at the right of the title line.
+    // The decision sits in the left column: checked means the change goes ahead. Unchanged rows propose nothing to
+    // include; a skip that an earlier page saved on one stays reversible.
+    const check = make("div", null, "plan-check");
+    if (connection.editable && (row.action !== "unchanged" || !included)) {
+      const toggle = make("label", null, "plan-include");
+      const checkbox = make("input");
+      checkbox.type = "checkbox";
+      checkbox.checked = included;
+      checkbox.setAttribute("aria-label", `Include ${currentTarget}`);
+      checkbox.onchange = () => {
+        const next = planEdit(plan.location).rows[row.index] ||= {};
+        if (checkbox.checked) delete next.included;
+        else next.included = false;
+        removal = null;
+        redrawRow(plan, row);
+        save(plan);
+      };
+      toggle.append(checkbox);
+      check.append(toggle);
+    }
+
+    // The values: the user's version replaces the agent's in place; the agent's version and the effect that
+    // describes it stay together behind one disclosure, so the row never states an effect for a version it no longer proposes.
+    const pairs = [];
+    if (row.current !== null) pairs.push(["Now", row.current, "current"]);
+    if (proposedEdited) pairs.push(["Your edit", edit.proposed || "Nothing", "proposed"]);
+    else if (row.proposed !== null) pairs.push(["Proposed", row.proposed, "proposed"]);
+    const notePair = edit.note ? ["Your note", edit.note, "note"] : null;
+    if (notePair && included) pairs.push(notePair);
+    const agentPairs = [];
+    if (proposedEdited && row.proposed !== null) agentPairs.push(["Proposed", row.proposed, "proposed"]);
+    if (row.effect !== null) (proposedEdited ? agentPairs : pairs).push(["Effect", row.effect, "effect"]);
+
     const header = make("div", null, "plan-target");
     const titleLine = make("div", null, "plan-title-line");
-    const currentTarget = edit.target ?? row.target;
-    titleLine.append(make("strong", currentTarget));
-    if (hasTargetEdit) titleLine.append(make("span", `Was ${row.target}`, "plan-was"));
-
-    const subline = make("div", null, "plan-subline");
-    subline.append(actionWord(row.action));
-    if (row.context) subline.append(make("span", row.context, "plan-context"));
-    if (amended) subline.append(make("span", "Edited", "plan-mark plan-mark--edited"));
-    if (!included && !connection.editable) subline.append(make("span", "Skipped", "plan-mark plan-mark--skipped"));
-    header.append(titleLine, subline);
-
+    const title = make("strong", currentTarget);
+    const marks = [
+      amended && make("span", "Edited", "plan-mark plan-mark--edited"),
+      !included && make("span", "Skipped", "plan-mark plan-mark--skipped"),
+    ];
+    header.append(titleLine, subline(
+      (!plan.kind || row.action === "unchanged") && make("span", KINDS[row.action] || row.action, "plan-action"),
+      row.scope !== null && make("span", row.scope, "plan-context"),
+      row.owner !== null && make("span", row.owner, "plan-context"),
+      ...marks,
+    ));
     if (connection.editable) {
-      const controlStrip = make("div", null, "plan-controls");
-      // An unchanged row proposes nothing to include. A skip that an earlier page saved on one stays reversible.
-      if (row.action !== "unchanged" || !included) {
-        const toggle = make("label", null, "plan-include");
-        const checkbox = make("input");
-        checkbox.type = "checkbox";
-        checkbox.checked = included;
-        checkbox.setAttribute("aria-label", `Include ${currentTarget}`);
-        checkbox.onchange = () => {
-          const next = planEdit(plan.location).rows[row.index] ||= {};
-          if (checkbox.checked) delete next.included;
-          else next.included = false;
-          removal = null;
-          redrawRow(plan, row);
-          save(plan);
-        };
-        toggle.append(checkbox, make("span", included ? "Include" : "Skipped", "plan-include-label"));
-        controlStrip.append(toggle);
-      }
-
-      const editButton = make("button", "Edit", "quiet plan-edit");
-      editButton.type = "button";
-      editButton.setAttribute("aria-label", `Edit ${currentTarget}`);
-      editButton.onclick = () => openRowForm(plan, row);
-
-      controlStrip.append(editButton);
-      header.append(controlStrip);
+      const strip = make("div", null, "plan-controls");
+      strip.append(controlButton("Edit", `Edit ${currentTarget}`, "plan-edit", () => openRowForm(plan, row)));
+      header.append(strip);
     }
 
-    element.append(header);
-
-    const states = buildStates(row, edit);
-    const effect = row.effect ? buildEffectLine(row.effect, amended) : null;
+    const body = make("div", null, "plan-body");
+    body.append(header);
     if (included) {
-      if (states) element.append(states);
-      if (edit.note) element.append(buildNoteLine(edit.note));
-      if (effect) element.append(effect);
-    } else {
-      // A skipped row stays one compact line. Details opens its Current and Effect in place without changing inclusion.
-      if (states || effect) {
-        const region = make("div", null, "plan-details");
-        region.id = `plan-details-${plan.position}-${row.index}`;
-        region.append(...[states, effect].filter(Boolean));
-        const open = openDetails.has(key);
-        region.hidden = !open;
-        const toggle = make("button", "Details", "quiet plan-details-toggle");
-        toggle.type = "button";
-        toggle.setAttribute("aria-expanded", String(open));
-        toggle.setAttribute("aria-controls", region.id);
-        toggle.append(controls.createChevron());
-        toggle.onclick = () => {
-          const opening = region.hidden;
-          region.hidden = !opening;
-          toggle.setAttribute("aria-expanded", String(opening));
-          if (opening) openDetails.add(key);
-          else openDetails.delete(key);
-        };
-        subline.append(toggle);
-        element.append(region);
+      titleLine.append(title);
+      if (pairs.length) body.append(valueList(pairs));
+      if (agentPairs.length) {
+        const agent = make("div", null, "plan-agent");
+        const toggle = make("button", "Agent's version", "quiet plan-agent-toggle");
+        const region = make("div", null, "plan-agent-region");
+        region.append(valueList(agentPairs));
+        disclosure(`${key}:agent`, toggle, region);
+        agent.append(toggle, region);
+        body.append(agent);
       }
-      if (edit.note) element.append(buildNoteLine(edit.note));
+    } else {
+      // A skipped row is one compact line: its title opens the values in place without changing inclusion.
+      const hidden = [...pairs, ...agentPairs.map(([label, value, kind]) => [`Agent's ${label.toLowerCase()}`, value, kind])];
+      if (hidden.length) {
+        const toggle = make("button", null, "plan-title-toggle");
+        toggle.append(title);
+        const region = make("div", null, "plan-details");
+        region.append(valueList(hidden));
+        disclosure(`${key}:details`, toggle, region);
+        titleLine.append(toggle);
+        body.append(region);
+      } else {
+        titleLine.append(title);
+      }
+      if (notePair) body.append(valueList([notePair]));
     }
+    if (targetEdited) titleLine.append(make("span", `Was ${row.target}`, "plan-was"));
 
+    element.append(check, body);
     row.element.replaceWith(element);
     row.element = element;
   }
@@ -363,17 +342,12 @@
     const header = make("div", null, "plan-target");
     const titleLine = make("div", null, "plan-title-line");
     titleLine.append(make("strong", change.target));
-    const subline = make("div", null, "plan-subline");
-    subline.append(actionWord("add"), make("span", "Added by you", "plan-mark plan-mark--yours"));
-    header.append(titleLine, subline);
+    header.append(titleLine, subline(make("span", "Added by you", "plan-mark plan-mark--yours")));
 
     if (connection.editable) {
-      const controlStrip = make("div", null, "plan-controls");
+      const strip = make("div", null, "plan-controls");
       // One tap removes a change the user added; Undo in the footer brings it back.
-      const removeButton = make("button", "Remove", "quiet plan-remove");
-      removeButton.type = "button";
-      removeButton.setAttribute("aria-label", `Remove ${change.target}`);
-      removeButton.onclick = () => {
+      const removeButton = controlButton("Remove", `Remove ${change.target}`, "plan-remove", () => {
         const edit = planEdit(plan.location);
         const position = edit.added.findIndex(entry => entry.id === change.id);
         if (position < 0) return;
@@ -383,25 +357,19 @@
         drawStatus();
         plan.footer.querySelector(".plan-add")?.focus();
         save(plan);
-      };
-      const editButton = make("button", "Edit", "quiet plan-edit");
-      editButton.type = "button";
-      editButton.setAttribute("aria-label", `Edit ${change.target}`);
-      editButton.onclick = () => openAddedForm(plan, element, change);
-      controlStrip.append(removeButton, editButton);
-      header.append(controlStrip);
+      });
+      const editButton = controlButton("Edit", `Edit ${change.target}`, "plan-edit", () => openAddedForm(plan, element, change));
+      strip.append(removeButton, editButton);
+      header.append(strip);
     }
 
-    element.append(header);
-
-    if (change.proposed) {
-      const states = make("dl", null, "plan-states");
-      const pair = make("div", null, "plan-state-proposed");
-      pair.append(make("dt", "Proposed"), make("dd", change.proposed));
-      states.append(pair);
-      element.append(states);
-    }
-    if (change.note) element.append(buildNoteLine(change.note));
+    const body = make("div", null, "plan-body");
+    body.append(header);
+    const pairs = [];
+    if (change.proposed) pairs.push(["Proposed", change.proposed, "proposed"]);
+    if (change.note) pairs.push(["Your note", change.note, "note"]);
+    if (pairs.length) body.append(valueList(pairs));
+    element.append(make("div", null, "plan-check"), body);
     return element;
   }
 
@@ -526,18 +494,28 @@
     requestAnimationFrame(fit);
   }
 
+  // Every field wraps its text, so a long target is read whole on a phone instead of scrolling inside one line. A
+  // single-line field (a target) takes no line breaks: Enter submits, as it would in a text input.
   function createField(label, value, {multiline = false, required = false, placeholder = ""} = {}) {
     const wrapper = make("label", null, "plan-field");
     wrapper.append(make("span", label, "plan-field-label"));
-    const input = make(multiline ? "textarea" : "input");
-    if (!multiline) input.type = "text";
+    const input = make("textarea");
     input.value = value || "";
     input.placeholder = placeholder;
     input.required = required;
     input.maxLength = multiline ? 1000 : 200;
-    if (multiline) {
-      input.rows = 1;
-      autoSizeTextarea(input);
+    input.rows = 1;
+    autoSizeTextarea(input);
+    if (!multiline) {
+      input.addEventListener("keydown", event => {
+        if (event.key === "Enter" && !event.isComposing) {
+          event.preventDefault();
+          input.form?.requestSubmit();
+        }
+      });
+      input.addEventListener("input", () => {
+        if (/[\r\n]/.test(input.value)) input.value = input.value.replace(/\s*[\r\n]+\s*/g, " ");
+      });
     }
     wrapper.append(input);
     return {wrapper, input};
@@ -603,12 +581,13 @@
     const note = createField("Note for the agent", edit.note, {multiline: true, placeholder: "Optional"});
     fields.push(note);
 
-    const metaNodes = [actionWord(row.action)];
-    if (row.context) metaNodes.push(make("span", row.context, "plan-context"));
+    const metaNodes = [make("span", KINDS[row.action] || row.action, "plan-action")];
+    if (row.scope !== null) metaNodes.push(make("span", row.scope, "plan-context"));
 
+    // The field already holds the agent's proposal until the user changes it; only then is it repeated for reference.
     const referencePairs = [];
-    if (row.current !== null) referencePairs.push(["Current", row.current]);
-    if (row.proposed !== null) referencePairs.push(["Agent proposed", row.proposed]);
+    if (row.current !== null) referencePairs.push(["Now", row.current]);
+    if ("proposed" in edit && row.proposed !== null) referencePairs.push(["Agent's version", row.proposed]);
 
     const close = () => {
       drawPlan(plan);
@@ -637,7 +616,7 @@
     }
 
     const formElement = createForm({
-      heading: row.action === "unchanged" ? "Propose a change" : "Edit proposal",
+      heading: row.action === "unchanged" ? "Propose a change" : "Edit change",
       metaNodes,
       referencePairs,
       fields,
@@ -648,7 +627,7 @@
     target.input.addEventListener("input", () => target.input.setCustomValidity(""));
     formElement.onsubmit = event => {
       event.preventDefault();
-      const value = target.input.value.trim();
+      const value = target.input.value.replace(/\s+/g, " ").trim();
       if (!value) {
         target.input.setCustomValidity("Enter what changes.");
         target.input.reportValidity();
@@ -672,7 +651,7 @@
 
     row.element.dataset.editing = "true";
     row.element.replaceChildren(formElement);
-    target.input.focus();
+    (proposed || target).input.focus();
   }
 
   function openAddedForm(plan, existingElement, change) {
