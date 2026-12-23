@@ -139,7 +139,7 @@ Never use recurring `agent-coord schedule` (`schedule_prompt`) polling loops to 
   - Muse (`--client muse --model muse-wonder-1.0` or `muse-wonder-full-1.0`): independent verifiers, blind critics, research and code tasks, and provider diversity.
   - Kimi (`--client kimi`, `kimi-code/kimi-for-coding` (`K2.8 Preview`, efforts `low`, `high`, `max`) or `kimi-code/kimi-for-coding-highspeed`): a lower-tier plan with 5-hour and monthly windows and 1M context. `provider-limits` reports it as `unsupported`, so confirm it is signed in and pace it conservatively (blind critics, verifiers, scoped research and code tasks).
   - Claude Max (`--client claude`), Codex (`--client codex`) and Antigravity Gemini (`--client antigravity --model gemini-4-*`): match effort and headroom to the task.
-- Codex is the cheapest cap to hit, because OpenAI sells resets and credits. Protect pools that cannot be reset (Antigravity Gemini, Claude non-Fable weekly, Muse) more strictly.
+- Codex no longer sells on-demand weekly resets. Conserve Codex alongside the other non-resettable weekly pools (Antigravity Gemini, Claude non-Fable weekly, Muse), and route by actual live headroom and verified banked resets.
 - `~/.local/state/token-utilization/banked_resets.json` records the resets the user holds. Never let one expire unused: route suitable work to a provider whose resets are near expiry. Read quantities and dates from that file; do not copy them into memory.
 - The monthly $200 OpenAI and Anthropic API credits are not earmarked. Spend them on useful work before they expire.
 
