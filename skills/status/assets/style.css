@@ -419,6 +419,9 @@ button.primary:disabled { background: color-mix(in srgb, var(--action) var(--dis
 .plan-outcome { min-width: 0; }
 .plan-tally-detail { color: var(--ink-secondary); }
 .plan-outcome > :not(:last-child)::after { content: "\00a0· "; color: var(--ink-tertiary); font-weight: var(--weight-regular); }
+/* The owner trails the run only on phones; on wider screens it stands at the right and the run ends before it. */
+.plan-by-inline { display: none; color: var(--ink-tertiary); }
+.plan-outcome > :has(+ .plan-by-inline)::after { content: none; }
 .plan-by { margin-inline-start: auto; color: var(--ink-tertiary); }
 
 .plan-rows > li { position: relative; padding: var(--plan-row-pad) var(--plan-row-inset); border-top: var(--stroke) solid var(--rule); background: var(--surface); }
@@ -544,6 +547,10 @@ body:has(.plan-form) personal-app-feedback { display: none; }
   button.plan-agent-toggle { margin-block: calc((var(--leading-20) - var(--touch-height)) / 2); }
   .plan-agent { margin-top: var(--space-2); }
   .plan-save-status { flex-basis: 100%; margin-inline-start: 0; }
+  /* Phone: the owner trails the count as running text, or is left out where the plan's description names it. */
+  .plan-bar > .plan-by { display: none; }
+  .plan-by-inline { display: inline; }
+  .plan-outcome > :has(+ .plan-by-inline)::after { content: "\00a0· "; }
   .plan-form-buttons :is(.quiet, .plan-restore) { padding-inline: var(--space-2); }
   .plan-form-buttons .plan-restore { font-size: var(--text-14); }
   .plan-states { display: block; margin-top: var(--space-2); }

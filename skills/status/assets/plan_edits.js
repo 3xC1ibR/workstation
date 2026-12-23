@@ -36,6 +36,7 @@
       effect: textOf(row, ".plan-state-effect dd"),
     }));
     const owner = textOf(element, ":scope > .plan-counts .plan-owner");
+    const described = Boolean(owner) && (textOf(element, ":scope > .plan-summary") || "").toLowerCase().includes(owner.toLowerCase());
     // A plan that proposes one kind of change names it once, in its header, instead of on every row.
     const kinds = new Set(rows.map(row => row.action).filter(action => action !== "unchanged"));
     const kind = kinds.size === 1 ? [...kinds][0] : null;
@@ -50,7 +51,7 @@
     list.before(ledger);
     ledger.append(bar, list, footer);
     footer.append(status);
-    return {element, position, location: element.dataset.plan, owner, kind, ledger, bar, list, footer, status, rows};
+    return {element, position, location: element.dataset.plan, owner, described, kind, ledger, bar, list, footer, status, rows};
   });
   if (!plans.length) return;
 
@@ -193,8 +194,11 @@
       unchanged && `${unchanged} unchanged`,
     ].filter(Boolean);
     // One run of text: it stays on one line where it fits and otherwise wraps word by word, separators kept at line ends.
+    // The owner stands at the right on wide screens. On phones it trails the run instead ("… · By Marshall"), and is left
+    // out when the plan's own description already names it, so the count keeps to one line.
     const outcome = make("span", null, "plan-outcome");
     outcome.append(make("span", lead, "plan-tally"), ...detail.map(part => make("span", part, "plan-tally-detail")));
+    if (plan.owner && !plan.described) outcome.append(make("span", byline(plan.owner), "plan-by-inline"));
     plan.bar.replaceChildren(outcome);
     if (plan.owner) plan.bar.append(make("span", byline(plan.owner), "plan-by"));
   }
@@ -280,17 +284,18 @@
       check.append(toggle);
     }
 
-    // The values: the user's version replaces the agent's in place; the agent's version and the effect that
-    // describes it stay together behind one disclosure, so the row never states an effect for a version it no longer proposes.
+    // The values: the user's version replaces the agent's in place. Every included row states a consequence without a
+    // tap; on an edited row it is the agent's estimate for its own proposal, labelled as such, never as the effect of the
+    // user's edit. The agent's original proposal waits behind one closed disclosure.
     const pairs = [];
     if (row.current !== null) pairs.push(["Now", row.current, "current"]);
     if (proposedEdited) pairs.push(["Your edit", edit.proposed || "Nothing", "proposed"]);
     else if (row.proposed !== null) pairs.push(["Proposed", row.proposed, "proposed"]);
+    if (row.effect !== null) pairs.push([proposedEdited ? "Agent's estimate" : "Effect", row.effect, "effect"]);
     const notePair = edit.note ? ["Your note", edit.note, "note"] : null;
     if (notePair && included) pairs.push(notePair);
     const agentPairs = [];
     if (proposedEdited && row.proposed !== null) agentPairs.push(["Proposed", row.proposed, "proposed"]);
-    if (row.effect !== null) (proposedEdited ? agentPairs : pairs).push(["Effect", row.effect, "effect"]);
 
     const header = make("div", null, "plan-target");
     const titleLine = make("div", null, "plan-title-line");
@@ -298,7 +303,7 @@
     if (targetEdited) titleLine.append(make("span", `Was ${row.target}`, "plan-was"));
     // A skipped row ends the line under its title with Details, which opens its values in place and never changes
     // whether the change is included.
-    const hidden = included ? [] : [...pairs, ...agentPairs.map(([label, value, kind]) => [`Agent's ${label.toLowerCase()}`, value, kind])];
+    const hidden = included ? [] : [...pairs, ...agentPairs.map(([, value, kind]) => ["Agent's version", value, kind])];
     let details = null, detailsToggle = null;
     if (hidden.length) {
       detailsToggle = make("button", "Details", "quiet plan-details-toggle");

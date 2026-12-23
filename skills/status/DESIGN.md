@@ -196,10 +196,11 @@ margin column and the two-column Brief and All begin at 1184 px.
     the user skips, edits, notes or adds, it counts what will be carried out,
     rows the user added included ("5 changes included", "6 removals included"),
     then in secondary ink what the user changed: "2 skipped · 1 edited · 1 added
-    · 1 note · 1 unchanged". It is one run of text, on one line wherever it
-    fits, phones included; when it must wrap it wraps word by word with each
-    separator kept on the word before it, and the owner moves to the next line
-    at the right.
+    · 1 note · 1 unchanged". It is one run of text that wraps word by word with
+    each separator kept on the word before it. On desktop the shared owner
+    stands at the right. Below 641 px the owner trails the same left-aligned run
+    ("4 additions · By Marshall") and is left out where the plan's own
+    description already names it, so the phone header keeps to one line.
   - *Row.* Two columns. The decision column (28 px desktop, 30 px phone) holds
     one native graphite checkbox (16 px, 18 px phone) centred on the title's
     first line with a 32 px (44 px phone) target, named "Include <target>".
@@ -212,20 +213,23 @@ margin column and the two-column Brief and All begin at 1184 px.
     only ink word at the title line's right (14 px medium); a row the user added
     has Remove beside it. Controls are ink words at the right; descriptions sit
     at the left in secondary and tertiary ink.
-  - *Values.* One definition list: Now in secondary ink, Proposed in ink at
-    medium weight (the one emphasised value, never a semibold paragraph), the
-    user's note, then Effect at 14 px secondary. On desktop the labels hang in a
-    64 px column and every value shares one edge; on phones each label stands
-    above its value so values use the body's full width. Two states never stand
-    side by side.
+  - *Values.* One definition list in one order: Now in secondary ink, Proposed
+    (or Your edit) in ink at medium weight (the one emphasised value, never a
+    semibold paragraph), the consequence at 14 px secondary, then the user's
+    note. On desktop the labels hang in a 64 px column and every value shares
+    one edge; a longer label such as "Agent's estimate" takes two lines in that
+    column rather than widening it. On phones each label stands above its value
+    so values use the body's full width. Two states never stand side by side.
   - *Touched rows.* Every row the user changed carries a 3 px ink edge: an
     edited row, a row with only a note, a row the user added, and every open
     form. The edge stays inside the row, from its top divider to its bottom
     divider.
-  - *Edited row.* "Your edit" takes Proposed's place; the agent's proposal and
-    the effect that describes it stay together, readable and unstruck, behind
-    one "Agent's version" disclosure, so the row never states an effect for a
-    version it no longer proposes.
+  - *Edited row.* Now, "Your edit" in Proposed's place, then the consequence
+    without a tap, labelled "Agent's estimate": the agent's effect for its own
+    proposal, in the quiet ink of every effect, never presented as the verified
+    effect of the user's edit. Then "Your note", then one closed "Agent's
+    version" disclosure holding only the agent's original proposal, readable and
+    unstruck.
   - *Skipped row.* Two lines on the quiet surface: the empty checkbox and the
     title in secondary ink (plain text, not struck), then the description line,
     which ends "Skipped · Details" (after the kind, where the plan shows kinds
@@ -551,6 +555,16 @@ work already available for attention.
 Preferences opens from the review header. Active instructions are editable in place. Proposed instructions show the applicable scope and condition, with supporting evidence and counterevidence in one disclosure. Accepting a proposal preserves its evidence. Wide screens place the active list beside proposals. Phones read active instructions first.
 
 ## Decision record
+
+- 2026-12-23: **An edited row states its consequence; the phone header keeps to
+  one line (reference-rethink, round 5).** All three blind critics named the
+  edited row as the only included change with no consequence in view: its effect
+  sat behind "Agent's version". The row now shows Now, Your edit, the agent's
+  effect labelled "Agent's estimate" (so it is never read as the verified effect
+  of the edit), Your note, and the closed disclosure holding only the agent's
+  original proposal; every row keeps that order. On phones the owner no longer
+  wraps to a right-aligned second line: it trails the count as running text, or
+  is left out where the plan's description names it.
 
 - 2026-12-23: **A change plan's header states its outcome; skipped rows have
   Details (reference-rethink, round 4).** Blind critics found "4 of 6 changes
