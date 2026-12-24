@@ -160,14 +160,22 @@
     return nodes.filter(node => node !== "");
   }
 
-  // The user's wording as one uninterrupted sentence, exactly as written, with only the words they changed underlined.
-  // An edit that only removes words has nothing to underline, so it shows the removed words struck in place.
+  // The user's wording as one uninterrupted sentence, exactly as written, with only the words they changed marked.
+  // An edit that only removes words has nothing to mark, so it shows the removed words struck in place.
   function editNodes(proposal, wording) {
     if (!wording) return ["Nothing"];
     const result = proposal === null ? {mode: "whole"} : compare(proposal, wording, EDIT_MARKING);
     if (result.mode !== "inline") return [wording];
     if (!result.parts.some(part => hasWord(part.ins || ""))) return revisionNodes(result);
     return result.parts.flatMap(part => "same" in part ? [part.same] : insertedNodes(part.ins));
+  }
+
+  // The agent's words that a marked edit replaced, quoted in reading order; null when there are none to name.
+  function replacedWords(proposal, wording) {
+    const result = proposal === null || !wording ? {mode: "whole"} : compare(proposal, wording, EDIT_MARKING);
+    if (result.mode !== "inline" || !result.parts.some(part => hasWord(part.ins || ""))) return null;
+    const removed = result.parts.map(part => (part.del || "").trim()).filter(hasWord);
+    return removed.length ? removed.map(words => `“${words}”`).join(", ") : null;
   }
 
   let record = connection.record || {revision: 0, plans: {}};
@@ -476,13 +484,12 @@
     if (!included) {
       // The user has decided: everything but the note waits in Details.
     } else if (proposedEdited) {
-      // The user's words are what will be carried out. The effect is the agent's estimate for its own version.
+      // The user's words are what will be carried out, then the agent's words they replaced. The effect describes the
+      // agent's own version, so it waits in Details as the agent's estimate.
       lines.push(labelled("Your edit", wording, "plan-lead"));
       shown.add("wording");
-      if (row.effect !== null) {
-        lines.push(labelled("Agent's estimate", row.effect, "plan-effect"));
-        shown.add("effect");
-      }
+      const replaced = replacedWords(row.proposed, edit.proposed);
+      if (replaced) lines.push(labelled("Replaces", replaced, "plan-effect"));
     } else if (row.summary !== null) {
       lines.push(make("p", row.summary, "plan-lead"));
       shown.add("summary");
@@ -948,6 +955,6 @@
     target.input.focus();
   }
 
-  window.StatusPlanEdits = {summary: () => connection.summary || [], compare, revisionNodes, editNodes, EDIT_MARKING, PROPOSAL_MARKING};
+  window.StatusPlanEdits = {summary: () => connection.summary || [], compare, revisionNodes, editNodes, replacedWords, EDIT_MARKING, PROPOSAL_MARKING};
   drawAll();
 })();

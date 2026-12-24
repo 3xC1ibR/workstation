@@ -240,15 +240,16 @@ margin column and the two-column Brief and All begin at 1184 px.
   - *Marking a revision.* Values are compared word by word (numbers and times
     such as 07:15 or 3.865 are one word) and marked as a word processor marks a
     suggestion: each changed stretch reads as its deleted words, struck through
-    in secondary ink (`del`), then its inserted words, in ink and underlined
-    (`ins`), at medium weight in a 14 px revision line. A change that contains
+    in secondary ink (`del`), then its inserted words, in ink at medium
+    weight on the quiet surface (`ins`; the white surface inside a quiet row or
+    form). An underline read as a link. The revision line is 14 px. A change that contains
     no word is never marked; the new punctuation simply reads as text. A
     number's sign, currency and percent belong to it and a comparison sign
     counts as a word, because "> 5" and "< 5" are different instructions. The author's spacing is kept exactly: the only space added separates
     a struck run from the inserted run that replaces it. A kept word stays
     unmarked, except a word of up to three letters (and, the, of) between two
     parts of a rewritten phrase, which joins it. Marking never relies on
-    colour, and a screen reader hears "[removed: …]" and "[added: …]" from
+    hue, and a screen reader hears "[removed: …]" and "[added: …]" from
     clipped generated text. Most agent rows rewrite a sentence, and a diff of
     two unrelated sentences is noise, so an agent's current and proposed values
     are marked only when they share at least 50% of their words (Dice), keep at
@@ -270,14 +271,15 @@ margin column and the two-column Brief and All begin at 1184 px.
     divider.
   - *Edited row.* The user's words lead, because they are what will be carried
     out: "Your edit:" run into their full wording as one uninterrupted sentence
-    in ink, exactly as written, with only the words they changed underlined
-    and no struck words in it. Where the two versions are too different to mark
-    nothing is underlined; an edit that only removes words has nothing to
-    underline, so the removed words show struck in place. Then "Agent's
-    estimate:" run into the agent's effect at 14 px secondary, never presented
-    as the verified effect of the user's edit; then Your note; then the facts
-    line with amber Edited. The agent's proposal and its summary wait in
-    Details.
+    in ink, exactly as written, with only the words they changed marked and no
+    struck words in it. Then "Replaces:" quotes the agent's words those took
+    the place of, at 14 px secondary, so the whole difference is on the row.
+    Where the two versions are too different to mark, neither appears; an edit
+    that only removes words has nothing to mark, so the removed words show
+    struck in place. Then Your note, then the facts line with amber Edited.
+    Details holds Now, the agent's version, its summary and the "Agent's
+    estimate": the effect of the agent's own proposal, never presented as the
+    verified effect of the user's edit.
   - *Skipped row.* Two lines on the quiet surface: the empty checkbox and the
     title (plain text in secondary ink, not struck, 500), then the facts line
     ending "Skipped · Details". The summary, the values and any edit of the
@@ -617,7 +619,8 @@ Preferences opens from the review header. Active instructions are editable in pl
   is now its name, the agent's one-line summary, a word-level revision only
   where the values are close enough to mark, the note, and one facts line
   ending in Details, which holds the full values. An edited row leads with the
-  user's own sentence, only the changed words underlined; critics found struck
+  user's own sentence, only the changed words marked, then quotes the words
+  they replace; critics found struck
   and inserted words mixed in one paragraph hard to read as a statement of what
   will happen. A header total of removal sizes was tried and removed, because it
   came from numbers in the agent's prose. Showing a word diff of every pair was rejected:

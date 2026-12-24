@@ -456,10 +456,11 @@ button.primary:disabled { background: color-mix(in srgb, var(--action) var(--dis
 .plan-label::after { content: ":"; }
 
 /* A revision is marked as a word processor marks a suggestion: deleted words struck in secondary ink, inserted words in
-   ink at medium weight and underlined. Neither depends on colour; a screen reader hears where each starts and ends. */
+   ink at medium weight on a quiet ground (an underline read as a link). Neither depends on hue; a screen reader hears where each starts and ends. */
 .plan-diff del { color: var(--ink-secondary); text-decoration: line-through; text-decoration-thickness: var(--stroke); }
-.plan-diff ins { color: var(--ink); text-decoration: underline; text-decoration-thickness: var(--stroke); text-underline-offset: var(--plan-underline-offset); }
-.plan-revision ins, .plan-form-reference ins { font-weight: var(--weight-medium); }
+.plan-diff ins { padding-block: var(--stroke); border-radius: var(--radius-small); background: var(--surface-quiet); color: var(--ink); font-weight: var(--weight-medium); text-decoration: none; -webkit-box-decoration-break: clone; box-decoration-break: clone; }
+.plan-form-reference ins, .plan-row[data-included="false"] ins { background: var(--surface); }
+@media (forced-colors: active) { .plan-diff ins { text-decoration: underline; } }
 .plan-diff :is(del, ins)::before, .plan-diff :is(del, ins)::after { position: absolute; width: var(--assistive-size); height: var(--assistive-size); overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
 .plan-diff del::before { content: "[removed: "; }
 .plan-diff ins::before { content: "[added: "; }

@@ -172,9 +172,14 @@ class PlanEditorBrowserTests(unittest.TestCase):
                          "Daily at 02:00 02:15 with a page")
         self.assertEqual(draw("revision", "Run the review nightly now, then stop", "Run the review nightly, then stop")["text"],
                          "Run the review nightly now, then stop")
-        # The user's wording is exact and unbroken, and a word they kept is not underlined.
+        # The user's wording is exact and unbroken, and a word they kept is not marked.
         edit = draw("edit", "Run the weekly backup nightly from the server", "Run the daily backup hourly from the server")
         self.assertEqual(edit, {"text": "Run the daily backup hourly from the server", "ins": ["daily", "hourly"], "del": []})
+        replaced = lambda before, after: page.evaluate("([b, a]) => window.StatusPlanEdits.replacedWords(b, a)", [before, after])
+        self.assertEqual(replaced("Run the weekly backup nightly from the server", "Run the daily backup hourly from the server"),
+                         "“weekly”, “nightly”")
+        self.assertIsNone(replaced("Email the full report daily to the whole team", "Email the report daily to the team"))
+        self.assertIsNone(replaced("Email the report daily", "Email the report daily at 07:15"))
         # An edit that only removes words shows them struck in place, without marking the words between them.
         edit = draw("edit", "Email the full report daily to the whole team", "Email the report daily to the team")
         self.assertEqual(edit, {"text": "Email the full report daily to the whole team", "ins": [], "del": ["full", "whole"]})
@@ -225,15 +230,14 @@ class PlanEditorBrowserTests(unittest.TestCase):
                         break
                     page.wait_for_timeout(25)
                 self.assertIn("03:30 at the latest", " ".join(row("Wake trigger").locator("ins:visible").all_inner_texts()))
-                # The row reads the user's wording as one clean sentence, then the agent's estimate; no struck words.
+                # The row reads the user's wording as one clean sentence, then the agent's words it replaced; nothing is struck.
                 self.assertEqual(row("Wake trigger").locator("del").count(), 0)
                 self.assertEqual(row("Wake trigger").locator(".plan-lead").text_content(),
                                  "Your edit The backup's completion event starts the review, or 03:30 at the latest")
-                browser_tests.expect(row("Wake trigger").get_by_text("Agent's estimate")).to_be_visible()
-                browser_tests.expect(row("Wake trigger").get_by_text(changes[0]["effect"])).to_be_visible()
-                # Details, still open from above, holds the agent's version whole and its summary.
+                browser_tests.expect(row("Wake trigger").get_by_text(re.compile("Replaces “.*as soon as the backup is done”"))).to_be_visible()
+                # Details, still open from above, holds the agent's version whole, its summary and its estimate.
                 details = row("Wake trigger").locator(".plan-details")
-                for value in (changes[0]["current"], changes[0]["proposed"], changes[0]["summary"]):
+                for value in (changes[0]["current"], changes[0]["proposed"], changes[0]["summary"], changes[0]["effect"]):
                     browser_tests.expect(details.get_by_text(value, exact=True)).to_be_visible()
                 row("Wake trigger").get_by_role("button", name="Details").click()
                 for value in (changes[0]["proposed"], changes[0]["summary"]):

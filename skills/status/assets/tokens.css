@@ -119,7 +119,7 @@
   --queue-select: 184px; --search-rest: 128px; --register-wide: 1.7; --phone-chrome: 112px; --desk-chrome: 132px;
   --ink-disabled: 45%;
   /* Change plans: the checkbox column, the label column beside one value edge, the row's inset and padding, the title line. */
-  --plan-gutter: 28px; --plan-check-size: 16px; --plan-label-width: 64px; --plan-row-inset: 16px; --plan-row-pad: 14px; --plan-title-leading: 22px; --plan-underline-offset: 3px;
+  --plan-gutter: 28px; --plan-check-size: 16px; --plan-label-width: 64px; --plan-row-inset: 16px; --plan-row-pad: 14px; --plan-title-leading: 22px;
 }
 @media (max-width: 640px) {
   :root { --sheet-inset: 20px; --sheet-inset-top: 20px; --sheet-radius: 16px; --control-frame: 36px; --sheet-title: 23px; --sheet-title-leading: 29px; --ask-title: 20px; --ask-title-leading: 26px; --icon-button: 44px; --tab-height: 44px; --plan-gutter: 30px; --plan-check-size: 18px; --plan-row-inset: 14px; --plan-row-pad: 12px; --plan-title-leading: 20px; }
