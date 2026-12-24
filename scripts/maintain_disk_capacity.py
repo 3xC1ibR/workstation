@@ -3,7 +3,7 @@
 
     maintain_disk_capacity.py --dry-run            preview: remove, rotate, prune and upload nothing; write nothing
     maintain_disk_capacity.py --apply              the daily run of the com.rquinonez.disk-capacity LaunchAgent
-    maintain_disk_capacity.py --apply --archive-logs    also archive session logs now, whether or not a month passed
+    maintain_disk_capacity.py --apply --archive-logs    also archive session logs now, whether or not a week passed
 
 An --apply run writes ~/.local/state/disk-capacity/latest.json, a dated copy in history/, and one line per
 removed path in receipts/. Rook's watchdog reads latest.json. See docs/disk-capacity.md.
@@ -48,8 +48,8 @@ PACKAGE_CACHE_PRUNE_INTERVAL_DAYS = 7
 PACKAGE_CACHE_PRUNE_SECONDS = 300
 LOG_ROTATION_THRESHOLD_BYTES = 50 * MIB
 LOG_ROTATION_ARCHIVES = 2
-LOG_ARCHIVE_AGE_DAYS = 30
-LOG_ARCHIVE_INTERVAL_DAYS = 30
+LOG_ARCHIVE_AGE_DAYS = 14
+LOG_ARCHIVE_INTERVAL_DAYS = 7
 RELEASE_BACKUPS_RETAINED = 2
 GROWTH_WINDOW_DAYS = 14
 GROWTH_MINIMUM_SPAN_SECONDS = 20 * 3600
@@ -132,7 +132,8 @@ class Configuration:
     @property
     def session_log_roots(self):
         """Archive member prefix -> the directory whose old session logs are archived."""
-        return {"claude/projects": self.home / ".claude/projects", "codex/sessions": self.home / ".codex/sessions"}
+        return {"claude/projects": self.home / ".claude/projects", "codex/sessions": self.home / ".codex/sessions",
+                "codex/archived_sessions": self.home / ".codex/archived_sessions"}
 
 
 @dataclass(frozen=True)
@@ -703,7 +704,7 @@ def open_thread_identifiers(config):
 
 
 def select_session_logs(config, now):
-    """Files of sessions in which nothing was modified for 30 days, as (archive member, source path, size)."""
+    """Files of sessions in which nothing was modified for 14 days, as (archive member, source path, size)."""
     cutoff = now - LOG_ARCHIVE_AGE_DAYS * DAY
     protected, protection = open_thread_identifiers(config)
     selected, retained_open = [], 0
@@ -824,7 +825,7 @@ def archive_label(config, now):
 
 
 def archive_session_logs(config, state, *, apply, forced, now, run=subprocess.run):
-    """Each month, archive session logs older than 30 days to S3 and remove them locally after verification.
+    """Each week, archive session logs older than 14 days to S3 and remove them locally after verification.
 
     A source file is removed only when archive_directory.py downloaded the exact recorded S3 version, verified
     every member against its SHA-256, and the source's bytes still hash to that member's SHA-256. Missing AWS
@@ -1134,7 +1135,7 @@ def main(arguments=None):
     mode.add_argument("--dry-run", action="store_true", help="Preview every step and change nothing (the default).")
     mode.add_argument("--apply", action="store_true", help="Apply retention, archive when due, measure and record.")
     parser.add_argument("--archive-logs", action="store_true",
-                        help="Archive session logs older than 30 days now, without waiting for the monthly interval.")
+                        help="Archive session logs older than 14 days now, without waiting for the weekly interval.")
     options = parser.parse_args(arguments)
     if sys.version_info < (3, 12):
         parser.error("Run with /Users/walle/.pyenv/versions/3.12.7/bin/python3.")

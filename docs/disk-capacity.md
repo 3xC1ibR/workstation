@@ -7,7 +7,7 @@ after wake. Each run does four things in order:
 
 1. Applies the retention rules below.
 2. Reports Docker's disk use, and prunes it when the daemon is already running.
-3. Once a month, archives Claude Code and Codex session logs older than 30 days to S3.
+3. Once a week, archives Claude Code and Codex session logs older than 14 days to S3.
 4. Measures the disk and writes the record that Rook's watchdog reads.
 
 The user approved these guardrails in ask #153 (Bucket D2, D3 and D4 of
@@ -21,7 +21,7 @@ cd /opt/projects/workstation
 
 $PYTHON scripts/maintain_disk_capacity.py --dry-run          # preview; removes and writes nothing
 $PYTHON scripts/maintain_disk_capacity.py --apply            # what the LaunchAgent runs
-$PYTHON scripts/maintain_disk_capacity.py --apply --archive-logs   # archive logs now, not at the monthly interval
+$PYTHON scripts/maintain_disk_capacity.py --apply --archive-logs   # archive logs now, not at the weekly interval
 $PYTHON scripts/install_launch_agent.py com.rquinonez.disk-capacity          # install or reload
 $PYTHON scripts/apfs_private_size.py ~/.cache/uv /opt/projects/rig           # measure any tree by hand
 ```
@@ -156,14 +156,15 @@ tagged images and volumes are not affected.
 ## Session log archival
 
 Cockpit keeps daily usage totals in `~/.local/state/cockpit/daily-usage.sqlite3`, so raw session logs older
-than 30 days are no longer needed for its dashboard. When 30 days have passed since the last archive (or with
+than 14 days are no longer needed for its dashboard. When 7 days have passed since the last archive (or with
 `--archive-logs`), the job:
 
-1. Selects whole sessions in which no file was modified for 30 days: under `~/.claude/projects`, a session's
-   `<id>.jsonl` with its `<id>/` directory of subagent logs and tool results; under `~/.codex/sessions`, each
-   rollout file. Project `memory/` directories and every other file are never selected. A session that belongs
+1. Selects whole sessions in which no file was modified for 14 days: under `~/.claude/projects`, a session's
+   `<id>.jsonl` with its `<id>/` directory of subagent logs and tool results; under `~/.codex/sessions` and
+   `~/.codex/archived_sessions`, each rollout file. Project `memory/` directories and every other file are never selected. A session that belongs
    to a conversation not yet archived in Ribbon Field is kept so the conversation can still be resumed.
-2. Clones the files into `staging/<YYYY-MM>/claude/projects/...` and `.../codex/sessions/...`.
+2. Clones the files into `staging/<YYYY-MM>/claude/projects/...` `.../codex/sessions/...` and
+   `.../codex/archived_sessions/...`.
 3. Runs `scripts/archive_directory.py archive --remove-local` on that bundle, as described in
    [project-archives.md](project-archives.md): upload, download of the exact recorded S3 version, and a
    SHA-256 comparison of every member.
@@ -176,7 +177,7 @@ Nothing is removed when any step fails. `log_archival.status` reports the outcom
 | Status | Meaning |
 | --- | --- |
 | `archived` | Uploaded, verified and removed locally |
-| `not_due` | Fewer than 30 days since the last archive |
+| `not_due` | Fewer than 7 days since the last archive |
 | `no_candidates` | No session is old enough |
 | `aws_credentials_unavailable` | The AWS CLI is signed out or in another account; nothing was removed and the next daily run tries again. Sign in with `aws login`. `blocked_since` gives the first day |
 | `usage_ledger_unavailable` | Cockpit's ledger is missing, so the logs are still the only usage history |
@@ -188,7 +189,8 @@ discarded, because its sources are still in place.
 ### Restore
 
 `RECEIPT.json` in each archive directory holds the command. It restores the bundle into a new directory with
-the original layout; copy the sessions you need back under `~/.claude/projects` or `~/.codex/sessions`.
+the original layout; copy the sessions you need back under `~/.claude/projects`, `~/.codex/sessions` or
+`~/.codex/archived_sessions`.
 
 ```sh
 $PYTHON scripts/archive_directory.py restore ~/.local/state/disk-capacity/archives/2026-12 \
