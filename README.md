@@ -20,3 +20,8 @@ exclusions across repositories, agent state, toolchains, and caches.
 
 See [Local compute admission](docs/local-compute-headroom.md) for the
 preflight command, workload profiles, and deferral behavior on the 16 GiB Mac.
+
+## Credential output filter
+
+See [Credential output filter](docs/credential-output-filter.md) for the hook that
+withholds known credential values from agent tool output.
