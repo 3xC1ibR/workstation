@@ -118,19 +118,23 @@ class PauseTests(unittest.TestCase):
             access.recover()
 
 
-    def test_summary_reads_both_devices_once_without_exposing_addresses(self):
+    def register_both(self):
         ipad_mac = "02:00:00:00:00:02"
         access.save(access.DEVICES, {
             "ipad": {"mac": ipad_mac, "name": "IPAD", "peer": "ipad-peer", "verified": True},
             "fone": DEVICE,
         })
+        return ipad_mac
+
+    def test_summary_reads_html_table_once_when_attached_list_fails(self):
+        ipad_mac = self.register_both()
         html = table(
             connected=f'var access_control_device0="Allowed*192.0.2.10*{ADDRESS}*x";var access_control_device_name0="TEST";',
             offline=f'var allowed_no_connect0="IPAD {ipad_mac} Wireless";',
             connected_count=1,
             offline_count=1,
         )
-        with mock.patch.object(access, "read_attached_policies", return_value=(True, {ADDRESS: ONLINE})) as soap_fetch, \
+        with mock.patch.object(access, "read_attached_policies", side_effect=AccessError("router-transport-failure")) as soap_fetch, \
                 mock.patch.object(access, "read_access_table", return_value=html) as fetch:
             report = access.summary(if_configured=True)
         soap_fetch.assert_called_once()
@@ -141,6 +145,12 @@ class PauseTests(unittest.TestCase):
         serialized = json.dumps(report)
         self.assertNotIn(ADDRESS, serialized)
         self.assertNotIn("192.0.2.10", serialized)
+
+    def test_summary_fails_when_both_router_reads_fail(self):
+        with mock.patch.object(access, "read_attached_policies", side_effect=AccessError("router-transport-failure")), \
+                mock.patch.object(access, "read_access_table", side_effect=TimeoutError):
+            with self.assertRaises(TimeoutError):
+                access.summary(if_configured=True)
 
     def test_summary_uses_soap_alone_when_all_registered_devices_are_attached(self):
         ipad_mac = "02:00:00:00:00:02"
@@ -161,18 +171,26 @@ class PauseTests(unittest.TestCase):
         self.assertTrue(report["devices"]["fone"]["connected"])
         self.assertTrue(report["devices"]["ipad"]["connected"])
 
-    def test_summary_degrades_gracefully_when_html_access_table_times_out_for_offline_device(self):
-        ipad_mac = "02:00:00:00:00:02"
-        access.save(access.DEVICES, {
-            "ipad": {"mac": ipad_mac, "name": "IPAD", "peer": "ipad-peer", "verified": True},
-            "fone": DEVICE,
-        })
-        with mock.patch.object(access, "read_attached_policies", return_value=(True, {ADDRESS: ONLINE})), \
-                mock.patch.object(access, "read_access_table", side_effect=TimeoutError("wedged CGI")):
-            report = access.summary(if_configured=True)
-        self.assertEqual("ok", report["status"])
-        self.assertEqual({"connected": True, "rule": "Allowed", "home_identity_verified": True}, report["devices"]["fone"])
-        self.assertEqual({"connected": False, "rule": "Unknown", "home_identity_verified": True}, report["devices"]["ipad"])
+    def test_summary_does_not_wait_for_html_table_when_a_device_is_away(self):
+        self.register_both()
+        for master, paused, rule in ((True, False, "Unknown"), (True, True, "Blocked"), (False, False, "Allowed")):
+            with self.subTest(rule=rule):
+                if paused:
+                    access.save(self.pending / "ipad.json", {"until": 0})
+                with mock.patch.object(access, "read_attached_policies", return_value=(master, {ADDRESS: {**ONLINE, "enabled": master}})), \
+                        mock.patch.object(access, "read_access_table", side_effect=AssertionError("HTML table should not be read")):
+                    report = access.summary(if_configured=True)
+                (self.pending / "ipad.json").unlink(missing_ok=True)
+                self.assertEqual({"connected": True, "rule": "Allowed", "home_identity_verified": True}, report["devices"]["fone"])
+                self.assertEqual({"connected": False, "rule": rule, "home_identity_verified": True}, report["devices"]["ipad"])
+
+    def test_lock_timeout_is_recorded_with_its_diagnostic(self):
+        with mock.patch.object(access, "lock", side_effect=access.FocusError("local-control-lock-timeout")), \
+                mock.patch.object(sys, "argv", ["nighthawk-access", "summary"]), \
+                contextlib.redirect_stderr(io.StringIO()) as errors:
+            self.assertEqual(1, access.main())
+        access.audit.assert_called_once_with("summary", None, diagnostic="local-control-lock-timeout")
+        self.assertIn("local-control-lock-timeout", errors.getvalue())
 
     def test_summary_if_configured_returns_unconfigured_when_missing(self):
         access.DEVICES.unlink()

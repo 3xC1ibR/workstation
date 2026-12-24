@@ -13,7 +13,7 @@ from pathlib import Path
 
 from zoneinfo import ZoneInfo
 
-from router_access import AccessError, INFRASTRUCTURE, MAC, SESSION_LOCK, SHARED_STATE, change_rule, lock, parse_policy, read_access_table, read_attached_policies, read_policy, save
+from router_access import AccessError, FocusError, INFRASTRUCTURE, MAC, SESSION_LOCK, SHARED_STATE, change_rule, lock, parse_policy, read_access_table, read_attached_policies, read_policy, save
 
 STATE = Path.home() / ".local/state/nighthawk-access"
 PENDING = STATE / "pending"
@@ -193,22 +193,16 @@ def summary(if_configured=False):
         if if_configured:
             return {"status": "unconfigured"}
         raise AccessError("unconfigured-device-registrations")
-    soap_available = False
-    master_enabled = None
-    attached = {}
+    # The attached-device list settles which devices are connected. The HTML access
+    # list adds only the rule of a disconnected device, and the router often refuses
+    # it or stops answering for up to 16 seconds while every other reader waits for
+    # the session lock. It is read here only when the attached-device list fails.
+    table_html = None
     try:
         master_enabled, attached = read_attached_policies()
-        soap_available = True
     except AccessError:
-        pass
-    missing_offline = [alias for alias, entry in entries.items() if entry["mac"].upper() not in attached]
-    table_html = None
-    if not soap_available or missing_offline:
-        try:
-            table_html = read_access_table()
-        except (AccessError, OSError, TimeoutError):
-            if not soap_available:
-                raise
+        master_enabled, attached = None, {}
+        table_html = read_access_table()
     devices = {}
     for alias, entry in entries.items():
         normalized = entry["mac"].upper()
@@ -282,7 +276,7 @@ def main():
         print(json.dumps(result, indent=2))
         return 0
     except Exception as error:
-        message = str(error) if isinstance(error, AccessError) else type(error).__name__
+        message = str(error) if isinstance(error, (AccessError, FocusError)) else type(error).__name__
         audit(args.action, alias, diagnostic=message)
         print(json.dumps({"operation":args.action, "device":alias, "error":message}), file=sys.stderr)
         return 1
