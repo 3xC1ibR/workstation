@@ -196,13 +196,10 @@ margin column and the two-column Brief and All begin at 1184 px.
     the user skips, edits, notes or adds, it counts what will be carried out,
     rows the user added included ("5 changes included", "6 removals included"),
     then in secondary ink what the user changed: "2 skipped · 1 edited · 1 added
-    · 1 note · 1 unchanged". A plan of removals whose every current state names
-    one size in one unit states the total of the included rows right after the
-    count ("6 removals included · 7.74 GiB"), so what skipping a row costs reads
-    without opening six sentences; it is left out once the user adds a row,
-    whose size is unknown. It is one run of text that wraps word by word with
-    each separator kept on the word before it. On desktop the shared owner
-    stands at the right. Below 641 px the owner trails the same left-aligned run
+    · 1 note · 1 unchanged". It states no total drawn from the agent's prose,
+    because a wrong figure beside an approval is worse than none. It is one run
+    of text that wraps word by word with each separator kept on the word before
+    it. On desktop the shared owner stands at the right. Below 641 px the owner trails the same left-aligned run
     on every plan ("4 additions · By Marshall"), never as a right-aligned
     wrapped fragment, so who proposed a plan never depends on screen width.
   - *Row.* A row reads the way a suggestion is read in a word processor or a
@@ -226,23 +223,30 @@ margin column and the two-column Brief and All begin at 1184 px.
        separator kept on the word before it: the kind (in a mixed plan), scope
        and an owner that is not shared in tertiary, the state words (amber
        Edited, Skipped, Added by you), then Details with the shared chevron.
-       With no fact to state (a plan of one kind with no scope), Details trails
-       the decision line instead of taking a line of its own.
+       Details has this one place in every row. In a plan of one kind with no
+       state words the line holds Details alone, on the name's left edge; it
+       never trails a summary or a note.
     About three rows fit an iPhone screen at once where the round-1 rows fit
-    one and a half; a seven-row removal plan is one screen.
+    one and a half; a seven-row removal plan is about one screen.
   - *Details* (`aria-expanded`, 44 px target on phones) opens in place every
-    full value not already read whole, as one definition list in one order:
-    Now, Proposed (Agent's version on an edited row), then the effect (Agent's
-    estimate on an edited row), values at 14/20 px with Proposed in ink and the
-    rest secondary. On desktop the labels hang in a 64 px column on one value
-    edge; on phones each label runs into its value, so no label costs a line.
+    full value not already read whole, as one definition list in one order: the
+    summary where the row does not show it, Now, Proposed, then the effect. On
+    an edited row these are Now, Agent's version (the original proposal, whole
+    and unmarked) and Agent's summary. Values are 14/20 px with Proposed in
+    ink and the rest secondary. On desktop the labels hang in a 64 px column on
+    one value edge; on phones each label runs into its value, so no label costs a line.
     Additions draw no Now unless the agent gave a current context; removals and
     unchanged rows draw no Proposed. Two states never stand side by side.
   - *Marking a revision.* Values are compared word by word (numbers and times
     such as 07:15 or 3.865 are one word) and marked as a word processor marks a
     suggestion: each changed stretch reads as its deleted words, struck through
     in secondary ink (`del`), then its inserted words, in ink and underlined
-    (`ins`), at medium weight in a 14 px revision line. Marking never relies on
+    (`ins`), at medium weight in a 14 px revision line. A change that contains
+    no letter or number is never marked; the new punctuation simply reads as
+    text. The author's spacing is kept exactly: the only space added separates
+    a struck run from the inserted run that replaces it. A kept word stays
+    unmarked, except a word of up to three letters (and, the, of) between two
+    parts of a rewritten phrase, which joins it. Marking never relies on
     colour, and a screen reader hears "[removed: …]" and "[added: …]" from
     clipped generated text. Most agent rows rewrite a sentence, and a diff of
     two unrelated sentences is noise, so an agent's current and proposed values
@@ -264,18 +268,21 @@ margin column and the two-column Brief and All begin at 1184 px.
     form. The edge stays inside the row, from its top divider to its bottom
     divider.
   - *Edited row.* The user's words lead, because they are what will be carried
-    out: "Your edit:" run into the user's proposal, marked against the agent's
-    where the two are close enough to mark and otherwise read whole. Then
-    "Agent proposed:" run into the agent's summary at 14 px secondary, so the
-    summary is never read as a description of the user's version; then Your
-    note; then the facts line with amber Edited. The agent's full proposal and
-    its effect wait in Details as "Agent's version" and "Agent's estimate",
-    never as the verified effect of the user's edit.
-  - *Skipped row.* On the quiet surface in secondary ink: the empty checkbox
-    and the title (plain text, not struck, 500), the summary at 14 px, then the
-    facts line ending "Skipped · Details". Details opens the values in place and
-    never changes inclusion; on phones it has its own 44 px target, clear of the
-    checkbox's. A note the user wrote stays visible.
+    out: "Your edit:" run into their full wording as one uninterrupted sentence
+    in ink, exactly as written, with only the words they changed underlined
+    and no struck words in it. Where the two versions are too different to mark
+    nothing is underlined; an edit that only removes words has nothing to
+    underline, so the removed words show struck in place. Then "Agent's
+    estimate:" run into the agent's effect at 14 px secondary, never presented
+    as the verified effect of the user's edit; then Your note; then the facts
+    line with amber Edited. The agent's proposal and its summary wait in
+    Details.
+  - *Skipped row.* Two lines on the quiet surface: the empty checkbox and the
+    title (plain text in secondary ink, not struck, 500), then the facts line
+    ending "Skipped · Details". The summary, the values and any edit of the
+    user's wait in Details, which never changes inclusion; on phones it has its
+    own 44 px target, clear of the checkbox's. A note the user wrote stays
+    visible.
   - *Unchanged rows* are reference: quiet surface, 15 px secondary title, the
     summary or current state at 14 px secondary, "No change · Details", Edit
     alone. Rows the user added stand before them with the ink edge and no

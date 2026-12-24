@@ -18,7 +18,8 @@
   // stretch reads as its deleted words, struck, then its inserted words, underlined. Rewritten sentences are not
   // marked, because a diff of two unrelated sentences is noise; the summary carries their meaning and the full values
   // are one tap away. A user's edit is marked more readily than an agent's rewrite, since the user knows what was
-  // there. Values of a few words always read as "from, to" (a time, an amount, a count).
+  // there. Values of a few words always read as "from, to" (a time, an amount, a count). A change of punctuation or
+  // spacing alone is never marked.
   const SHORT_VALUE = 6;               // words: values this short always compare, as a struck value then its new value
   const EDIT_MARKING = {hunks: 4, similarity: .35, loose: 2};      // the user's words against the agent's proposal
   const PROPOSAL_MARKING = {hunks: 3, similarity: .5, loose: 0};   // an agent's proposed value against the current one
@@ -67,30 +68,37 @@
     return ops;
   }
 
-  // One unchanged word between two changes reads as noise, so it joins the change around it.
-  function tidy(ops, tokens) {
-    const result = [];
-    for (let k = 0; k < ops.length;) {
-      if (ops[k][0] !== "eq") { result.push(ops[k++]); continue; }
-      let end = k;
-      while (end < ops.length && ops[end][0] === "eq") end += 1;
-      const run = ops.slice(k, end);
-      const words = run.filter(([, i]) => /[\p{L}\p{N}]/u.test(tokens[i])).length;
-      if (k > 0 && end < ops.length && words <= 1) for (const [, i, j] of run) result.push(["del", i, -1], ["add", -1, j]);
-      else result.push(...run);
-      k = end;
+  const hasWord = text => /[\p{L}\p{N}]/u.test(text);
+
+  // Punctuation and spaces between two changes join the change around them, and so does one short word (and, the, of)
+  // inside a rewritten phrase, where it matches by coincidence. A longer word or a number the author kept stays
+  // unmarked, and so does any word between two pure insertions or two pure deletions.
+  function tidy(ops, before, after) {
+    const runs = [];
+    for (const op of ops) {
+      const equal = op[0] === "eq";
+      if (!runs.length || runs.at(-1).equal !== equal) runs.push({equal, ops: []});
+      runs.at(-1).ops.push(op);
     }
-    return result;
+    const changes = (run, type) => run.ops.some(([kind, i, j]) => kind === type && hasWord(type === "del" ? before[i] : after[j]));
+    return runs.flatMap((run, position) => {
+      const previous = runs[position - 1], next = runs[position + 1];
+      if (!run.equal || !previous || !next) return run.ops;
+      const words = run.ops.map(([, i]) => before[i]).filter(hasWord);
+      const rewritten = ["del", "add"].every(type => changes(previous, type) || changes(next, type));
+      const joins = !words.length || (words.length === 1 && rewritten && /^\p{L}{1,3}$/u.test(words[0]));
+      return joins ? run.ops.flatMap(([, i, j]) => [["del", i, -1], ["add", -1, j]]) : run.ops;
+    });
   }
 
   // Compare two values. The result is {mode, parts}: mode "inline" when the revision is worth marking, "whole" when
-  // the values are too different to mark, "same" when they match; parts are {same: text} or {del, ins} in reading order.
+  // the values are too different to mark, "same" when no word differs; parts are {same: text} or {del, ins} in reading order.
   function compare(before, after, rule = PROPOSAL_MARKING) {
     const x = tokenize(before || ""), y = tokenize(after || "");
     if (!x.length || !y.length || x.length * y.length > 250000) return {mode: "whole", parts: []};
     const parts = [];
     let del = "", ins = "", same = "";
-    for (const [type, i, j] of tidy(sequence(x, y), x)) {
+    for (const [type, i, j] of tidy(sequence(x, y), x, y)) {
       if (type === "eq") {
         if (del || ins) { parts.push({del, ins}); del = ins = ""; }
         same += x[i];
@@ -102,7 +110,14 @@
     }
     if (del || ins) parts.push({del, ins});
     if (same) parts.push({same});
-    const hunks = parts.filter(part => !("same" in part)).length;
+    // Changes one unchanged word apart count as one stretch.
+    let hunks = 0, kept = Infinity;
+    for (const part of parts) {
+      if ("same" in part) { kept += wordsOf(part.same).length; continue; }
+      if (!hasWord(part.del) && !hasWord(part.ins)) continue;
+      if (kept > 1) hunks += 1;
+      kept = 0;
+    }
     if (!hunks) return {mode: "same", parts};
     const sharedWords = parts.reduce((total, part) => total + ("same" in part ? wordsOf(part.same).length : 0), 0);
     const short = Math.max(wordsOf(before).length, wordsOf(after).length) <= SHORT_VALUE;
@@ -111,36 +126,37 @@
     return {mode: short || close ? "inline" : "whole", parts};
   }
 
-  // The marked revision as nodes: unchanged words as text, deleted words in del, inserted words in ins.
-  function revisionNodes(result) {
-    const nodes = [];
-    const space = () => document.createTextNode(" ");
-    for (const part of result.parts) {
-      if ("same" in part) { nodes.push(document.createTextNode(part.same)); continue; }
-      const removed = part.del.trim(), inserted = part.ins.trim();
-      if (/^\s/.test(part.del || part.ins)) nodes.push(space());
-      if (removed) nodes.push(make("del", removed));
-      if (removed && inserted) nodes.push(space());
-      if (inserted) nodes.push(make("ins", inserted));
-      if (/\s$/.test(part.ins || part.del)) nodes.push(space());
-    }
-    return nodes;
+  // The author's text with its words in `ins`, and its own surrounding spaces outside the mark.
+  function insertedNodes(text) {
+    if (!hasWord(text)) return text ? [document.createTextNode(text)] : [];
+    const [, before, words, after] = text.match(/^(\s*)([\s\S]*?)(\s*)$/);
+    return [before, make("ins", words), after].filter(Boolean);
   }
 
-  // A plan of removals whose every current state names one size in one unit is totalled in its header, so the
-  // space a removal reclaims, and what skipping it costs, reads without opening six sentences.
-  const SIZE = /(\d+(?:\.\d+)?)\s?([KMGT]i?B)\b/g;
-  function removalTotal(plan, rowEdits) {
-    const rows = plan.rows.filter(row => row.action !== "unchanged");
-    if (!rows.length || rows.some(row => row.action !== "remove")) return null;
-    let unit = null, total = 0;
-    for (const row of rows) {
-      const found = [...(row.current || "").matchAll(SIZE)];
-      if (found.length !== 1 || (unit && found[0][2] !== unit)) return null;
-      unit = found[0][2];
-      if ((rowEdits[row.index] || {}).included !== false) total += parseFloat(found[0][1]);
+  // The marked revision as nodes: unchanged words as text, deleted words in del, inserted words in ins. The one space
+  // the author did not write separates a struck run from the inserted run that replaces it.
+  function revisionNodes(result) {
+    const nodes = [];
+    for (const part of result.parts) {
+      if ("same" in part) { nodes.push(part.same); continue; }
+      if (!hasWord(part.del)) { nodes.push(...insertedNodes(part.ins)); continue; }
+      const [, before, words, after] = part.del.match(/^(\s*)([\s\S]*?)(\s*)$/);
+      nodes.push(before, make("del", words));
+      if (!part.ins) nodes.push(after);
+      else if (hasWord(part.ins)) nodes.push(/^\s*[,.;:!?)\]]/.test(part.ins) ? "" : " ", ...insertedNodes(part.ins.trimStart()));
+      else nodes.push(part.ins);
     }
-    return `${Number(total.toFixed(total >= 10 ? 1 : 2))} ${unit}`;
+    return nodes.filter(node => node !== "");
+  }
+
+  // The user's wording as one uninterrupted sentence, exactly as written, with only the words they changed underlined.
+  // An edit that only removes words has nothing to underline, so it shows the removed words struck in place.
+  function editNodes(proposal, wording) {
+    if (!wording) return ["Nothing"];
+    const result = proposal === null ? {mode: "whole"} : compare(proposal, wording, EDIT_MARKING);
+    if (result.mode !== "inline") return [wording];
+    if (!result.parts.some(part => hasWord(part.ins || ""))) return revisionNodes(result);
+    return result.parts.flatMap(part => "same" in part ? [part.same] : insertedNodes(part.ins));
   }
 
   let record = connection.record || {revision: 0, plans: {}};
@@ -317,9 +333,7 @@
       const noun = kindNoun && !added ? kindNoun : ["change", "changes"];
       lead = included ? `${plural(included, ...noun)} included` : `No ${noun[1]} included`;
     }
-    const size = added ? null : removalTotal(plan, rowEdits);
     const detail = [
-      size,
       skipped && `${skipped} skipped`,
       edited && `${edited} edited`,
       added && `${added} added`,
@@ -354,12 +368,14 @@
     };
   }
 
-  // Labelled values in one list: Now, the proposed state, the user's note, the effect. Each pair is a term and its value.
+  // Labelled values in one list. Each pair is a term and its value, as text or as marked nodes.
   function valueList(pairs) {
     const list = make("dl", null, "plan-states");
     for (const [label, value, kind] of pairs) {
       const pair = make("div", null, `plan-state-${kind}`);
-      pair.append(make("dt", label), make("dd", value));
+      const definition = make("dd");
+      definition.append(...[value].flat());
+      pair.append(make("dt", label), definition);
       list.append(pair);
     }
     return list;
@@ -379,7 +395,7 @@
     return button;
   }
 
-  // A paragraph that opens with a run-in label ("Your edit", "Agent proposed", "Your note", "Effect"), so a label never
+  // A paragraph that opens with a run-in label ("Your edit", "Agent's estimate", "Your note", "Effect"), so a label never
   // costs a line of its own.
   function labelled(label, content, className) {
     const line = make("p", null, className);
@@ -389,9 +405,9 @@
   }
 
   // A row reads in the order of the decision: the change's name and its checkbox, then one plain line saying what
-  // changes and what it means (the agent's summary), the marked revision when the values are close enough to mark,
-  // the user's note, and one quiet line of facts that ends in Details. Details opens every full value not already shown
-  // whole: Now, Proposed (the agent's version, on an edited row) and the effect (the agent's estimate, on an edited row).
+  // changes and what it means (the agent's summary, or the user's own wording once edited), the marked revision when the
+  // values are close enough to mark, the user's note, and one quiet line of facts that always ends in Details. Details
+  // opens every value the row does not already show whole. A skipped row keeps only its name, note and facts line.
   function drawRow(plan, row) {
     const edit = rowEdit(plan.location, row.index);
     const included = edit.included !== false;
@@ -445,32 +461,30 @@
     // What the row says without a tap. `shown` records the values already read whole, so Details does not repeat them.
     const lines = [];
     const shown = new Set();
-    if (proposedEdited) {
-      // The user's words lead: they are what will be carried out. They are marked against the agent's proposal where
-      // the two are close enough to mark; the agent's summary follows, named as the agent's, because it describes the
-      // agent's version and not the user's.
-      const yours = edit.proposed || "";
-      const result = yours && row.proposed !== null ? compare(row.proposed, yours, EDIT_MARKING) : {mode: "whole"};
-      lines.push(labelled("Your edit", result.mode === "inline" ? revisionNodes(result) : (yours || "Nothing"), "plan-lead plan-lead--yours"));
-      if (row.summary !== null) lines.push(labelled("Agent proposed", row.summary, "plan-gist"));
+    const wording = proposedEdited ? editNodes(row.proposed, edit.proposed) : null;
+    if (!included) {
+      // The user has decided: everything but the note waits in Details.
+    } else if (proposedEdited) {
+      // The user's words are what will be carried out. The effect is the agent's estimate for its own version.
+      lines.push(labelled("Your edit", wording, "plan-lead"));
+      shown.add("wording");
+      if (row.effect !== null) {
+        lines.push(labelled("Agent's estimate", row.effect, "plan-effect"));
+        shown.add("effect");
+      }
     } else if (row.summary !== null) {
       lines.push(make("p", row.summary, "plan-lead"));
+      shown.add("summary");
       if (!reference && row.current !== null && row.proposed !== null) {
         const result = compare(row.current, row.proposed);
-        if (result.mode === "inline") {
-          const revision = make("p", null, "plan-revision");
-          revision.append(...revisionNodes(result));
-          lines.push(revision);
-        }
+        if (result.mode === "inline") lines.push(labelled(null, revisionNodes(result), "plan-revision"));
       }
     } else {
       // A plan written before summaries leads with the agent's own words: the marked revision when the values are close,
       // otherwise the proposed state (the current state for a removal or an unchanged row), then the effect.
       const result = !reference && row.current !== null && row.proposed !== null ? compare(row.current, row.proposed) : {mode: "whole"};
       if (result.mode === "inline") {
-        const lead = make("p", null, "plan-lead");
-        lead.append(...revisionNodes(result));
-        lines.push(lead);
+        lines.push(labelled(null, revisionNodes(result), "plan-lead"));
       } else if (row.proposed !== null && !reference) {
         lines.push(make("p", row.proposed, "plan-lead"));
         shown.add("proposed");
@@ -478,19 +492,21 @@
         lines.push(make("p", row.current, "plan-lead"));
         shown.add("current");
       }
-      if (row.effect !== null && included && !reference) {
+      if (row.effect !== null && !reference) {
         lines.push(labelled("Effect", row.effect, "plan-effect"));
         shown.add("effect");
       }
     }
     if (edit.note) lines.push(labelled("Your note", edit.note, "plan-note"));
 
-    const pairs = [];
-    if (row.current !== null && !shown.has("current")) pairs.push(["Now", row.current, "current"]);
-    if (row.proposed !== null && (proposedEdited || !shown.has("proposed"))) {
-      pairs.push([proposedEdited ? "Agent's version" : "Proposed", row.proposed, "proposed"]);
-    }
-    if (row.effect !== null && !shown.has("effect")) pairs.push([proposedEdited ? "Agent's estimate" : "Effect", row.effect, "effect"]);
+    const pairs = [
+      ["wording", "Your edit", wording],
+      !proposedEdited && ["summary", "Summary", row.summary],
+      ["current", "Now", row.current],
+      ["proposed", proposedEdited ? "Agent's version" : "Proposed", row.proposed],
+      proposedEdited && ["summary", "Agent's summary", row.summary],
+      ["effect", proposedEdited ? "Agent's estimate" : "Effect", row.effect],
+    ].filter(Boolean).filter(([name, , value]) => value !== null && !shown.has(name)).map(([name, label, value]) => [label, value, name]);
     let details = null, detailsToggle = null;
     if (pairs.length) {
       detailsToggle = make("button", "Details", "quiet plan-details-toggle");
@@ -498,17 +514,14 @@
       details.append(valueList(pairs));
       disclosure(`${key}:details`, detailsToggle, details);
     }
-    const factWords = [
+    const facts = subline(
       (!plan.kind || row.action === "unchanged") && make("span", KINDS[row.action] || row.action, "plan-action"),
       row.scope !== null && make("span", row.scope, "plan-context"),
       row.owner !== null && make("span", row.owner, "plan-context"),
       amended && make("span", "Edited", "plan-mark plan-mark--edited"),
       !included && make("span", "Skipped", "plan-mark plan-mark--skipped"),
-    ].filter(Boolean);
-    // With no facts to state, Details trails the row's only line instead of taking a line of its own.
-    const trailing = detailsToggle && !factWords.length && lines.length === 1;
-    if (trailing) lines[0].append(" ", detailsToggle);
-    const facts = subline(...factWords, !trailing && detailsToggle);
+      detailsToggle,
+    );
 
     const body = make("div", null, "plan-body");
     body.append(header, ...lines);
@@ -924,6 +937,6 @@
     target.input.focus();
   }
 
-  window.StatusPlanEdits = {summary: () => connection.summary || [], compare, EDIT_MARKING, PROPOSAL_MARKING};
+  window.StatusPlanEdits = {summary: () => connection.summary || [], compare, revisionNodes, editNodes, EDIT_MARKING, PROPOSAL_MARKING};
   drawAll();
 })();

@@ -448,8 +448,8 @@ button.primary:disabled { background: color-mix(in srgb, var(--action) var(--dis
 /* The decision line: the agent's one-line summary (or, in a plan written without summaries, its own words) in ink at
    regular weight, so the name is the only heavy line in a row and the sentence beneath it is what he decides on. */
 .plan-lead, .plan-row-summary { margin: var(--text-gap) 0 0; font-size: var(--table); line-height: var(--leading-22); color: var(--ink); }
-/* Supporting lines at 14 px: the agent's summary beside the user's edit, the marked revision, an effect, a note. */
-.plan-gist, .plan-revision, .plan-effect, .plan-note { margin: var(--space-1) 0 0; font-size: var(--text-14); line-height: var(--leading-20); color: var(--ink-secondary); }
+/* Supporting lines at 14 px: the marked revision, an effect or the agent's estimate, a note. */
+.plan-revision, .plan-effect, .plan-note { margin: var(--space-1) 0 0; font-size: var(--text-14); line-height: var(--leading-20); color: var(--ink-secondary); }
 .plan-note { color: var(--ink); }
 /* A run-in label opens its paragraph, so a label never costs a line of its own. */
 .plan-label { font-size: var(--meta); font-weight: var(--weight-medium); color: var(--ink-secondary); }
@@ -489,7 +489,7 @@ button.plan-details-toggle:hover { background: none; text-decoration: underline;
 .plan-states > div { display: contents; }
 .plan-states dt { font-size: var(--meta); line-height: var(--leading-20); color: var(--ink-tertiary); }
 .plan-states dd { min-width: 0; margin: 0; font-size: var(--text-14); line-height: var(--leading-20); color: var(--ink-secondary); }
-.plan-state-proposed dd { color: var(--ink); }
+.plan-state-wording dd, .plan-state-proposed dd { color: var(--ink); }
 /* Without the editor, a row with a summary keeps its values behind a native disclosure. */
 .plan-static-details { margin-top: var(--space-1); }
 .plan-static-details > summary { width: fit-content; font-size: var(--meta); line-height: var(--leading-18); font-weight: var(--weight-medium); color: var(--ink); cursor: pointer; }
@@ -500,12 +500,10 @@ button.plan-details-toggle:hover { background: none; text-decoration: underline;
 .plan-row[data-editing="true"]::before,
 .plan-row--form::before { content: ""; position: absolute; inset-block: 0; left: 0; width: var(--accent-edge); background: var(--ink); }
 
-/* A skipped row stays on the quiet surface in secondary ink: its plain title, its summary at 14 px, and the facts line
-   ending "Skipped · Details". */
+/* A skipped row is two lines on the quiet surface: its plain title in secondary ink, then the facts line ending
+   "Skipped · Details". */
 .plan-row[data-included="false"] { background: var(--surface-quiet); padding-block: var(--space-2); }
 .plan-row[data-included="false"] .plan-target strong { color: var(--ink-secondary); font-weight: var(--weight-medium); }
-.plan-row[data-included="false"] :is(.plan-lead, .plan-gist) { font-size: var(--text-14); line-height: var(--leading-20); color: var(--ink-secondary); }
-.plan-row[data-included="false"] ins { color: var(--ink-secondary); }
 
 /* An unchanged row is reference: quiet surface, smaller title, no checkbox. */
 .plan-row[data-action="unchanged"][data-edited="false"][data-included="true"] { background: var(--surface-quiet); padding-block: var(--space-2); }

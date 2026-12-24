@@ -149,6 +149,40 @@ class PlanEditorBrowserTests(unittest.TestCase):
                 PlanEdits(self.root).save(self.delivery, item_plans("delivery", DELIVERY), {}, revision)
         self.assertEqual(self.page_errors, [])
 
+    def test_marking_is_exact(self):
+        page = self.open(DESKTOP)
+        draw = lambda function, before, after: page.evaluate("""([name, before, after]) => {
+            const plans = window.StatusPlanEdits, holder = document.createElement("p");
+            holder.append(...(name === "edit" ? plans.editNodes(before, after)
+                : plans.revisionNodes(plans.compare(before, after))));
+            const texts = tag => [...holder.querySelectorAll(tag)].map(node => node.textContent);
+            return {text: holder.textContent, ins: texts("ins"), del: texts("del")};
+        }""", [function, before, after])
+        # The retained plan that showed both defects: a struck lone backtick, and a space inserted before a comma.
+        before = "From an agent shell, prefix test commands with `env -u CODEX_THREAD_ID`."
+        after = ("From an agent shell, prefix test commands, scripts and builds with `env -u CODEX_THREAD_ID -u AGENT_COORD_DB`. "
+                 "Agent shells export AGENT_COORD_DB, which points at the live database.")
+        drawn = draw("revision", before, after)
+        self.assertEqual((drawn["text"], drawn["del"]), (after, []))
+        self.assertEqual(len(drawn["ins"]), 2)
+        # A change of punctuation alone is no change of words.
+        self.assertEqual(page.evaluate("() => window.StatusPlanEdits.compare('Run it daily, at `02:00`', 'Run it daily at 02:00.').mode"), "same")
+        # One space separates a struck run from its replacement; removed words leave the author's own spacing.
+        self.assertEqual(draw("revision", "Daily at 02:00 with a page", "Daily at 02:15 with a page")["text"],
+                         "Daily at 02:00 02:15 with a page")
+        self.assertEqual(draw("revision", "Run the review nightly now, then stop", "Run the review nightly, then stop")["text"],
+                         "Run the review nightly now, then stop")
+        # The user's wording is exact and unbroken, and a word they kept is not underlined.
+        edit = draw("edit", "Run the weekly backup nightly from the server", "Run the daily backup hourly from the server")
+        self.assertEqual(edit, {"text": "Run the daily backup hourly from the server", "ins": ["daily", "hourly"], "del": []})
+        # An edit that only removes words shows them struck in place, without marking the words between them.
+        edit = draw("edit", "Email the full report daily to the whole team", "Email the report daily to the team")
+        self.assertEqual(edit, {"text": "Email the full report daily to the whole team", "ins": [], "del": ["full", "whole"]})
+        # Wording too different to mark reads whole.
+        edit = draw("edit", "Sign CloudFront master reads and retain the Glacier storage class.", "Keep master reads on S3 for one more month.")
+        self.assertEqual(edit, {"text": "Keep master reads on S3 for one more month.", "ins": [], "del": []})
+        self.assertEqual(self.page_errors, [])
+
     def test_summaries_lead_and_close_revisions_are_marked_word_by_word(self):
         delivery = publish(SUMMARIZED, workspace="/project", agent="owner", provider="claude", key="night-shift-summarized",
                            root=self.root)
@@ -191,10 +225,33 @@ class PlanEditorBrowserTests(unittest.TestCase):
                         break
                     page.wait_for_timeout(25)
                 self.assertIn("03:30 at the latest", " ".join(row("Wake trigger").locator("ins:visible").all_inner_texts()))
-                self.assertIn("as soon as the backup is done", " ".join(row("Wake trigger").locator("del:visible").all_inner_texts()))
-                self.assertIn("Your edit", row("Wake trigger").inner_text())
-                browser_tests.expect(row("Wake trigger").get_by_text("Agent proposed")).to_be_visible()
-                self.assertIn(changes[0]["summary"], row("Wake trigger").inner_text())
+                # The row reads the user's wording as one clean sentence, then the agent's estimate; no struck words.
+                self.assertEqual(row("Wake trigger").locator("del").count(), 0)
+                self.assertEqual(row("Wake trigger").locator(".plan-lead").text_content(),
+                                 "Your edit The backup's completion event starts the review, or 03:30 at the latest")
+                browser_tests.expect(row("Wake trigger").get_by_text("Agent's estimate")).to_be_visible()
+                browser_tests.expect(row("Wake trigger").get_by_text(changes[0]["effect"])).to_be_visible()
+                # Details, still open from above, holds the agent's version whole and its summary.
+                details = row("Wake trigger").locator(".plan-details")
+                for value in (changes[0]["current"], changes[0]["proposed"], changes[0]["summary"]):
+                    browser_tests.expect(details.get_by_text(value, exact=True)).to_be_visible()
+                row("Wake trigger").get_by_role("button", name="Details").click()
+                for value in (changes[0]["proposed"], changes[0]["summary"]):
+                    browser_tests.expect(row("Wake trigger").get_by_text(value, exact=True)).to_be_hidden()
+
+                # A skipped row is its name and its facts line; the summary opens from Details.
+                self.include(page, "Fallback check").first.click()
+                skipped = row("Fallback check")
+                self.assertRegex(skipped.locator(".plan-body").inner_text(), r"^Fallback check\s+Edit\s+Addition\s*Skipped\s*Details\s*$")
+                skipped.get_by_role("button", name="Details").click()
+                browser_tests.expect(skipped.get_by_text(changes[2]["summary"])).to_be_visible()
+                for _ in range(200):
+                    if saved().get("rows", {}).get("2", {}).get("included") is False:
+                        break
+                    page.wait_for_timeout(25)
+                # Details ends the facts line in every row.
+                self.assertEqual(page.locator(".plan-details-toggle").count(),
+                                 page.locator(".plan-subline > .plan-details-toggle:last-child").count())
 
                 # The comparison itself: the pairing rule, the short-value rule and the too-different case.
                 compare = lambda before, after, rule="PROPOSAL_MARKING": page.evaluate(
