@@ -69,6 +69,21 @@ class MeasureTreeTests(unittest.TestCase):
         self.assertEqual(measurement.files, 1)
         self.assertEqual(measurement.allocated_bytes, original.stat().st_blocks * 512)
 
+    @unittest.skipUnless(sys.platform == "darwin", "APFS clones")
+    def test_blocks_shared_by_clones_are_counted_once_across_trees(self):
+        original = self.root / "first/a.bin"
+        original.parent.mkdir()
+        original.write_bytes(os.urandom(4 * 1024 * 1024))
+        (self.root / "second").mkdir()
+        if subprocess.run(["/bin/cp", "-c", original, self.root / "second/b.bin"], capture_output=True).returncode:
+            self.skipTest("the temporary directory is not on APFS")
+        with open(original, "rb") as handle:
+            os.fsync(handle.fileno())
+        shared, reader = {}, PrivateSizeReader()
+        trees = [measure_tree(self.root / name, reader=reader, shared_extents=shared) for name in ("first", "second")]
+        self.assertEqual(sum(tree.private_bytes for tree in trees), 0)
+        self.assertEqual(sum(shared.values()), original.stat().st_blocks * 512)
+
     def test_pipe_is_reported_as_a_special_file(self):
         write(self.root / "tree/a.bin")
         os.mkfifo(self.root / "tree/pipe")

@@ -309,7 +309,9 @@ class AgeRuleTests(JobTestCase):
     def test_each_rule_uses_its_own_age_limit(self):
         limits = {rule.name: rule.maximum_age_days for rule in job.age_rules(self.config)}
         self.assertEqual(limits, {"shared_temporary": 3, "user_temporary": 2, "projects_temporary": 14,
-                                  "agent_coord_build": 30, "canvas_browser_verification": 7})
+                                  "agent_coord_build": 30, "canvas_browser_verification": 7,
+                                  "superseded_tool_binaries": 2, "superseded_claude_code": 7,
+                                  "browser_installer_cache": 2})
         roots = {rule.name: rule.root for rule in job.age_rules(self.config)}
         self.assertEqual(roots["projects_temporary"], self.config.projects / "tmp")
         self.assertEqual(roots["agent_coord_build"], self.config.projects / "agent-coord/build")
@@ -409,6 +411,126 @@ class AgeRuleTests(JobTestCase):
         os.symlink(target, self.root / "linked-root")
         self.assertEqual(self.apply_rule(job.AgeRule("linked", self.root / "linked-root", 1))["status"], "root_absent")
         self.assertTrue((target / "old.bin").exists())
+
+
+class SupersededVersionTests(JobTestCase):
+    """Leftovers of self-updating tools: only the named files, never the installed version."""
+    def test_only_leftovers_of_the_updaters_are_removed_from_the_binary_directory(self):
+        root = self.home / ".local/bin"
+        kept = [write(root / name) for name in ("agy", "bd", "muse", "muse-bin-1.5.5-R11585.1", ".muse-release-info.json",
+                                                ".muse-launcher.previous", ".muse-update-notice")]
+        gone = [write(root / name) for name in ("agy.1798086978286719000.old", ".muse-launcher.a5ahl1",
+                                                ".muse-launcher.a5ahl1.headers", ".muse-update.OJeTMV/muse-bin")]
+        running = write(root / "agy.1797923577257414000.old")
+        self.apply_rule(self.rule("superseded_tool_binaries"), open_paths={str(running)})
+        self.assertTrue(all(path.exists() for path in (*kept, running)))
+        self.assertFalse(any(path.exists() for path in gone))
+
+    def versions(self):
+        root = self.home / ".local/share/claude/versions"
+        old, bundled = write(root / "2.1.334"), write(root / "bundles/2.1.358@abc/claude")
+        (root / "2.1.358").symlink_to("bundles/2.1.358@abc/claude")
+        (self.home / ".local/bin").mkdir(parents=True)
+        return root, old, bundled
+
+    def test_the_installed_claude_code_version_is_kept_however_old(self):
+        root, old, bundled = self.versions()
+        installed = write(root / "2.1.345")
+        (self.home / ".local/bin/claude").symlink_to(installed)
+        self.apply_rule(self.rule("superseded_claude_code"))
+        self.assertTrue(installed.exists() and bundled.exists())
+        self.assertFalse(old.exists())
+
+    def test_a_version_reached_through_a_second_link_is_kept(self):
+        root, old, bundled = self.versions()
+        (self.home / ".local/bin/claude").symlink_to(root / "2.1.358")
+        summary = self.apply_rule(self.rule("superseded_claude_code"))
+        self.assertTrue((root / "2.1.358").exists() and bundled.exists())
+        self.assertFalse(old.exists())
+        self.assertEqual(summary["skipped"], {"installed_version": 1})
+
+    def test_nothing_is_removed_when_the_installed_version_is_unknown(self):
+        root, old, _ = self.versions()
+        summary = self.apply_rule(self.rule("superseded_claude_code"))                      # no link at all
+        self.assertEqual(summary["status"], "skipped_installed_version_unknown")
+        (self.home / ".local/bin/claude").symlink_to(root / "9.9.9")                         # a dangling link
+        summary = self.apply_rule(self.rule("superseded_claude_code"))
+        self.assertEqual(summary["status"], "skipped_installed_version_unknown")
+        self.assertTrue(old.exists())
+
+    def test_browser_signing_clones_are_removed_unless_a_browser_runs_from_them(self):
+        root = self.config.user_temporary.parent / "X/com.google.Chrome.code_sign_clone"
+        abandoned = write(root / "code_sign_clone.5TY1li/Google Chrome.app.bundle/Contents/MacOS/Google Chrome")
+        running = write(root / "code_sign_clone.tttnJ5/Google Chrome.app.bundle/Contents/MacOS/Google Chrome")
+        self.apply_rule(self.rule("browser_signing_clones"), open_paths={str(running)})
+        self.assertTrue(running.exists())
+        self.assertFalse(abandoned.exists())
+
+    def test_installer_cache_keeps_its_index(self):
+        root = self.home / "Library/Application Support/Google/GoogleUpdater/crx_cache"
+        index, package = write(root / "metadata.json"), write(root / ("8838b2a5" * 8))
+        self.apply_rule(self.rule("browser_installer_cache"))
+        self.assertTrue(index.exists())
+        self.assertFalse(package.exists())
+
+
+class PackageCacheTests(JobTestCase):
+    def prune(self, state, *, apply=True, **handlers):
+        self.commands = Commands(**handlers)
+        return job.prune_package_cache(self.config, state, apply=apply, now=self.now, run=self.commands)
+
+    def test_prunes_weekly_and_never_in_a_preview(self):
+        state = {}
+        self.assertEqual(self.prune(state, apply=False, uv=(0, "", ""))["prune"], "dry_run")
+        self.assertEqual(self.commands.calls, [])
+        self.assertEqual(self.prune(state, uv=(0, "", "Removed 3 files"))["prune"], "completed")
+        self.assertEqual(self.commands.calls, [["uv", "cache", "prune"]])
+        self.assertEqual(self.prune(state, uv=(0, "", ""))["prune"], "not_due")
+        self.now += 7 * DAY
+        self.assertEqual(self.prune(state, uv=(0, "", ""))["prune"], "completed")
+
+    def test_a_busy_absent_or_failing_client_is_retried_the_next_day(self):
+        for handler, outcome in ((subprocess.TimeoutExpired("uv", 300), "cache_in_use"), (FileNotFoundError(), "client_absent"),
+                                 ((2, "", "broken"), "failed")):
+            state = {}
+            self.assertEqual(self.prune(state, uv=handler)["prune"], outcome)
+            self.assertEqual(state, {})
+
+
+class UnmeasuredGrowthTests(JobTestCase):
+    """The Data volume can grow in files macOS protects; the record must say so."""
+    def test_growth_outside_every_measured_directory_is_a_top_grower(self):
+        history = [{"measured_epoch": self.now - DAY, "measured_at": job.iso(self.now - DAY), "consumers": [],
+                    "unmeasured_data_bytes": 100 * GIB}]
+        growers, _ = job.find_top_growers(history, self.now, [], 109 * GIB)
+        self.assertEqual([(item["path"], item["bytes_per_day"]) for item in growers], [(job.UNMEASURED_DATA, 9 * GIB)])
+        self.assertEqual(job.find_top_growers(history, self.now, [], 99 * GIB)[0], [])
+        del history[0]["unmeasured_data_bytes"]                                             # a record of an older version
+        self.assertEqual(job.find_top_growers(history, self.now, [], 109 * GIB)[0], [])
+
+    def test_a_tree_measured_for_the_first_time_is_not_growth(self):
+        history = [{"measured_epoch": self.now - DAY, "measured_at": job.iso(self.now - DAY), "consumers": []}]
+        consumers = [{"path": path, "allocated_bytes": GIB, "private_bytes": GIB, "partial": False}
+                     for path in ("/Library", "/home/new-application")]
+        growers, _ = job.find_top_growers(history, self.now, consumers, None, ("/Library",))
+        self.assertEqual([item["path"] for item in growers], ["/home/new-application"])
+
+    def test_the_record_subtracts_measured_files_from_the_data_volume(self):
+        write(self.home / "work/a.bin", 1024 * 1024)
+        listing = plistlib.dumps({"Containers": [{"Volumes": [{"Roles": ["Data"], "Name": "Data", "CapacityInUse": 300 * GIB},
+                                                              {"Roles": ["VM"], "Name": "VM", "CapacityInUse": 10 * GIB}]}]})
+        information = plistlib.dumps({"APFSContainerSize": 460 * GIB, "APFSContainerFree": 100 * GIB,
+                                      "APFSContainerReference": "disk3"})
+        commands = Commands(lsof=(0, "n/dev/null\n", ""), docker=(1, "", ""), aws=(255, "", ""), uv=(0, "", ""),
+                            diskutil=lambda arguments, options: (0, listing if "apfs" in arguments else information, b""))
+        record = job.maintain(self.config, apply=True, now=self.now, run=commands)
+        self.assertEqual(record["volumes"], {"Data": 300 * GIB, "VM": 10 * GIB})
+        self.assertEqual(record["unmeasured_data_bytes"],
+                         300 * GIB - record["measured_private_bytes"] - record["shared_bytes"])
+        write(self.config.docker_disk_file)                         # a preview still lists Docker's disk file
+        preview = job.maintain(self.config, apply=False, now=self.now, run=commands)
+        self.assertEqual(len(preview["consumers"]), 1)
+        self.assertIsNone(preview["unmeasured_data_bytes"])
 
 
 class SafetyExclusionTests(JobTestCase):
@@ -1011,7 +1133,7 @@ class SessionArchivalRecoveryTests(SessionLogFixture):
 
 class MaintainTests(SessionLogFixture):
     def commands(self, **overrides):
-        handlers = {"lsof": (0, "n/dev/null\n", ""), "docker": (1, "", "Cannot connect to the Docker daemon"),
+        handlers = {"lsof": (0, "n/dev/null\n", ""), "docker": (1, "", "Cannot connect to the Docker daemon"), "uv": (0, "", ""),
                     "diskutil": diskutil(), **overrides}
         return Commands(**handlers)
 
@@ -1093,8 +1215,8 @@ class MaintainTests(SessionLogFixture):
         self.assertTrue(record["consumers"])
         with patch.object(job, "apply_age_rule", side_effect=RuntimeError("rule broke")):
             record = self.maintain(True, self.commands(aws=(255, "", "")))
-        self.assertEqual(len([error for error in record["errors"] if "rule broke" in error]), 5)
-        self.assertEqual(len(record["retention"]["rules"]), 7)
+        self.assertEqual(len([error for error in record["errors"] if "rule broke" in error]), 8)
+        self.assertEqual(len(record["retention"]["rules"]), 10)
 
     def test_history_older_than_the_retention_is_pruned(self):
         record = self.maintain(True, self.commands(aws=(255, "", "")))

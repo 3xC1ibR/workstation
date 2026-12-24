@@ -52,6 +52,9 @@ include: the record is regenerated daily and the archive receipts are also store
 | `container.total_bytes`, `container.free_bytes` | The APFS container, from `diskutil info /`; `df` trails it for minutes after a deletion |
 | `consumers[]` | `path`, `allocated_bytes` (what `du` reports), `private_bytes` (unshared: what deleting it frees), `partial` |
 | `unattributed_bytes` | Used space no consumer accounts for: privacy-protected data, the system, loose files |
+| `volumes` | Bytes in use per APFS volume role: `Data`, `VM` (swap), `System`, `Preboot`, `Recovery` |
+| `shared_bytes` | Blocks shared by APFS clones among the measured files, counted once |
+| `unmeasured_data_bytes` | The Data volume minus every measured file: Photos, device backups, Messages, Mail, Spotlight and other files macOS protects from this job |
 | `daily_growth_bytes` | Mean daily accumulation over the last 14 days of records |
 | `days_until_full`, `days_until_build_floor` | Free space, and free space above the 30 GiB build floor, divided by that rate; `null` when not growing |
 | `top_growers[]` | Up to ten consumers by growth in unshared bytes per day since `top_growers_since` |
@@ -68,6 +71,11 @@ watchdog against a record.
 
 **Measure unshared size, not `du`.** uv environments and worktree copies are APFS clones, so `du` counts the
 same blocks several times. `private_bytes` comes from `getattrlist(ATTR_CMNEXT_PRIVATESIZE)`.
+
+**Growth the job cannot see is still reported.** Between 2026-12-10 and 2026-12-24 more of the disk's growth
+was in protected files than in all measured directories together, and no record said so. The difference between
+two records' `unmeasured_data_bytes` now competes in `top_growers` under the path "Data volume outside the
+directories this job may read". The job cannot name the file responsible; System Settings, General, Storage can.
 
 **The growth rate leaves out reclamation.** An interval between two records in which used space fell is a
 cleanup, an archival or an uninstall, and is excluded; the rate is the growth over the remaining intervals
@@ -91,6 +99,10 @@ directory with one recent file is kept whole.
 | `projects_temporary` | `/opt/projects/tmp` | Nothing inside changed for 14 days |
 | `agent_coord_build` | `/opt/projects/agent-coord/build` | Nothing inside changed for 30 days, and Git does not track it |
 | `canvas_browser_verification` | `~/.canvas-browser/verification` | Nothing inside changed for 7 days |
+| `superseded_tool_binaries` | `~/.local/bin` | A replaced `agy` binary or an unfinished Muse download is 2 days old |
+| `superseded_claude_code` | `~/.local/share/claude/versions` | Older than 7 days and not the version `~/.local/bin/claude` leads to |
+| `browser_installer_cache` | `~/Library/Application Support/Google/GoogleUpdater/crx_cache` | A cached installer is 2 days old |
+| `browser_signing_clones` | `/private/var/folders/.../X/*.code_sign_clone` | A browser's launch-time copy of itself is 1 day old and no browser runs from it |
 | `canvas_browser_release_backups` | `~/.canvas-browser/releases/records/*/backup` | Older than the 2 newest |
 | `homebrew_log_rotation` | `/opt/homebrew/var/log/*.log` | Over 50 MiB: copied to `NAME.1.gz` and emptied in place; 2 archives kept |
 
@@ -103,7 +115,16 @@ An entry is kept, and the reason counted in the record, when any of these holds:
 - its name belongs to a live owner: `com.apple.*`, Tailscale, tmux, zellij, agent-coord, `claude-*`, `ssh-*`,
   and lock and process identifier files;
 - it occupies no space, because removing it frees nothing and a running service may expect it;
-- in a build directory, it is tracked by Git or is itself a repository.
+- in a build directory, it is tracked by Git or is itself a repository;
+- it is the installed version of a tool. When that version cannot be determined, the rule removes nothing.
+
+Once a week the job also runs `uv cache prune`, which drops entries no project refers to. `package_cache.prune`
+reports `cache_in_use` when a running uv process held the cache for 5 minutes; the next daily run tries again.
+
+### Terraform providers
+
+`~/.terraformrc` sets `plugin_cache_dir`, so every Terraform root links to one copy of each provider version in
+`~/.terraform.d/plugin-cache`. The AWS provider is 0.75 GB; before 2026-12-24 each root held its own copy.
 
 Log rotation copies and truncates so the service keeps its open file. Lines written between the copy and the
 truncation are lost.

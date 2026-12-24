@@ -26,11 +26,13 @@ import time
 
 ATTR_CMN_RETURNED_ATTRS = 0x80000000
 ATTR_CMNEXT_PRIVATESIZE = 0x00000008
+ATTR_CMNEXT_CLONEID = 0x00000100                 # equal for files that still share their extents
 FSOPT_NOFOLLOW = 0x1
 FSOPT_ATTR_CMN_EXTENDED = 0x20
 ATTRIBUTE_BUFFER_BYTES = 64
 RETURNED_FORK_ATTRIBUTES_OFFSET = 4 + 16         # length word, then four of the five returned attribute groups
 PRIVATE_SIZE_OFFSET = 4 + 20                     # length word, then the whole returned attribute set
+CLONE_ID_OFFSET = PRIVATE_SIZE_OFFSET + 8
 GIB = 1024 ** 3
 
 
@@ -54,9 +56,15 @@ class TreeMeasurement:
 
 
 class PrivateSizeReader:
-    """Reads one file's unshared size. On a system without getattrlist it reports every size as unknown."""
+    """Reads one file's unshared size. On a system without getattrlist it reports every size as unknown.
+
+    `clone_identifier` is that of the file read last, or None. APFS clones share one identifier, so blocks shared
+    by several files can be counted once.
+    """
     def __init__(self):
-        self.attributes = AttributeList(5, 0, ATTR_CMN_RETURNED_ATTRS, 0, 0, 0, ATTR_CMNEXT_PRIVATESIZE)
+        self.clone_identifier = None
+        self.attributes = AttributeList(5, 0, ATTR_CMN_RETURNED_ATTRS, 0, 0, 0,
+                                        ATTR_CMNEXT_PRIVATESIZE | ATTR_CMNEXT_CLONEID)
         self.buffer = ctypes.create_string_buffer(ATTRIBUTE_BUFFER_BYTES)
         try:
             self.getattrlist = ctypes.CDLL(ctypes.util.find_library("c"), use_errno=True).getattrlist
@@ -64,6 +72,7 @@ class PrivateSizeReader:
             self.getattrlist = None
 
     def read(self, path):
+        self.clone_identifier = None
         if self.getattrlist is None:
             return None
         result = self.getattrlist(os.fsencode(path), ctypes.byref(self.attributes), self.buffer,
@@ -73,14 +82,19 @@ class PrivateSizeReader:
         returned = struct.unpack_from("<I", self.buffer.raw, RETURNED_FORK_ATTRIBUTES_OFFSET)[0]
         if not returned & ATTR_CMNEXT_PRIVATESIZE:
             return None
+        if returned & ATTR_CMNEXT_CLONEID:
+            self.clone_identifier = struct.unpack_from("<Q", self.buffer.raw, CLONE_ID_OFFSET)[0]
         return struct.unpack_from("<q", self.buffer.raw, PRIVATE_SIZE_OFFSET)[0]
 
 
-def measure_tree(root, *, reader=None, deadline=None, excluded=None, clock=time.monotonic):
+def measure_tree(root, *, reader=None, deadline=None, excluded=None, clock=time.monotonic, shared_extents=None):
     """Sum a file or directory tree without following links or leaving its volume.
 
     `excluded` is called with each directory path before it is opened; a true result skips it unread, which
     is how privacy-protected directories are never touched. A hard-linked file is counted once.
+
+    `shared_extents`, when given, collects clone identifier -> shared bytes. One dictionary passed to several calls
+    counts blocks shared between their trees once.
     """
     reader = reader or PrivateSizeReader()
     total = TreeMeasurement()
@@ -107,6 +121,9 @@ def measure_tree(root, *, reader=None, deadline=None, excluded=None, clock=time.
                 total.private_bytes += allocated
             else:
                 total.private_bytes += min(private, allocated)
+                identifier = getattr(reader, "clone_identifier", None)
+                if shared_extents is not None and identifier is not None and private < allocated:
+                    shared_extents[identifier] = max(shared_extents.get(identifier, 0), allocated - private)
         elif not (stat.S_ISDIR(details.st_mode) or stat.S_ISLNK(details.st_mode)):
             total.special_files += 1
 
@@ -155,6 +172,21 @@ def container_space(volume="/", run=subprocess.run):
         pass
     details = os.statvfs(volume)
     return details.f_blocks * details.f_frsize, details.f_bavail * details.f_frsize, "statvfs"
+
+
+def container_volumes(volume="/", run=subprocess.run):
+    """Role -> bytes in use for each volume of the APFS container holding `volume`; empty when unavailable."""
+    try:
+        information = plistlib.loads(run(["/usr/sbin/diskutil", "info", "-plist", volume], capture_output=True,
+                                         check=True, timeout=30).stdout)
+        listing = plistlib.loads(run(["/usr/sbin/diskutil", "apfs", "list", "-plist",
+                                      information["APFSContainerReference"]], capture_output=True, check=True,
+                                     timeout=60).stdout)
+        return {(item.get("Roles") or [item["Name"]])[0]: item["CapacityInUse"]
+                for item in listing["Containers"][0]["Volumes"]}
+    except (OSError, subprocess.SubprocessError, ValueError, KeyError, IndexError, TypeError,
+            plistlib.InvalidFileException):
+        return {}
 
 
 def main(arguments):

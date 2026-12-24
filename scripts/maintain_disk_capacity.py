@@ -34,7 +34,7 @@ import sys
 import time
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from apfs_private_size import PrivateSizeReader, container_space, measure_tree
+from apfs_private_size import PrivateSizeReader, container_space, container_volumes, measure_tree
 
 GIB = 1024 ** 3
 MIB = 1024 ** 2
@@ -44,6 +44,8 @@ BUILD_FLOOR_BYTES = 30 * GIB                      # heavy agent builds refuse to
 DOCKER_DISK_FILE_LIMIT_BYTES = 15 * GIB
 DOCKER_PRUNE_INTERVAL_DAYS = 7
 DOCKER_BUILD_CACHE_AGE = "168h"
+PACKAGE_CACHE_PRUNE_INTERVAL_DAYS = 7
+PACKAGE_CACHE_PRUNE_SECONDS = 300
 LOG_ROTATION_THRESHOLD_BYTES = 50 * MIB
 LOG_ROTATION_ARCHIVES = 2
 LOG_ARCHIVE_AGE_DAYS = 30
@@ -53,6 +55,9 @@ GROWTH_WINDOW_DAYS = 14
 GROWTH_MINIMUM_SPAN_SECONDS = 20 * 3600
 BASELINE_MAXIMUM_AGE_DAYS = 8
 TOP_GROWER_COUNT = 10
+# Growth of the Data volume that no measured directory explains: files macOS protects from this job, such as
+# Photos, device backups, Messages and Mail.
+UNMEASURED_DATA = "Data volume outside the directories this job may read"
 MEASUREMENT_SECONDS = 40 * 60
 HISTORY_RETAINED_DAYS = 400
 REMOVED_PATHS_IN_RECORD = 50
@@ -101,7 +106,8 @@ class Configuration:
         return cls(home=home, state=home / ".local/state/disk-capacity", projects=Path("/opt/projects"),
                    shared_temporary=Path("/private/tmp"), user_temporary=user_temporary,
                    homebrew_logs=Path("/opt/homebrew/var/log"),
-                   applications=(Path("/opt/homebrew"), Path("/usr/local"), Path("/Applications")))
+                   applications=(Path("/opt/homebrew"), Path("/usr/local"), Path("/Applications"), Path("/Library"),
+                                 Path("/private/var/db"), Path("/System/Library/AssetsV2")))
 
     @property
     def never_removed(self):
@@ -137,6 +143,40 @@ class AgeRule:
     maximum_age_days: int
     protected_names: tuple = ()
     build_directory: bool = False                 # entries must not be repositories or tracked by the enclosing one
+    names: tuple = ()                             # when given, only entries matching one of these are considered
+    selected_by: Path | None = None               # the entries this link leads through are the installed version
+
+
+def installed_names(rule):
+    """Top-level names under the rule's root that its `selected_by` link passes through; None if unresolvable.
+
+    Every step of the chain counts: Claude Code's link names a version that is itself a link into bundles/.
+    """
+    if rule.selected_by is None:
+        return set()
+    root, names, path = os.path.realpath(rule.root), set(), os.fspath(rule.selected_by)
+    try:
+        for _ in range(16):
+            parent = os.path.realpath(os.path.dirname(path))
+            located = os.path.join(parent, os.path.basename(path))
+            if is_within(located, root) and located != root:
+                names.add(os.path.relpath(located, root).split(os.sep, 1)[0])
+            if not os.path.islink(located):
+                return names if names and os.path.exists(located) else None
+            path = os.path.join(parent, os.readlink(located))
+    except OSError:
+        pass
+    return None
+
+
+def signing_clone_rules(config):
+    """Chromium browsers clone their whole bundle at launch and leave the clone behind when they do not quit."""
+    parent = config.user_temporary.parent / "X"
+    try:
+        roots = sorted(path for path in parent.glob("*.code_sign_clone") if path.is_dir() and not path.is_symlink())
+    except OSError:
+        roots = []
+    return tuple(AgeRule("browser_signing_clones", root, 1, names=("code_sign_clone.*",)) for root in roots)
 
 
 def age_rules(config):
@@ -144,7 +184,15 @@ def age_rules(config):
             AgeRule("user_temporary", config.user_temporary, 2, TEMPORARY_PROTECTED_NAMES),
             AgeRule("projects_temporary", config.projects / "tmp", 14),
             AgeRule("agent_coord_build", config.projects / "agent-coord/build", 30, build_directory=True),
-            AgeRule("canvas_browser_verification", config.home / ".canvas-browser/verification", 7, build_directory=True))
+            AgeRule("canvas_browser_verification", config.home / ".canvas-browser/verification", 7, build_directory=True),
+            # Self-updating command-line tools leave replaced binaries and unfinished downloads, 0.2 to 0.6 GB each.
+            AgeRule("superseded_tool_binaries", config.home / ".local/bin", 2,
+                    names=(".muse-update.??????", ".muse-launcher.??????", ".muse-launcher.??????.headers", "agy.*.old")),
+            AgeRule("superseded_claude_code", config.home / ".local/share/claude/versions", 7, names=("[0-9]*",),
+                    selected_by=config.home / ".local/bin/claude"),
+            AgeRule("browser_installer_cache",
+                    config.home / "Library/Application Support/Google/GoogleUpdater/crx_cache", 2, names=("?" * 64,)),
+            *signing_clone_rules(config))
 
 
 def iso(moment):
@@ -326,9 +374,14 @@ def apply_age_rule(rule, config, *, apply, now, open_paths, receipts, reader=Non
         if tracked is None:
             summary["status"] = "skipped_repository_state_unavailable"
             return summary
+    installed = installed_names(rule)
+    if installed is None:
+        summary["status"] = "skipped_installed_version_unknown"
+        return summary
     in_use, cutoff = names_in_use(root, open_paths), now - rule.maximum_age_days * DAY
     with os.scandir(root) as entries:
-        listing = sorted(entries, key=lambda entry: entry.name)
+        listing = sorted((entry for entry in entries if not rule.names or any(
+            fnmatch.fnmatchcase(entry.name, pattern) for pattern in rule.names)), key=lambda entry: entry.name)
     for entry in listing:
         summary["examined"] += 1
         try:
@@ -346,6 +399,8 @@ def apply_age_rule(rule, config, *, apply, now, open_paths, receipts, reader=Non
             skip(summary, "socket_or_device")
         elif entry.name in in_use:
             skip(summary, "in_use")
+        elif entry.name in installed:
+            skip(summary, "installed_version")
         elif rule.build_directory and (entry.name in tracked or os.path.lexists(os.path.join(entry.path, ".git"))):
             skip(summary, "repository_content")
         else:
@@ -448,6 +503,32 @@ def apply_retention(config, *, apply, now, run=subprocess.run, reader=None, uid=
             "removed": sum(rule.get("removed", 0) for rule in rules),
             "removed_private_bytes": sum(rule.get("removed_private_bytes", 0) for rule in rules),
             "receipts": str(receipts.path) if apply else None, "rules": rules}
+
+
+def prune_package_cache(config, state, *, apply, now, run=subprocess.run):
+    """Once a week, let uv drop cache entries nothing refers to. uv waits for its own running processes."""
+    status = {"last_pruned_at": state.get("package_cache_pruned_at"), "prune": "not_due"}
+    last = parse_iso(status["last_pruned_at"])
+    if last is not None and now - last < PACKAGE_CACHE_PRUNE_INTERVAL_DAYS * DAY:
+        return status
+    if not apply:
+        status["prune"] = "dry_run"
+        return status
+    try:
+        result = run(["uv", "cache", "prune"], capture_output=True, text=True, timeout=PACKAGE_CACHE_PRUNE_SECONDS,
+                     env=command_environment())
+    except subprocess.TimeoutExpired:
+        status["prune"] = "cache_in_use"           # tried again on the next daily run
+        return status
+    except OSError:
+        status["prune"] = "client_absent"
+        return status
+    if result.returncode != 0:
+        status["prune"], status["detail"] = "failed", (result.stderr or "").strip()[-300:]
+        return status
+    status["prune"], status["detail"] = "completed", (result.stderr or "").strip()[-300:]
+    state["package_cache_pruned_at"] = status["last_pruned_at"] = iso(now)
+    return status
 
 
 # ---------------------------------------------------------------------------------------------------------
@@ -851,14 +932,14 @@ def consumer_paths(config):
     return list(dict.fromkeys(consumers))
 
 
-def measure_consumers(config, *, seconds=MEASUREMENT_SECONDS, reader=None, clock=time.monotonic):
+def measure_consumers(config, *, seconds=MEASUREMENT_SECONDS, reader=None, clock=time.monotonic, shared_extents=None):
     reader, deadline, consumers = reader or PrivateSizeReader(), clock() + seconds, []
     for path in consumer_paths(config):
         if clock() >= deadline:
             consumers.append({"path": path, "allocated_bytes": 0, "private_bytes": 0, "unknown_bytes": 0, "files": 0,
                               "partial": True})
             continue
-        measurement = measure_tree(path, reader=reader, deadline=deadline, clock=clock,
+        measurement = measure_tree(path, reader=reader, deadline=deadline, clock=clock, shared_extents=shared_extents,
                                    excluded=lambda directory: privacy_protected(directory, config.home))
         consumers.append({"path": path, "allocated_bytes": measurement.allocated_bytes,
                           "private_bytes": measurement.private_bytes, "unknown_bytes": measurement.unknown_bytes,
@@ -914,8 +995,12 @@ def project_growth(history, now, total_bytes, free_bytes):
     return projection
 
 
-def find_top_growers(history, now, consumers):
-    """Consumers whose unshared size grew since the newest record at least 20 hours old, fastest first."""
+def find_top_growers(history, now, consumers, unmeasured=None, whole_trees=()):
+    """Consumers whose unshared size grew since the newest record at least 20 hours old, fastest first.
+
+    `unmeasured` is the part of the Data volume outside every measured file. It competes as one more entry, so
+    growth this job cannot see is reported instead of missing.
+    """
     baseline = next((record for record in reversed(history)
                      if GROWTH_MINIMUM_SPAN_SECONDS <= now - record["measured_epoch"] <= BASELINE_MAXIMUM_AGE_DAYS * DAY
                      and isinstance(record.get("consumers"), list)), None)
@@ -930,11 +1015,17 @@ def find_top_growers(history, now, consumers):
         # that did not exist at the baseline grew from zero.
         if consumer["partial"] or (original is not None and original.get("partial")):
             continue
+        if original is None and consumer["path"] in whole_trees:
+            continue                               # an existing tree this job started to measure, not a new one
         delta = consumer["private_bytes"] - (original["private_bytes"] if original else 0)
         if delta > 0:
             growers.append({"path": consumer["path"], "bytes_per_day": round(delta / elapsed_days),
                             "private_bytes": consumer["private_bytes"], "allocated_bytes": consumer["allocated_bytes"],
                             "new": original is None})
+    before = baseline.get("unmeasured_data_bytes")
+    if unmeasured is not None and before is not None and unmeasured > before:
+        growers.append({"path": UNMEASURED_DATA, "bytes_per_day": round((unmeasured - before) / elapsed_days),
+                        "private_bytes": unmeasured, "allocated_bytes": unmeasured, "new": False})
     growers.sort(key=lambda item: (-item["bytes_per_day"], item["path"]))
     return growers[:TOP_GROWER_COUNT], baseline.get("measured_at")
 
@@ -981,11 +1072,17 @@ def maintain(config, *, apply, archive_logs=False, now=None, run=subprocess.run,
         config, state, apply=apply, forced=archive_logs, now=now, run=run), {"status": "failed"})
     if record["log_archival"].get("status") == "failed" and "error" in record["log_archival"]:
         record["errors"].append("log_archival: " + record["log_archival"]["error"])
+    record["package_cache"] = step("package_cache", lambda: prune_package_cache(
+        config, state, apply=apply, now=now, run=run), {})
+    if record["package_cache"].get("prune") == "failed":
+        record["warnings"].append("package_cache: " + record["package_cache"]["detail"])
     if apply:
         write_json(config.state / "state.json", state)
 
     # Measured last, so the record describes the disk after this run's removals.
-    consumers = step("measurement", lambda: measure_consumers(config, seconds=measurement_seconds), []) if apply else []
+    shared_extents = {}
+    consumers = step("measurement", lambda: measure_consumers(config, seconds=measurement_seconds,
+                                                              shared_extents=shared_extents), []) if apply else []
     if record["docker_raw_bytes"] is not None:
         consumers.append({"path": str(config.docker_disk_file), "allocated_bytes": record["docker_raw_bytes"],
                           "private_bytes": record["docker_raw_bytes"], "unknown_bytes": 0, "files": 1, "partial": False})
@@ -997,11 +1094,18 @@ def maintain(config, *, apply, archive_logs=False, now=None, run=subprocess.run,
     # not walk the consumers, so it has no such figure.
     record["measured_private_bytes"] = sum(item["private_bytes"] for item in consumers) if apply else None
     record["unattributed_bytes"] = max(0, total - free - record["measured_private_bytes"]) if apply else None
+    record["volumes"] = container_volumes("/", run)
+    record["shared_bytes"] = sum(shared_extents.values()) if apply else None
+    # What the Data volume holds beyond every measured file, with cloned blocks counted once.
+    data = record["volumes"].get("Data")
+    record["unmeasured_data_bytes"] = None if data is None or not apply else max(
+        0, data - record["measured_private_bytes"] - record["shared_bytes"])
     history = read_history(config, now)
     record["growth"] = project_growth(history, now, total, free)
     for name in ("daily_growth_bytes", "days_until_full", "days_until_build_floor"):
         record[name] = record["growth"][name]
-    record["top_growers"], record["top_growers_since"] = find_top_growers(history, now, consumers)
+    record["top_growers"], record["top_growers_since"] = find_top_growers(
+        history, now, consumers, record["unmeasured_data_bytes"], tuple(map(str, config.applications)))
     record["duration_seconds"] = round(time.monotonic() - started, 1)
     return record
 
