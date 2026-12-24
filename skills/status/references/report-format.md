@@ -118,6 +118,7 @@ Use top-level `plan_diffs` for operational, configuration, or execution-plan cha
     "changes": [{
       "action": "replace",
       "target": "Nightly review trigger",
+      "summary": "Start the nightly review when the backup finishes, not on a 15-minute timer.",
       "scope": "Operations agent",
       "current": "Wake every 15 minutes",
       "proposed": "Wake when the backup finishes",
@@ -127,7 +128,7 @@ Use top-level `plan_diffs` for operational, configuration, or execution-plan cha
 }
 ```
 
-Each plan has optional `title` and `summary` text and a nonempty `changes` list. Every row requires an `action` and a short `target`. Optional `scope`, `owner` and one-sentence `effect` give context. Use readable names in every field and place raw identifiers in the evidence. The page counts the rows by action.
+Each plan has optional `title` and `summary` text and a nonempty `changes` list. Every row requires an `action` and a short `target`. Give every row that changes something a `summary`: one plain line of 20 words or fewer saying what changes and what it means for the user, written so he can keep or skip the row from that line alone ("Serve previews from CloudFront instead of S3 to cut transfer charges"). The page leads each row with it and keeps the full states one tap away; the checks flag a changing row without one. Optional `scope`, `owner` and one-sentence `effect` give context. Use readable names in every field and place raw identifiers in the evidence. The page counts the rows by action.
 
 | Action | Required state |
 | --- | --- |

@@ -92,7 +92,7 @@ def validate_plan_diffs(document):
             raise ValueError(f"{location}.changes must be a nonempty list")
         for index, row in enumerate(plan["changes"]):
             where = f"{location}.changes[{index}]"
-            if not isinstance(row, dict) or row.keys() - {"action", "target", "current", "proposed", "effect", "scope", "owner"}:
+            if not isinstance(row, dict) or row.keys() - {"action", "target", "summary", "current", "proposed", "effect", "scope", "owner"}:
                 raise ValueError(f"{where} must be a change row with recognized fields")
             action = row.get("action")
             if not isinstance(action, str) or action not in PLAN_SYMBOLS:
@@ -107,7 +107,10 @@ def validate_plan_diffs(document):
                     raise ValueError(f"{where}.{key} must be nonempty text")
 
 
-def _check_plan_diffs(document, blocking):
+PLAN_ROW_SUMMARY_WORDS = 20
+
+
+def _check_plan_diffs(document, blocking, advisory=None):
     try:
         validate_plan_diffs(document)
     except ValueError as error:
@@ -125,6 +128,19 @@ def _check_plan_diffs(document, blocking):
         texts.extend(value for row in plan["changes"] for value in row.values())
         if any(IDENTIFIER.search(value) for value in texts):
             blocking.append(f"{location} contains raw identifiers. Use readable names and put identifiers in sources or links.")
+        if advisory is None:
+            continue
+        for index, row in enumerate(plan["changes"]):
+            where = f"{location}.changes[{index}]"
+            if row["action"] == "unchanged":
+                continue
+            if "summary" not in row:
+                advisory.append(
+                    f"{where} has no summary. Add one plain line saying what changes and what it means for the user, "
+                    "so he can decide without comparing Now and Proposed."
+                )
+            elif words(row["summary"]) > PLAN_ROW_SUMMARY_WORDS:
+                advisory.append(f"{where}.summary has {words(row['summary'])} words; aim for {PLAN_ROW_SUMMARY_WORDS} or fewer.")
 
 
 def _plain(text):
@@ -325,7 +341,7 @@ def check_report_gates(document, *, operation=False):
     """Return `(blocking, advisory)` check messages for an operation status report or brief."""
     blocking, advisory = [], []
     is_brief = document.get("posture") == "brief"
-    _check_plan_diffs(document, blocking)
+    _check_plan_diffs(document, blocking, advisory)
     _check_title_and_spine(document, blocking, advisory)
     _check_report_phone_links(document, blocking, advisory, is_brief=is_brief)
     _check_editorial_discipline(document, blocking, advisory, is_brief=is_brief)
@@ -436,7 +452,7 @@ def check_delivery_gates(document, body=None, *, attachments=()):
     """Return `(blocking, advisory)` check messages for a proactive delivery and its Markdown document."""
     blocking, advisory = [], []
     is_brief = document.get("posture") == "brief"
-    _check_plan_diffs(document, blocking)
+    _check_plan_diffs(document, blocking, advisory)
     _check_title_and_spine(document, blocking, advisory)
     _check_delivery_phone_links(document, blocking, advisory, attachments=attachments, is_brief=is_brief)
     _check_editorial_discipline(document, blocking, advisory, is_brief=is_brief)

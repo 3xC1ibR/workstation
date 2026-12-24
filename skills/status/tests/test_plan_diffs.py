@@ -134,6 +134,25 @@ class PlanDiffTests(unittest.TestCase):
                     blocking, _ = gates(document)
                     self.assertTrue(any("raw identifiers" in issue for issue in blocking))
 
+    def test_row_summary_is_accepted_and_its_absence_or_length_is_flagged(self):
+        summarized = {**ROWS[2], "summary": "Start the review when the backup finishes."}
+        wordy = {**ROWS[1], "summary": " ".join(["word"] * 21)}
+        plan = {"changes": [summarized, wordy, ROWS[3], ROWS[4]]}
+        for validate, gates, document in (
+            (validate_report, check_report_gates, {**REPORT, "plan_diffs": [plan]}),
+            (validate_delivery, check_delivery_gates, {**DELIVERY, "plan_diff": plan}),
+        ):
+            with self.subTest(gates=gates):
+                validate(document)
+                blocking, advisory = gates(document)
+                self.assertEqual([issue for issue in blocking if "changes[" in issue], [])
+                flagged = [issue for issue in advisory if ".changes[" in issue]
+                self.assertEqual(len(flagged), 2)
+                self.assertIn("changes[1].summary has 21 words", flagged[0])
+                self.assertIn("changes[2] has no summary", flagged[1])
+        with self.assertRaisesRegex(ValueError, "summary must be nonempty text"):
+            validate_delivery({**DELIVERY, "plan_diff": {"changes": [{**ROWS[0], "summary": " "}]}})
+
     def test_internal_draft_version_changelogs_are_blocked_from_plan_diffs(self):
         for bad_header in (
             {"title": "What Fable changed from draft v1 to v2"},

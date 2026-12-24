@@ -123,6 +123,7 @@ When proposing or reporting a schedule, rule, budget or service configuration ch
   "plan_diff": {
     "changes": [{
       "action": "modify", "target": "Nightly spending limit",
+      "summary": "Raise the nightly limit to $10 so a failed backup can retry once.",
       "current": "$8", "proposed": "$10",
       "effect": "A failed backup can retry once within the nightly budget."
     }]
