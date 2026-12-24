@@ -23,6 +23,7 @@ DAY, GIB = 86400, 1024 ** 3
 WATCHDOG = Path("/opt/projects/.agent-os/agents/rook/ops_watchdog_check.py")
 SESSION, OTHER_SESSION, OPEN_SESSION = ("11111111-1111-4111-8111-111111111111", "22222222-2222-4222-8222-222222222222",
                                         "33333333-3333-4333-8333-333333333333")
+THIRD_SESSION = "33333333-3333-4333-8333-333333333334"
 FAKE_AWS = '''#!{interpreter}
 """A local stand-in for the AWS CLI: objects are files below FAKE_S3, and every object has version v1."""
 import json, os, shutil, sys
@@ -687,7 +688,7 @@ class DefaultLimitTests(unittest.TestCase):
         self.assertEqual(job.LOG_ROTATION_THRESHOLD_BYTES, 50 * 1024 ** 2)
         self.assertEqual((job.LOG_ROTATION_ARCHIVES, job.RELEASE_BACKUPS_RETAINED), (2, 2))
         self.assertEqual((job.DOCKER_DISK_FILE_LIMIT_BYTES, job.DOCKER_PRUNE_INTERVAL_DAYS), (15 * GIB, 7))
-        self.assertEqual((job.LOG_ARCHIVE_AGE_DAYS, job.LOG_ARCHIVE_INTERVAL_DAYS), (30, 30))
+        self.assertEqual((job.LOG_ARCHIVE_AGE_DAYS, job.LOG_ARCHIVE_INTERVAL_DAYS), (14, 7))
         self.assertEqual(job.BUILD_FLOOR_BYTES, 30 * GIB)
 
 
@@ -874,15 +875,27 @@ class SessionSelectionTests(SessionLogFixture):
         self.assertIn(f"codex/sessions/2026/08/01/rollout-2026-08-01T10-00-00-{OTHER_SESSION}.jsonl.zst", selected)
         self.assertEqual(protection, {"open_thread_protection": "unavailable", "sessions_retained_for_open_threads": 0})
 
+    def test_sessions_codex_archived_are_selected_under_their_own_prefix(self):
+        name = f"rollout-2026-08-02T10-00-00-{THIRD_SESSION}.jsonl.zst"
+        archived = write(self.home / ".codex/archived_sessions" / name, content=b"zst-bytes")
+        recent = write(self.home / ".codex/archived_sessions" / name.replace("08-02", "12-02"), content=b"zst-bytes",
+                       modified=self.now - 13 * DAY)
+        selected, _ = self.select()
+        self.assertEqual(selected[f"codex/archived_sessions/{name}"], str(archived))
+        self.assertNotIn(str(recent), selected.values())
+        self.assertEqual(self.archive()[0]["status"], "archived")
+        self.assertFalse(archived.exists())
+        self.assertTrue(recent.exists())
+
     def test_a_session_with_one_recent_file_is_left_whole(self):
         os.utime(self.old[3], (self.recent, self.recent))
         selected, _ = self.select()
         self.assertEqual(sorted(selected.values()), [str(self.old[4])])
 
-    def test_the_age_limit_is_thirty_days(self):
+    def test_the_age_limit_is_fourteen_days(self):
         for path in self.old[:4]:
-            os.utime(path, (self.now - 29 * DAY,) * 2)
-        os.utime(self.old[4], (self.now - 31 * DAY,) * 2)
+            os.utime(path, (self.now - 13 * DAY,) * 2)
+        os.utime(self.old[4], (self.now - 15 * DAY,) * 2)
         self.assertEqual(sorted(self.select()[0].values()), [str(self.old[4])])
 
     def test_sessions_of_conversations_that_are_not_archived_stay(self):
@@ -925,7 +938,7 @@ class SessionArchivalTests(SessionLogFixture):
         self.assertEqual(record["entries"][member]["sha256"], self.digests[self.old[0]])
         self.assertFalse((self.config.state / "staging" / label).exists())
         self.assertEqual(state["log_archive_last_at"], job.iso(self.now))
-        self.assertEqual(status["next_due_at"], job.iso(self.now + 30 * DAY))
+        self.assertEqual(status["next_due_at"], job.iso(self.now + 7 * DAY))
         lines = [line for line in self.receipt_lines() if line["rule"] == "session_log_archival"]
         self.assertEqual(sorted(line["path"] for line in lines), sorted(str(path) for path in self.old))
         self.assertTrue(all(line["version_id"] == "v1" and line["sha256"] for line in lines))
@@ -1021,8 +1034,8 @@ class SessionArchivalTests(SessionLogFixture):
         self.assertEqual(status["archive"]["source_removal"]["retained_changed"], 1)
         self.assertEqual(self.old[4].read_bytes(), bytes(reversed(original)))
 
-    def test_monthly_interval_force_and_preview(self):
-        state = {"log_archive_last_at": job.iso(self.now - 29 * DAY)}
+    def test_weekly_interval_force_and_preview(self):
+        state = {"log_archive_last_at": job.iso(self.now - 6 * DAY)}
         status, _ = self.archive(state)
         self.assertEqual((status["status"], status["next_due_at"]), ("not_due", job.iso(self.now + DAY)))
         self.assertEqual(self.aws_calls(), [])
@@ -1035,7 +1048,7 @@ class SessionArchivalTests(SessionLogFixture):
         self.assertEqual(self.archive(dict(state), forced=True)[0]["status"], "archived")
         self.assertFalse(self.old[0].exists())
 
-    def test_due_after_thirty_days_and_a_second_archive_in_one_month_gets_its_own_label(self):
+    def test_due_after_a_week_and_a_second_archive_in_one_month_gets_its_own_label(self):
         label = time.strftime("%Y-%m", time.localtime(self.now))
         self.assertEqual(self.archive()[0]["status"], "archived")
         again = write(self.project / f"{OPEN_SESSION}.jsonl", content=b"later session\n")
