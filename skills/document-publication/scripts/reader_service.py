@@ -44,7 +44,15 @@ class ReaderHandler(SimpleHTTPRequestHandler):
         except CLIENT_DISCONNECTS:
             self.close_connection = True
 
+    def accepted_host(self):
+        """Refuse a page on another site whose name was pointed at this machine to read the publications."""
+        port = self.server.server_port
+        return self.headers.get('Host') in {f'127.0.0.1:{port}', f'localhost:{port}', self.server.public_host}
+
     def do_GET(self):
+        if not self.accepted_host():
+            self.send_error(403)
+            return
         path = unquote(urlsplit(self.path).path)
         if path == '/reader' or path.startswith('/reader/'):
             path = path[len('/reader'):] or '/'
@@ -84,6 +92,7 @@ class ReaderHandler(SimpleHTTPRequestHandler):
 class ReaderServer(ThreadingHTTPServer):
     def __init__(self, address, state, failure_log):
         self.failure_log = failure_log
+        self.public_host = urlsplit(read_registry(state)['origin']).netloc
         super().__init__(address, functools.partial(ReaderHandler, directory=str(state / 'site')))
 
     def handle_error(self, request, client_address):

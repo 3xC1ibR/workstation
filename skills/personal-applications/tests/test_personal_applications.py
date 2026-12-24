@@ -5,6 +5,7 @@ from __future__ import annotations
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import json
 from pathlib import Path
+import socket
 import subprocess
 import sys
 import tempfile
@@ -365,9 +366,20 @@ class DirectoryServerTests(unittest.TestCase):
         self.root = Path(self.tmp.name) / "state"
 
         # Start a tiny upstream server to verify /proxy/<id>/ forwarding.
+        self.upstream_changes = changes = []
+
         class UpstreamHandler(BaseHTTPRequestHandler):
             def log_message(self, *args):
                 pass
+
+            def do_POST(self):
+                self.rfile.read(int(self.headers.get("Content-Length") or 0))
+                changes.append((self.command, self.path))
+                self.send_response(200)
+                self.send_header("Content-Length", "0")
+                self.end_headers()
+
+            do_PUT = do_PATCH = do_DELETE = do_POST
 
             def do_GET(self):
                 if self.path == "/manifest.webmanifest":
@@ -512,6 +524,42 @@ class DirectoryServerTests(unittest.TestCase):
         )
         self.assertEqual(exit_code, 0)
         self.assertIsNotNone(self.store.resolve_site_file("cli-app", "index.html"))
+
+    def test_foreign_pages_cannot_change_proxied_applications(self):
+        url = f"{self.base}/proxy/backend-tool/change"
+        refused = ({"Origin": "https://evil.example"}, {"Origin": "null"}, {"Sec-Fetch-Site": "cross-site"},
+                   {"Origin": "https://workstation.tailnet.ts.net.evil.example"})
+        accepted = ({"Origin": self.base}, {"Origin": "https://workstation.tailnet.ts.net:8447"},
+                    {"Origin": "https://workstation.tailnet.ts.net"}, {"Sec-Fetch-Site": "same-origin"}, {})
+        for method in ("POST", "PUT", "PATCH", "DELETE"):
+            for headers in refused:
+                with self.subTest(method=method, headers=headers):
+                    self.assertEqual(http_request(url, method=method, data={}, headers=headers)[0], 403)
+        self.assertEqual(self.upstream_changes, [])
+        for headers in accepted:
+            with self.subTest(headers=headers):
+                self.assertEqual(http_request(url, method="POST", data={}, headers=headers)[0], 200)
+        self.assertEqual(len(self.upstream_changes), len(accepted))
+
+    def test_unread_request_body_is_never_parsed_as_another_request(self):
+        host = "workstation.tailnet.ts.net:8447"
+        hidden = (f"POST /proxy/backend-tool/change HTTP/1.1\r\nHost: {host}\r\nOrigin: https://{host}\r\n"
+                  "Content-Type: application/json\r\nContent-Length: 2\r\n\r\n{}")
+        for method, path in (("POST", "/nowhere"), ("POST", "/api/pin"), ("PUT", "/nowhere"), ("DELETE", "/nowhere"),
+                             ("PATCH", "/nowhere"), ("OPTIONS", "/nowhere"), ("GET", "/health"),
+                             ("POST", "/proxy/unregistered/"), ("POST", "/proxy/backend-tool/change"),
+                             ("POST", "/api/operations/jobs/control"), ("POST", "/api/feedback")):
+            with self.subTest(method=method, path=path), socket.create_connection(("127.0.0.1", self.port), timeout=5) as client:
+                client.sendall((f"{method} {path} HTTP/1.1\r\nHost: {host}\r\nOrigin: https://evil.example\r\n"
+                                f"Content-Type: text/plain\r\nContent-Length: {len(hidden)}\r\n\r\n{hidden}").encode())
+                received = b""
+                try:
+                    while chunk := client.recv(65536):
+                        received += chunk
+                except ConnectionResetError:
+                    pass
+                self.assertEqual(received.count(b"HTTP/1.1 "), 1)
+        self.assertEqual(self.upstream_changes, [])
 
     def test_reverse_proxy_reports_slow_upstream_as_timeout(self):
         original = directory_server.UPSTREAM_TIMEOUT_SECONDS

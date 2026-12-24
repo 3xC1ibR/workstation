@@ -1,6 +1,4 @@
 import contextlib
-import functools
-from http.server import ThreadingHTTPServer
 import io
 import json
 from pathlib import Path
@@ -11,14 +9,14 @@ import threading
 import unittest
 from unittest.mock import patch
 from urllib.error import HTTPError
-from urllib.request import urlopen
+from urllib.request import Request, urlopen
 
 SCRIPTS = Path(__file__).resolve().parents[1] / 'scripts'
 sys.path.insert(0, str(SCRIPTS))
 import publication
 import publish_document
 from install import install_link, migrate
-from reader_service import ReaderHandler
+from reader_service import ReaderServer
 from reader_presentation import FEEDBACK_ORIGIN, FEEDBACK_SCRIPT
 
 
@@ -183,7 +181,7 @@ class PublicationTests(unittest.TestCase):
 
     def test_http_delivery_hash_and_unpublished_paths(self):
         entry = publication.register(self.state, self.source)
-        server = ThreadingHTTPServer(('127.0.0.1', 0), functools.partial(ReaderHandler, directory=str(self.state / 'site')))
+        server = ReaderServer(('127.0.0.1', 0), self.state, None)
         thread = threading.Thread(target=server.serve_forever, daemon=True)
         thread.start()
         try:
@@ -198,6 +196,13 @@ class PublicationTests(unittest.TestCase):
                 self.assertEqual(response.read().decode().count(FEEDBACK_SCRIPT), 1)
             with self.assertRaises(ValueError):
                 publication.verify(base + entry['path'], 'incorrect hash')
+            with urlopen(Request(base + entry['path'], headers={'Host': 'machine.example.ts.net'}), timeout=5) as response:
+                self.assertEqual(response.status, 200)
+            for host in ('rebound.example', f'rebound.example:{server.server_port}', 'machine.example.ts.net.evil.example'):
+                with self.assertRaises(HTTPError) as error:
+                    urlopen(Request(base + entry['path'], headers={'Host': host}), timeout=5)
+                self.assertEqual(error.exception.code, 403)
+                error.exception.close()
             for path in ('registry.json', 'snapshots/' + entry['id'] + '.md', '../registry.json', '%2e%2e/registry.json', 'unpublished/'):
                 with self.assertRaises(HTTPError) as error:
                     urlopen(base + path, timeout=5)

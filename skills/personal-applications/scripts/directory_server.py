@@ -292,6 +292,14 @@ def make_server(
             super().setup()
             self.connection.settimeout(15)
 
+        def end_headers(self):
+            # A refusal can leave its request body unread. On a kept connection those bytes would be parsed
+            # as another request, with whatever Host and Origin a page on another site wrote into them.
+            headers = getattr(self, "headers", None)
+            if headers and ((headers.get("Content-Length") or "0").strip() != "0" or headers.get("Transfer-Encoding")):
+                self.send_header("Connection", "close")
+            super().end_headers()
+
         def log_message(self, format_string, *args):
             if args and str(args[1] if len(args) > 1 else "").startswith(("4", "5")):
                 super().log_message(format_string, *args)
@@ -316,6 +324,13 @@ def make_server(
             if public:
                 allowed.add(public[0])
             return origin in allowed
+
+        def cross_site(self) -> bool:
+            """Whether a browser reports that a page outside this workstation's own addresses sent the request."""
+            origin = self.headers.get("Origin")
+            if origin:
+                return not trusted_notification_origin(origin, public)
+            return self.headers.get("Sec-Fetch-Site") == "cross-site"
 
         def send_payload(
             self,
@@ -468,6 +483,11 @@ def make_server(
                 return
             if not slash and method in ("GET", "HEAD"):
                 self.send_payload(308, b"", "text/plain; charset=utf-8", location=f"/proxy/{identifier}/")
+                return
+
+            # Applications see a loopback Host whatever the caller used, so refuse foreign pages here for all of them.
+            if method not in ("GET", "HEAD", "OPTIONS") and self.cross_site():
+                self.send_payload(403, {"error": "Open this application from the launcher before changing anything."})
                 return
 
             upstream_port = int(entry["port"])
