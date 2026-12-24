@@ -262,8 +262,9 @@ margin column and the two-column Brief and All begin at 1184 px.
     what was there.
   - *Plans written before summaries* lead with the agent's own words and claim
     nothing it did not write: the marked revision where the values are close,
-    otherwise the proposed state (the current state for a removal or an
-    unchanged row) as the decision line, then "Effect:" run into the agent's
+    otherwise the proposed state as the decision line (the current state for an
+    unchanged row; for a removal, "Removes:" run into the current state, because
+    what a removed thing does today otherwise reads as what will happen), then "Effect:" run into the agent's
     effect at 14 px secondary, then the facts line; Details holds what remains.
   - *Touched rows.* Every row the user changed carries a 3 px ink edge: an
     edited row, a row with only a note, a row the user added, and every open

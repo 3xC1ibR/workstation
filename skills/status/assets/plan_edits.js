@@ -508,7 +508,8 @@
         lines.push(make("p", row.proposed, "plan-lead"));
         shown.add("proposed");
       } else if (row.current !== null) {
-        lines.push(make("p", row.current, "plan-lead"));
+        // Without the label, what a removed thing does today reads as what will happen.
+        lines.push(labelled(row.action === "remove" ? "Removes" : null, row.current, "plan-lead"));
         shown.add("current");
       }
       if (row.effect !== null && !reference) {

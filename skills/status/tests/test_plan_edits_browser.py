@@ -149,6 +149,13 @@ class PlanEditorBrowserTests(unittest.TestCase):
                 PlanEdits(self.root).save(self.delivery, item_plans("delivery", DELIVERY), {}, revision)
         self.assertEqual(self.page_errors, [])
 
+    def test_a_removal_without_a_summary_never_reads_as_a_proposal(self):
+        page = self.open(PHONE)
+        lead = page.locator('.plan-row[data-action="remove"] .plan-lead')
+        self.assertEqual(lead.text_content(), "Removes Every hour")
+        for action in ("add", "replace"):
+            self.assertNotIn("Removes", page.locator(f'.plan-row[data-action="{action}"] .plan-lead').text_content())
+
     def test_marking_is_exact(self):
         page = self.open(DESKTOP)
         draw = lambda function, before, after: page.evaluate("""([name, before, after]) => {
