@@ -77,6 +77,11 @@ Code sessions:
   Claude Code SDK entrypoints (`CLAUDE_CODE_ENTRYPOINT=sdk*`) and transcript entries marked with
   software/SDK origins (`task_notification`, `task-notification`, `scheduled`, `system`, `sdk`) or
   `isCompactSummary`.
+- **Unproven turns are held, not sent:** A turn is delivered only when its transcript shows a person
+  typed it: a Claude Code prompt entry with a direct client (`cli`, `claude-vscode`,
+  `claude-desktop`), or a Codex session whose first record names a client and the source `cli` or
+  `vscode`. A missing, unreadable or ambiguous transcript leaves the turn in the local queue,
+  prints `Stoic sync held ...` to stderr, and is checked again at the next `Stop` or `SessionEnd`.
 - **Host-managed sync boundaries:** In host-managed sessions (such as Ribbon Field across clients
   or terminal delegates), any conversation sync belongs to the host's own bridge if configured—not
   the standalone hooks. Do not assume every provider is live or that all hosts and sources are
