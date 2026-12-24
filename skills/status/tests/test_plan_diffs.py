@@ -195,4 +195,6 @@ class PlanDiffTests(unittest.TestCase):
         for expected in ("Editable change plan", "Overnight workstreams", "Fallback check: Daily",
                          "Review start: 02:00 -> 02:15", "Wake trigger: Timer -> Completion event"):
             self.assertIn(expected, rendered)
+        summarized = {"changes": [{**ROWS[1], "summary": "Start the review 15 minutes later."}]}
+        self.assertIn("Start the review 15 minutes later.", plan_text({**REPORT, "plan_diffs": [summarized]}))
         self.assertEqual(plan_text(REPORT), "")

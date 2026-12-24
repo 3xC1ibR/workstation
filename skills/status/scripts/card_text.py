@@ -105,6 +105,8 @@ def plan_text(document):
             elif "current" in row:
                 detail = f": {row['current']}"
             lines.append(f"    - [x] {symbol} ({action}) {row.get('target', '')}{detail}")
+            if row.get("summary"):
+                lines.append(f"      {row['summary']}")
     return "\n".join(lines)
 
 

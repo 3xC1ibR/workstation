@@ -242,8 +242,9 @@ margin column and the two-column Brief and All begin at 1184 px.
     suggestion: each changed stretch reads as its deleted words, struck through
     in secondary ink (`del`), then its inserted words, in ink and underlined
     (`ins`), at medium weight in a 14 px revision line. A change that contains
-    no letter or number is never marked; the new punctuation simply reads as
-    text. The author's spacing is kept exactly: the only space added separates
+    no word is never marked; the new punctuation simply reads as text. A
+    number's sign, currency and percent belong to it and a comparison sign
+    counts as a word, because "> 5" and "< 5" are different instructions. The author's spacing is kept exactly: the only space added separates
     a struck run from the inserted run that replaces it. A kept word stays
     unmarked, except a word of up to three letters (and, the, of) between two
     parts of a rewritten phrase, which joins it. Marking never relies on
@@ -612,14 +613,14 @@ Preferences opens from the review header. Active instructions are editable in pl
   plans hard to parse after round 1: every row was a stack of Now, Proposed and
   Effect paragraphs, compared by eye, and a phone screen held one and a half
   rows. Blind critics asked for the decision first, about three rows per phone
-  screen, labels that cost no line, the title as the only heavy line, sizes and
-  a total on removal plans, and an estimate that no longer reads as describing
-  the user's edit. A row is now its name, the agent's one-line summary, a
-  word-level revision only where the values are close enough to mark, the note,
-  and one facts line ending in Details, which holds the full values with
-  run-in labels on phones. An edited row leads with the user's words marked
-  against the agent's, names the summary "Agent proposed", and keeps the
-  agent's estimate in Details. Showing a word diff of every pair was rejected:
+  screen, labels that cost no line and the title as the only heavy line. A row
+  is now its name, the agent's one-line summary, a word-level revision only
+  where the values are close enough to mark, the note, and one facts line
+  ending in Details, which holds the full values. An edited row leads with the
+  user's own sentence, only the changed words underlined; critics found struck
+  and inserted words mixed in one paragraph hard to read as a statement of what
+  will happen. A header total of removal sizes was tried and removed, because it
+  came from numbers in the agent's prose. Showing a word diff of every pair was rejected:
   most agent rows rewrite the sentence, and marking two unrelated sentences is
   noise. It supersedes the always-visible value list and the closed "Agent's
   version" disclosure of round 1; the framed checklist, the checkbox column,

@@ -24,8 +24,20 @@
   const EDIT_MARKING = {hunks: 4, similarity: .35, loose: 2};      // the user's words against the agent's proposal
   const PROPOSAL_MARKING = {hunks: 3, similarity: .5, loose: 0};   // an agent's proposed value against the current one
   const SHARED_WORDS = 3;              // a marked revision keeps at least this many words of the original
-  const tokenize = text => text.match(/\s+|\p{N}+(?:[.:,]\p{N}+)*|[\p{L}\p{N}_'’]+|[^\s\p{L}\p{N}_]/gu) || [];
-  const wordsOf = text => text.toLowerCase().match(/\p{N}+(?:[.:,]\p{N}+)*|[\p{L}\p{N}_'’]+/gu) || [];
+  // A number keeps the marks that change its meaning (its sign, currency and percent), and a comparison sign counts as
+  // a word, so "5%" to "-5%" and "> 5" to "< 5" are marked. Other punctuation never is.
+  const hasWord = text => /[\p{L}\p{N}<>=≤≥±]/u.test(text);
+  function tokenize(text) {
+    const tokens = [];
+    for (const token of text.match(/\s+|\p{Sc}?\p{N}+(?:[.:,]\p{N}+)*%?|[\p{L}\p{N}_'’]+|[^\s\p{L}\p{N}_]/gu) || []) {
+      const last = tokens.length - 1;
+      const signed = /^[-−+]$/.test(tokens[last] || "") && (last === 0 || /^\s/.test(tokens[last - 1])) && /^\p{Sc}?\p{N}/u.test(token);
+      if (signed) tokens[last] += token;
+      else tokens.push(token);
+    }
+    return tokens;
+  }
+  const wordsOf = text => tokenize(text.toLowerCase()).filter(hasWord);
 
   // Shared words over all words (Dice), counting repeats once each.
   function similarity(a, b) {
@@ -68,7 +80,6 @@
     return ops;
   }
 
-  const hasWord = text => /[\p{L}\p{N}]/u.test(text);
 
   // Punctuation and spaces between two changes join the change around them, and so does one short word (and, the, of)
   // inside a rewritten phrase, where it matches by coincidence. A longer word or a number the author kept stays

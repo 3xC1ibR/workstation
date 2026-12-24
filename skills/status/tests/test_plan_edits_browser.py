@@ -263,6 +263,11 @@ class PlanEditorBrowserTests(unittest.TestCase):
                 self.assertEqual(compare("Timer", "Completion event")["mode"], "inline")
                 self.assertEqual(compare("A timer at 02:00", "The backup's completion event")["mode"], "inline")
                 self.assertEqual(compare("Every hour", "Every hour")["mode"], "same")
+                for before, after in (("Alert when load > 5", "Alert when load < 5"), ("Adjust by 5%", "Adjust by -5%"),
+                                      ("Cap spend at $20 a day", "Cap spend at €20 a day"), ("Keep 5 copies", "Keep 5% copies")):
+                    with self.subTest(before=before, after=after):      # a sign or unit changes the meaning, so it is marked
+                        self.assertEqual(compare(before, after)["mode"], "inline")
+                self.assertEqual(compare("Run `env -u NAME` first", "Run env -u NAME first")["mode"], "same")
                 rewrite = ("Sign CloudFront master reads and retain the Glacier storage class. Measure actual origin bytes "
                            "before any selective Standard copy.", "Keep master reads on S3 for one more month.")
                 self.assertEqual(compare(*rewrite, "EDIT_MARKING")["mode"], "whole")
