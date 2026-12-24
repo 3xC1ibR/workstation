@@ -153,6 +153,27 @@ class PlanDiffTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "summary must be nonempty text"):
             validate_delivery({**DELIVERY, "plan_diff": {"changes": [{**ROWS[0], "summary": " "}]}})
 
+    def test_row_summary_leads_the_row_and_folds_its_values_into_a_native_disclosure(self):
+        summary = "Start the review when the backup finishes, not at a fixed hour."
+        literal = '<b>A & B</b>'
+        plan = {"changes": [{**ROWS[2], "summary": summary}, ROWS[1], {**ROWS[0], "summary": literal}]}
+        markup = render_plan_diffs({**REPORT, "plan_diffs": [plan]})
+        rows = markup.split("<li data-row=")[1:]
+        summarized, legacy, escaped = rows
+        # The summary follows the target and precedes the kind line and the values, which open from Details.
+        self.assertIn(f'<p class="plan-row-summary">{summary}</p>', summarized)
+        self.assertLess(summarized.index("Wake trigger"), summarized.index(summary))
+        self.assertLess(summarized.index(summary), summarized.index('class="plan-subline"'))
+        self.assertIn('<details class="plan-static-details"><summary>Details</summary><dl class="plan-states">', summarized)
+        for value in (ROWS[2]["current"], ROWS[2]["proposed"], ROWS[2]["effect"]):
+            self.assertIn(value, summarized.split("<details", 1)[1])
+        # A row written without a summary keeps its values in view, with no disclosure and no invented line.
+        self.assertNotIn("plan-row-summary", legacy)
+        self.assertNotIn("<details", legacy)
+        self.assertIn("<dt>Now</dt><dd>02:00</dd>", legacy)
+        self.assertIn(f'<p class="plan-row-summary">{escape(literal)}</p>', escaped)
+        self.assertNotIn("<b>", markup)
+
     def test_internal_draft_version_changelogs_are_blocked_from_plan_diffs(self):
         for bad_header in (
             {"title": "What Fable changed from draft v1 to v2"},

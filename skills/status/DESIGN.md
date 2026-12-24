@@ -196,50 +196,91 @@ margin column and the two-column Brief and All begin at 1184 px.
     the user skips, edits, notes or adds, it counts what will be carried out,
     rows the user added included ("5 changes included", "6 removals included"),
     then in secondary ink what the user changed: "2 skipped · 1 edited · 1 added
-    · 1 note · 1 unchanged". It is one run of text that wraps word by word with
+    · 1 note · 1 unchanged". A plan of removals whose every current state names
+    one size in one unit states the total of the included rows right after the
+    count ("6 removals included · 7.74 GiB"), so what skipping a row costs reads
+    without opening six sentences; it is left out once the user adds a row,
+    whose size is unknown. It is one run of text that wraps word by word with
     each separator kept on the word before it. On desktop the shared owner
     stands at the right. Below 641 px the owner trails the same left-aligned run
     on every plan ("4 additions · By Marshall"), never as a right-aligned
     wrapped fragment, so who proposed a plan never depends on screen width.
-  - *Row.* Two columns. The decision column (28 px desktop, 30 px phone) holds
-    one native graphite checkbox (16 px, 18 px phone) centred on the title's
-    first line with a 32 px (44 px phone) target, named "Include <target>".
-    Checked means the change goes ahead; the box carries no word, so it never
-    reads as its own opposite. Everything else starts on one edge: the target
-    (16 px, 15 px phone, 600), then one 13 px description line (the kind and the
-    state words, amber Edited, Skipped and Added by you, in secondary ink; scope
-    and an owner that is not shared in tertiary), set as running text that wraps
-    word by word with each separator kept on the word before it. Edit is the
-    only ink word at the title line's right (14 px medium); a row the user added
-    has Remove beside it. Controls are ink words at the right; descriptions sit
-    at the left in secondary and tertiary ink.
-  - *Values.* One definition list in one order: Now in secondary ink, Proposed
-    (or Your edit) in ink at medium weight (the one emphasised value, never a
-    semibold paragraph), the consequence at 14 px secondary, then the user's
-    note. On desktop the labels hang in a 64 px column and every value shares
-    one edge; a longer label such as "Agent's estimate" takes two lines in that
-    column rather than widening it. On phones each label stands above its value
-    so values use the body's full width. Two states never stand side by side.
+  - *Row.* A row reads the way a suggestion is read in a word processor or a
+    payee change is confirmed at a bank: what it is, one sentence to decide on,
+    what exactly changes, then the rest one tap away. Two columns. The decision
+    column (28 px desktop, 30 px phone) holds one native graphite checkbox (16
+    px, 18 px phone) centred on the title's first line with a 32 px (44 px
+    phone) target, named "Include <target>". Checked means the change goes
+    ahead; the box carries no word, so it never reads as its own opposite.
+    Everything else starts on one edge, in this order:
+    1. the target (16 px, 15 px phone, 600), the only heavy line in a row, with
+       Edit as the only ink word at its right (14 px medium; a row the user
+       added has Remove beside it);
+    2. *the decision line*: the agent's one-line summary (`summary`, 20 words
+       or fewer, saying what changes and what it means) in ink at 15/22 px
+       regular, so the sentence he approves is the first thing under the name;
+    3. *the marked revision*, only where the current and proposed values are
+       close enough to mark (below), at 14/20 px secondary;
+    4. the user's note, "Your note:" run into it;
+    5. *the facts line*, 13 px running text that wraps word by word with each
+       separator kept on the word before it: the kind (in a mixed plan), scope
+       and an owner that is not shared in tertiary, the state words (amber
+       Edited, Skipped, Added by you), then Details with the shared chevron.
+       With no fact to state (a plan of one kind with no scope), Details trails
+       the decision line instead of taking a line of its own.
+    About three rows fit an iPhone screen at once where the round-1 rows fit
+    one and a half; a seven-row removal plan is one screen.
+  - *Details* (`aria-expanded`, 44 px target on phones) opens in place every
+    full value not already read whole, as one definition list in one order:
+    Now, Proposed (Agent's version on an edited row), then the effect (Agent's
+    estimate on an edited row), values at 14/20 px with Proposed in ink and the
+    rest secondary. On desktop the labels hang in a 64 px column on one value
+    edge; on phones each label runs into its value, so no label costs a line.
+    Additions draw no Now unless the agent gave a current context; removals and
+    unchanged rows draw no Proposed. Two states never stand side by side.
+  - *Marking a revision.* Values are compared word by word (numbers and times
+    such as 07:15 or 3.865 are one word) and marked as a word processor marks a
+    suggestion: each changed stretch reads as its deleted words, struck through
+    in secondary ink (`del`), then its inserted words, in ink and underlined
+    (`ins`), at medium weight in a 14 px revision line. Marking never relies on
+    colour, and a screen reader hears "[removed: …]" and "[added: …]" from
+    clipped generated text. Most agent rows rewrite a sentence, and a diff of
+    two unrelated sentences is noise, so an agent's current and proposed values
+    are marked only when they share at least 50% of their words (Dice), keep at
+    least three, and differ in at most three stretches; values of six words or
+    fewer always compare, as a struck value then its new value ("$100" to
+    "$20"). Otherwise nothing is marked: the summary carries the meaning and
+    Details holds both values whole. The user's edit is marked against the
+    agent's proposal more readily (35% shared, or at most two stretches, with
+    at least three shared words and at most four stretches), because he knows
+    what was there.
+  - *Plans written before summaries* lead with the agent's own words and claim
+    nothing it did not write: the marked revision where the values are close,
+    otherwise the proposed state (the current state for a removal or an
+    unchanged row) as the decision line, then "Effect:" run into the agent's
+    effect at 14 px secondary, then the facts line; Details holds what remains.
   - *Touched rows.* Every row the user changed carries a 3 px ink edge: an
     edited row, a row with only a note, a row the user added, and every open
     form. The edge stays inside the row, from its top divider to its bottom
     divider.
-  - *Edited row.* Now, "Your edit" in Proposed's place, then the consequence
-    without a tap, labelled "Agent's estimate": the agent's effect for its own
-    proposal, in the quiet ink of every effect, never presented as the verified
-    effect of the user's edit. Then "Your note", then one closed "Agent's
-    version" disclosure holding only the agent's original proposal, readable and
-    unstruck.
-  - *Skipped row.* Two lines on the quiet surface: the empty checkbox and the
-    title in secondary ink (plain text, not struck), then the description line,
-    which ends "Skipped · Details" (after the kind, where the plan shows kinds
-    on rows) with the shared chevron after Details. Details (`aria-expanded`)
-    opens the values in place and never changes inclusion; on phones it has its
-    own 44 px target, clear of the checkbox's. A note the user wrote stays
-    visible.
-  - *Unchanged rows* are reference: quiet surface, 15 px secondary title, No
-    change, Edit alone. Rows the user added stand before them with the ink edge
-    and no checkbox.
+  - *Edited row.* The user's words lead, because they are what will be carried
+    out: "Your edit:" run into the user's proposal, marked against the agent's
+    where the two are close enough to mark and otherwise read whole. Then
+    "Agent proposed:" run into the agent's summary at 14 px secondary, so the
+    summary is never read as a description of the user's version; then Your
+    note; then the facts line with amber Edited. The agent's full proposal and
+    its effect wait in Details as "Agent's version" and "Agent's estimate",
+    never as the verified effect of the user's edit.
+  - *Skipped row.* On the quiet surface in secondary ink: the empty checkbox
+    and the title (plain text, not struck, 500), the summary at 14 px, then the
+    facts line ending "Skipped · Details". Details opens the values in place and
+    never changes inclusion; on phones it has its own 44 px target, clear of the
+    checkbox's. A note the user wrote stays visible.
+  - *Unchanged rows* are reference: quiet surface, 15 px secondary title, the
+    summary or current state at 14 px secondary, "No change · Details", Edit
+    alone. Rows the user added stand before them with the ink edge and no
+    checkbox: the title, the user's proposal as the decision line, the note,
+    and "Added by you".
   - *Footer.* + Add a change, and the save line naming the buttons that send the
     edits as the item's response panel names them ("Saved · Sent with your next
     Approve or Reply"); "Saving…" while saving; in critical ink "Not saved · Try
@@ -249,12 +290,14 @@ margin column and the two-column Brief and All begin at 1184 px.
     heading (Edit change, Propose a change, Add a change, Edit your change) with
     the kind at the right, Now and the agent's version as reference rows
     above the fields (so the agent's proposal stays in view while the user
-    rewrites it), then Target, Proposed and Note for the
-    agent as wrapping fields; a target takes no line breaks and Enter submits
-    it. Editing a row focuses Proposed. One solid Done or Add beside a text
-    Cancel, with "Use agent's version" as quiet text on the same line. Add stays
-    a disabled outline until Target and Proposed both have words; nothing is
-    saved before it is pressed.
+    rewrites it), then Target, Proposed and Note for the agent as wrapping
+    fields; a target takes no line breaks and Enter submits it. As the user
+    types, the agent's version marks his changes in place under the label
+    "Agent's version, with your changes", the way a suggested change is
+    previewed, wherever the two are close enough to mark. Editing a row focuses
+    Proposed. One solid Done or Add beside a text Cancel, with "Use agent's
+    version" as quiet text on the same line. Add stays a disabled outline until
+    Target and Proposed both have words; nothing is saved before it is pressed.
   - The triage sheet shows a single count line across all plans.
 - **Figures:** above the question on a one-column sheet they are a compact
   block between two hairlines, two per row, value first (20 px semibold over a
@@ -556,6 +599,24 @@ work already available for attention.
 Preferences opens from the review header. Active instructions are editable in place. Proposed instructions show the applicable scope and condition, with supporting evidence and counterevidence in one disclosure. Accepting a proposal preserves its evidence. Wide screens place the active list beside proposals. Phones read active instructions first.
 
 ## Decision record
+
+- 2026-12-24: **Each change reads in one pass: summary first, revisions marked
+  word by word (round 2, reference-rethink).** The user still found change
+  plans hard to parse after round 1: every row was a stack of Now, Proposed and
+  Effect paragraphs, compared by eye, and a phone screen held one and a half
+  rows. Blind critics asked for the decision first, about three rows per phone
+  screen, labels that cost no line, the title as the only heavy line, sizes and
+  a total on removal plans, and an estimate that no longer reads as describing
+  the user's edit. A row is now its name, the agent's one-line summary, a
+  word-level revision only where the values are close enough to mark, the note,
+  and one facts line ending in Details, which holds the full values with
+  run-in labels on phones. An edited row leads with the user's words marked
+  against the agent's, names the summary "Agent proposed", and keeps the
+  agent's estimate in Details. Showing a word diff of every pair was rejected:
+  most agent rows rewrite the sentence, and marking two unrelated sentences is
+  noise. It supersedes the always-visible value list and the closed "Agent's
+  version" disclosure of round 1; the framed checklist, the checkbox column,
+  the header and the footer remain.
 
 - 2026-12-23: **An edited row states its consequence; the phone header keeps to
   one line (reference-rethink, round 5).** All three blind critics named the

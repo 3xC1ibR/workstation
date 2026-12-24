@@ -13,6 +13,136 @@
   const KIND_PLURALS = {add: "additions", modify: "updates", replace: "replacements", remove: "removals"};
   const PAIRED_LIMIT = 28;            // reference values this short stand side by side in an edit form
 
+  // ---- Word-level comparison
+  // Two values are compared word by word, the way a word processor's suggestion mode marks a revision: each changed
+  // stretch reads as its deleted words, struck, then its inserted words, underlined. Rewritten sentences are not
+  // marked, because a diff of two unrelated sentences is noise; the summary carries their meaning and the full values
+  // are one tap away. A user's edit is marked more readily than an agent's rewrite, since the user knows what was
+  // there. Values of a few words always read as "from, to" (a time, an amount, a count).
+  const SHORT_VALUE = 6;               // words: values this short always compare, as a struck value then its new value
+  const EDIT_MARKING = {hunks: 4, similarity: .35, loose: 2};      // the user's words against the agent's proposal
+  const PROPOSAL_MARKING = {hunks: 3, similarity: .5, loose: 0};   // an agent's proposed value against the current one
+  const SHARED_WORDS = 3;              // a marked revision keeps at least this many words of the original
+  const tokenize = text => text.match(/\s+|\p{N}+(?:[.:,]\p{N}+)*|[\p{L}\p{N}_'’]+|[^\s\p{L}\p{N}_]/gu) || [];
+  const wordsOf = text => text.toLowerCase().match(/\p{N}+(?:[.:,]\p{N}+)*|[\p{L}\p{N}_'’]+/gu) || [];
+
+  // Shared words over all words (Dice), counting repeats once each.
+  function similarity(a, b) {
+    const x = wordsOf(a), y = wordsOf(b);
+    if (!x.length || !y.length) return x.length === y.length ? 1 : 0;
+    const counts = new Map();
+    for (const word of x) counts.set(word, (counts.get(word) || 0) + 1);
+    let shared = 0;
+    for (const word of y) {
+      if (counts.get(word)) { shared += 1; counts.set(word, counts.get(word) - 1); }
+    }
+    return (2 * shared) / (x.length + y.length);
+  }
+
+  // Longest common subsequence of two token lists as ["eq" | "del" | "add", oldIndex, newIndex].
+  function sequence(a, b) {
+    let start = 0;
+    while (start < a.length && start < b.length && a[start] === b[start]) start += 1;
+    let endA = a.length, endB = b.length;
+    while (endA > start && endB > start && a[endA - 1] === b[endB - 1]) { endA -= 1; endB -= 1; }
+    const n = endA - start, m = endB - start, ops = [];
+    for (let k = 0; k < start; k += 1) ops.push(["eq", k, k]);
+    const width = m + 1, table = new Uint32Array((n + 1) * width);
+    for (let i = n - 1; i >= 0; i -= 1) {
+      for (let j = m - 1; j >= 0; j -= 1) {
+        table[i * width + j] = a[start + i] === b[start + j]
+          ? table[(i + 1) * width + j + 1] + 1
+          : Math.max(table[(i + 1) * width + j], table[i * width + j + 1]);
+      }
+    }
+    let i = 0, j = 0;
+    while (i < n && j < m) {
+      if (a[start + i] === b[start + j]) ops.push(["eq", start + i++, start + j++]);
+      else if (table[(i + 1) * width + j] >= table[i * width + j + 1]) ops.push(["del", start + i++, -1]);
+      else ops.push(["add", -1, start + j++]);
+    }
+    while (i < n) ops.push(["del", start + i++, -1]);
+    while (j < m) ops.push(["add", -1, start + j++]);
+    for (let k = 0; endA + k < a.length; k += 1) ops.push(["eq", endA + k, endB + k]);
+    return ops;
+  }
+
+  // One unchanged word between two changes reads as noise, so it joins the change around it.
+  function tidy(ops, tokens) {
+    const result = [];
+    for (let k = 0; k < ops.length;) {
+      if (ops[k][0] !== "eq") { result.push(ops[k++]); continue; }
+      let end = k;
+      while (end < ops.length && ops[end][0] === "eq") end += 1;
+      const run = ops.slice(k, end);
+      const words = run.filter(([, i]) => /[\p{L}\p{N}]/u.test(tokens[i])).length;
+      if (k > 0 && end < ops.length && words <= 1) for (const [, i, j] of run) result.push(["del", i, -1], ["add", -1, j]);
+      else result.push(...run);
+      k = end;
+    }
+    return result;
+  }
+
+  // Compare two values. The result is {mode, parts}: mode "inline" when the revision is worth marking, "whole" when
+  // the values are too different to mark, "same" when they match; parts are {same: text} or {del, ins} in reading order.
+  function compare(before, after, rule = PROPOSAL_MARKING) {
+    const x = tokenize(before || ""), y = tokenize(after || "");
+    if (!x.length || !y.length || x.length * y.length > 250000) return {mode: "whole", parts: []};
+    const parts = [];
+    let del = "", ins = "", same = "";
+    for (const [type, i, j] of tidy(sequence(x, y), x)) {
+      if (type === "eq") {
+        if (del || ins) { parts.push({del, ins}); del = ins = ""; }
+        same += x[i];
+      } else {
+        if (same) { parts.push({same}); same = ""; }
+        if (type === "del") del += x[i];
+        else ins += y[j];
+      }
+    }
+    if (del || ins) parts.push({del, ins});
+    if (same) parts.push({same});
+    const hunks = parts.filter(part => !("same" in part)).length;
+    if (!hunks) return {mode: "same", parts};
+    const sharedWords = parts.reduce((total, part) => total + ("same" in part ? wordsOf(part.same).length : 0), 0);
+    const short = Math.max(wordsOf(before).length, wordsOf(after).length) <= SHORT_VALUE;
+    const close = sharedWords >= SHARED_WORDS && hunks <= rule.hunks
+      && (similarity(before, after) >= rule.similarity || hunks <= rule.loose);
+    return {mode: short || close ? "inline" : "whole", parts};
+  }
+
+  // The marked revision as nodes: unchanged words as text, deleted words in del, inserted words in ins.
+  function revisionNodes(result) {
+    const nodes = [];
+    const space = () => document.createTextNode(" ");
+    for (const part of result.parts) {
+      if ("same" in part) { nodes.push(document.createTextNode(part.same)); continue; }
+      const removed = part.del.trim(), inserted = part.ins.trim();
+      if (/^\s/.test(part.del || part.ins)) nodes.push(space());
+      if (removed) nodes.push(make("del", removed));
+      if (removed && inserted) nodes.push(space());
+      if (inserted) nodes.push(make("ins", inserted));
+      if (/\s$/.test(part.ins || part.del)) nodes.push(space());
+    }
+    return nodes;
+  }
+
+  // A plan of removals whose every current state names one size in one unit is totalled in its header, so the
+  // space a removal reclaims, and what skipping it costs, reads without opening six sentences.
+  const SIZE = /(\d+(?:\.\d+)?)\s?([KMGT]i?B)\b/g;
+  function removalTotal(plan, rowEdits) {
+    const rows = plan.rows.filter(row => row.action !== "unchanged");
+    if (!rows.length || rows.some(row => row.action !== "remove")) return null;
+    let unit = null, total = 0;
+    for (const row of rows) {
+      const found = [...(row.current || "").matchAll(SIZE)];
+      if (found.length !== 1 || (unit && found[0][2] !== unit)) return null;
+      unit = found[0][2];
+      if ((rowEdits[row.index] || {}).included !== false) total += parseFloat(found[0][1]);
+    }
+    return `${Number(total.toFixed(total >= 10 ? 1 : 2))} ${unit}`;
+  }
+
   let record = connection.record || {revision: 0, plans: {}};
   let edits = structuredClone(record.plans || {});
   let saving = null, queued = false, conflict = false, failed = "";
@@ -29,6 +159,7 @@
       index: row.dataset.row,
       action: row.dataset.action,
       target: row.querySelector(".plan-target strong")?.textContent || "",
+      summary: textOf(row, ".plan-row-summary"),
       scope: textOf(row, ".plan-scope"),
       owner: textOf(row, ".plan-owner"),
       current: textOf(row, ".plan-state-current dd"),
@@ -186,7 +317,9 @@
       const noun = kindNoun && !added ? kindNoun : ["change", "changes"];
       lead = included ? `${plural(included, ...noun)} included` : `No ${noun[1]} included`;
     }
+    const size = added ? null : removalTotal(plan, rowEdits);
     const detail = [
+      size,
       skipped && `${skipped} skipped`,
       edited && `${edited} edited`,
       added && `${added} added`,
@@ -246,6 +379,19 @@
     return button;
   }
 
+  // A paragraph that opens with a run-in label ("Your edit", "Agent proposed", "Your note", "Effect"), so a label never
+  // costs a line of its own.
+  function labelled(label, content, className) {
+    const line = make("p", null, className);
+    if (label) line.append(make("span", label, "plan-label"), " ");
+    line.append(...(Array.isArray(content) ? content : [content]));
+    return line;
+  }
+
+  // A row reads in the order of the decision: the change's name and its checkbox, then one plain line saying what
+  // changes and what it means (the agent's summary), the marked revision when the values are close enough to mark,
+  // the user's note, and one quiet line of facts that ends in Details. Details opens every full value not already shown
+  // whole: Now, Proposed (the agent's version, on an edited row) and the effect (the agent's estimate, on an edited row).
   function drawRow(plan, row) {
     const edit = rowEdit(plan.location, row.index);
     const included = edit.included !== false;
@@ -254,6 +400,7 @@
     const amended = targetEdited || proposedEdited;
     const key = `${plan.location}:${row.index}`;
     const currentTarget = edit.target ?? row.target;
+    const reference = row.action === "unchanged" && !amended;
 
     const element = make("li", null, "plan-row");
     element.dataset.row = row.index;
@@ -284,66 +431,89 @@
       check.append(toggle);
     }
 
-    // The values: the user's version replaces the agent's in place. Every included row states a consequence without a
-    // tap; on an edited row it is the agent's estimate for its own proposal, labelled as such, never as the effect of the
-    // user's edit. The agent's original proposal waits behind one closed disclosure.
-    const pairs = [];
-    if (row.current !== null) pairs.push(["Now", row.current, "current"]);
-    if (proposedEdited) pairs.push(["Your edit", edit.proposed || "Nothing", "proposed"]);
-    else if (row.proposed !== null) pairs.push(["Proposed", row.proposed, "proposed"]);
-    if (row.effect !== null) pairs.push([proposedEdited ? "Agent's estimate" : "Effect", row.effect, "effect"]);
-    const notePair = edit.note ? ["Your note", edit.note, "note"] : null;
-    if (notePair && included) pairs.push(notePair);
-    const agentPairs = [];
-    if (proposedEdited && row.proposed !== null) agentPairs.push(["Proposed", row.proposed, "proposed"]);
-
     const header = make("div", null, "plan-target");
     const titleLine = make("div", null, "plan-title-line");
     titleLine.append(make("strong", currentTarget));
     if (targetEdited) titleLine.append(make("span", `Was ${row.target}`, "plan-was"));
-    // A skipped row ends the line under its title with Details, which opens its values in place and never changes
-    // whether the change is included.
-    const hidden = included ? [] : [...pairs, ...agentPairs.map(([, value, kind]) => ["Agent's version", value, kind])];
-    let details = null, detailsToggle = null;
-    if (hidden.length) {
-      detailsToggle = make("button", "Details", "quiet plan-details-toggle");
-      details = make("div", null, "plan-details");
-      details.append(valueList(hidden));
-      disclosure(`${key}:details`, detailsToggle, details);
-    }
-    header.append(titleLine, subline(
-      (!plan.kind || row.action === "unchanged") && make("span", KINDS[row.action] || row.action, "plan-action"),
-      row.scope !== null && make("span", row.scope, "plan-context"),
-      row.owner !== null && make("span", row.owner, "plan-context"),
-      amended && make("span", "Edited", "plan-mark plan-mark--edited"),
-      !included && make("span", "Skipped", "plan-mark plan-mark--skipped"),
-      detailsToggle,
-    ));
+    header.append(titleLine);
     if (connection.editable) {
       const strip = make("div", null, "plan-controls");
       strip.append(controlButton("Edit", `Edit ${currentTarget}`, "plan-edit", () => openRowForm(plan, row)));
       header.append(strip);
     }
 
-    const body = make("div", null, "plan-body");
-    body.append(header);
-    if (included) {
-      if (pairs.length) body.append(valueList(pairs));
-      if (agentPairs.length) {
-        const agent = make("div", null, "plan-agent");
-        const toggle = make("button", "Agent's version", "quiet plan-agent-toggle");
-        const region = make("div", null, "plan-agent-region");
-        region.append(valueList(agentPairs));
-        disclosure(`${key}:agent`, toggle, region);
-        agent.append(toggle, region);
-        body.append(agent);
+    // What the row says without a tap. `shown` records the values already read whole, so Details does not repeat them.
+    const lines = [];
+    const shown = new Set();
+    if (proposedEdited) {
+      // The user's words lead: they are what will be carried out. They are marked against the agent's proposal where
+      // the two are close enough to mark; the agent's summary follows, named as the agent's, because it describes the
+      // agent's version and not the user's.
+      const yours = edit.proposed || "";
+      const result = yours && row.proposed !== null ? compare(row.proposed, yours, EDIT_MARKING) : {mode: "whole"};
+      lines.push(labelled("Your edit", result.mode === "inline" ? revisionNodes(result) : (yours || "Nothing"), "plan-lead plan-lead--yours"));
+      if (row.summary !== null) lines.push(labelled("Agent proposed", row.summary, "plan-gist"));
+    } else if (row.summary !== null) {
+      lines.push(make("p", row.summary, "plan-lead"));
+      if (!reference && row.current !== null && row.proposed !== null) {
+        const result = compare(row.current, row.proposed);
+        if (result.mode === "inline") {
+          const revision = make("p", null, "plan-revision");
+          revision.append(...revisionNodes(result));
+          lines.push(revision);
+        }
       }
     } else {
-      if (details) body.append(details);
-      // The user's own note stays in view on a skipped row: it is what the agent will read.
-      if (notePair) body.append(valueList([notePair]));
+      // A plan written before summaries leads with the agent's own words: the marked revision when the values are close,
+      // otherwise the proposed state (the current state for a removal or an unchanged row), then the effect.
+      const result = !reference && row.current !== null && row.proposed !== null ? compare(row.current, row.proposed) : {mode: "whole"};
+      if (result.mode === "inline") {
+        const lead = make("p", null, "plan-lead");
+        lead.append(...revisionNodes(result));
+        lines.push(lead);
+      } else if (row.proposed !== null && !reference) {
+        lines.push(make("p", row.proposed, "plan-lead"));
+        shown.add("proposed");
+      } else if (row.current !== null) {
+        lines.push(make("p", row.current, "plan-lead"));
+        shown.add("current");
+      }
+      if (row.effect !== null && included && !reference) {
+        lines.push(labelled("Effect", row.effect, "plan-effect"));
+        shown.add("effect");
+      }
     }
+    if (edit.note) lines.push(labelled("Your note", edit.note, "plan-note"));
 
+    const pairs = [];
+    if (row.current !== null && !shown.has("current")) pairs.push(["Now", row.current, "current"]);
+    if (row.proposed !== null && (proposedEdited || !shown.has("proposed"))) {
+      pairs.push([proposedEdited ? "Agent's version" : "Proposed", row.proposed, "proposed"]);
+    }
+    if (row.effect !== null && !shown.has("effect")) pairs.push([proposedEdited ? "Agent's estimate" : "Effect", row.effect, "effect"]);
+    let details = null, detailsToggle = null;
+    if (pairs.length) {
+      detailsToggle = make("button", "Details", "quiet plan-details-toggle");
+      details = make("div", null, "plan-details");
+      details.append(valueList(pairs));
+      disclosure(`${key}:details`, detailsToggle, details);
+    }
+    const factWords = [
+      (!plan.kind || row.action === "unchanged") && make("span", KINDS[row.action] || row.action, "plan-action"),
+      row.scope !== null && make("span", row.scope, "plan-context"),
+      row.owner !== null && make("span", row.owner, "plan-context"),
+      amended && make("span", "Edited", "plan-mark plan-mark--edited"),
+      !included && make("span", "Skipped", "plan-mark plan-mark--skipped"),
+    ].filter(Boolean);
+    // With no facts to state, Details trails the row's only line instead of taking a line of its own.
+    const trailing = detailsToggle && !factWords.length && lines.length === 1;
+    if (trailing) lines[0].append(" ", detailsToggle);
+    const facts = subline(...factWords, !trailing && detailsToggle);
+
+    const body = make("div", null, "plan-body");
+    body.append(header, ...lines);
+    if (facts.childElementCount) body.append(facts);
+    if (details) body.append(details);
     element.append(check, body);
     row.element.replaceWith(element);
     row.element = element;
@@ -359,7 +529,7 @@
     const header = make("div", null, "plan-target");
     const titleLine = make("div", null, "plan-title-line");
     titleLine.append(make("strong", change.target));
-    header.append(titleLine, subline(make("span", "Added by you", "plan-mark plan-mark--yours")));
+    header.append(titleLine);
 
     if (connection.editable) {
       const strip = make("div", null, "plan-controls");
@@ -382,10 +552,9 @@
 
     const body = make("div", null, "plan-body");
     body.append(header);
-    const pairs = [];
-    if (change.proposed) pairs.push(["Proposed", change.proposed, "proposed"]);
-    if (change.note) pairs.push(["Your note", change.note, "note"]);
-    if (pairs.length) body.append(valueList(pairs));
+    if (change.proposed) body.append(make("p", change.proposed, "plan-lead"));
+    if (change.note) body.append(labelled("Your note", change.note, "plan-note"));
+    body.append(subline(make("span", "Added by you", "plan-mark plan-mark--yours")));
     element.append(make("div", null, "plan-check"), body);
     return element;
   }
@@ -642,6 +811,26 @@
       onCancel: close,
     });
 
+    // As the user rewrites the proposal, the agent's version above the field marks the user's changes in place, the way a
+    // suggested change is previewed, wherever the two are close enough to mark.
+    const agentCell = proposed && row.proposed !== null ? [...formElement.querySelectorAll(".plan-form-reference > div")].at(-1) : null;
+    if (agentCell) {
+      const [term, definition] = agentCell.children;
+      const markChanges = () => {
+        const typed = proposed.input.value.trim();
+        const result = typed && typed !== row.proposed ? compare(row.proposed, typed, EDIT_MARKING) : {mode: "same"};
+        if (result.mode === "inline") {
+          term.textContent = "Agent's version, with your changes";
+          definition.replaceChildren(...revisionNodes(result));
+        } else {
+          term.textContent = "Agent's version";
+          definition.textContent = row.proposed;
+        }
+      };
+      proposed.input.addEventListener("input", markChanges);
+      markChanges();
+    }
+
     target.input.addEventListener("input", () => target.input.setCustomValidity(""));
     formElement.onsubmit = event => {
       event.preventDefault();
@@ -735,6 +924,6 @@
     target.input.focus();
   }
 
-  window.StatusPlanEdits = {summary: () => connection.summary || []};
+  window.StatusPlanEdits = {summary: () => connection.summary || [], compare, EDIT_MARKING, PROPOSAL_MARKING};
   drawAll();
 })();

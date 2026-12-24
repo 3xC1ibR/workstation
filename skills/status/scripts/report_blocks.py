@@ -98,8 +98,10 @@ def shared_owner(plan):
 def render_plan_diffs(record, *, nested=False, prefix=""):
     """Plans as plain HTML. `data-plan` and `data-row` name each plan and row, so the served page can attach editing.
 
-    Each row is its target, one line naming the kind of change and where it applies, then labelled values (Now,
-    Proposed, Effect) in one definition list. An owner shared by every row is stated once, in the counts line."""
+    Each row is its target, the agent's one-line summary when it wrote one, one line naming the kind of change and
+    where it applies, then labelled values (Now, Proposed, Effect) in one definition list. A row with a summary keeps
+    its values behind a native Details disclosure, so it reads in one line without the editor too. An owner shared by
+    every row is stated once, in the counts line."""
     blocks = []
     for location, plan in plan_blocks(record, prefix):
         title = plan.get("title") or ("" if nested else "Change plan")
@@ -122,13 +124,17 @@ def render_plan_diffs(record, *, nested=False, prefix=""):
                              for key, name, label in (("current", "current", "Now"), ("proposed", "proposed", "Proposed"),
                                                       ("effect", "effect", "Effect")) if key in change)
             details = f'<dl class="plan-states">{states}</dl>' if states else ""
+            row_summary = ""
+            if "summary" in change:
+                row_summary = f'<p class="plan-row-summary">{escape(change["summary"])}</p>'
+                if details:
+                    details = f'<details class="plan-static-details"><summary>Details</summary>{details}</details>'
             # A plan of one kind names it in its counts line; its rows do not repeat it.
             kind = (f'<span class="plan-action">{PLAN_KINDS[action][0]}</span>'
                     if len(kinds) > 1 or action == "unchanged" else "")
             rows.append(f'<li data-row="{index}" data-action="{action}"><div class="plan-target">'
-                        f'<div class="plan-title-line"><strong>{escape(change["target"])}</strong></div>'
-                        f'<div class="plan-subline">{kind}{context}</div>'
-                        f'</div>{details}</li>')
+                        f'<div class="plan-title-line"><strong>{escape(change["target"])}</strong></div></div>'
+                        f'{row_summary}<div class="plan-subline">{kind}{context}</div>{details}</li>')
         blocks.append(f'<div class="plan-diff" data-plan="{escape(location)}">{heading}{summary}<ul class="plan-counts" aria-label="Change counts">'
                       f'{"".join(counts)}</ul><ul class="plan-rows">{"".join(rows)}</ul></div>')
     return "".join(blocks)
