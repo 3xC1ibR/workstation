@@ -272,8 +272,9 @@ margin column and the two-column Brief and All begin at 1184 px.
   - *Edited row.* The user's words lead, because they are what will be carried
     out: "Your edit:" run into their full wording as one uninterrupted sentence
     in ink, exactly as written, with only the words they changed marked and no
-    struck words in it. Then "Replaces:" quotes the agent's words those took
-    the place of, at 14 px secondary, so the whole difference is on the row.
+    struck words in it. Then "Agent wrote:" quotes the agent's words those
+    took the place of, at 14 px secondary, so the whole difference is on the row
+    and the quotation is never mistaken for what runs today.
     Where the two versions are too different to mark, neither appears; an edit
     that only removes words has nothing to mark, so the removed words show
     struck in place. Then Your note, then the facts line with amber Edited.

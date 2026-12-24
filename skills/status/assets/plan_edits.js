@@ -170,12 +170,13 @@
     return result.parts.flatMap(part => "same" in part ? [part.same] : insertedNodes(part.ins));
   }
 
-  // The agent's words that a marked edit replaced, quoted in reading order; null when there are none to name.
+  // The agent's words that a marked edit replaced, quoted in reading order; null when there are none to name. An
+  // ellipsis marks a quotation that starts partway through the agent's sentence.
   function replacedWords(proposal, wording) {
     const result = proposal === null || !wording ? {mode: "whole"} : compare(proposal, wording, EDIT_MARKING);
     if (result.mode !== "inline" || !result.parts.some(part => hasWord(part.ins || ""))) return null;
-    const removed = result.parts.map(part => (part.del || "").trim()).filter(hasWord);
-    return removed.length ? removed.map(words => `“${words}”`).join(", ") : null;
+    const removed = result.parts.map((part, position) => [(part.del || "").trim(), position]).filter(([words]) => hasWord(words));
+    return removed.length ? removed.map(([words, position]) => `“${position ? "…" : ""}${words}”`).join(", ") : null;
   }
 
   let record = connection.record || {revision: 0, plans: {}};
@@ -489,7 +490,7 @@
       lines.push(labelled("Your edit", wording, "plan-lead"));
       shown.add("wording");
       const replaced = replacedWords(row.proposed, edit.proposed);
-      if (replaced) lines.push(labelled("Replaces", replaced, "plan-effect"));
+      if (replaced) lines.push(labelled("Agent wrote", replaced, "plan-effect"));
     } else if (row.summary !== null) {
       lines.push(make("p", row.summary, "plan-lead"));
       shown.add("summary");

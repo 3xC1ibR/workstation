@@ -177,7 +177,7 @@ class PlanEditorBrowserTests(unittest.TestCase):
         self.assertEqual(edit, {"text": "Run the daily backup hourly from the server", "ins": ["daily", "hourly"], "del": []})
         replaced = lambda before, after: page.evaluate("([b, a]) => window.StatusPlanEdits.replacedWords(b, a)", [before, after])
         self.assertEqual(replaced("Run the weekly backup nightly from the server", "Run the daily backup hourly from the server"),
-                         "“weekly”, “nightly”")
+                         "“…weekly”, “…nightly”")
         self.assertIsNone(replaced("Email the full report daily to the whole team", "Email the report daily to the team"))
         self.assertIsNone(replaced("Email the report daily", "Email the report daily at 07:15"))
         # An edit that only removes words shows them struck in place, without marking the words between them.
@@ -234,7 +234,7 @@ class PlanEditorBrowserTests(unittest.TestCase):
                 self.assertEqual(row("Wake trigger").locator("del").count(), 0)
                 self.assertEqual(row("Wake trigger").locator(".plan-lead").text_content(),
                                  "Your edit The backup's completion event starts the review, or 03:30 at the latest")
-                browser_tests.expect(row("Wake trigger").get_by_text(re.compile("Replaces “.*as soon as the backup is done”"))).to_be_visible()
+                browser_tests.expect(row("Wake trigger").get_by_text(re.compile("Agent wrote “.*as soon as the backup is done”"))).to_be_visible()
                 # Details, still open from above, holds the agent's version whole, its summary and its estimate.
                 details = row("Wake trigger").locator(".plan-details")
                 for value in (changes[0]["current"], changes[0]["proposed"], changes[0]["summary"], changes[0]["effect"]):
