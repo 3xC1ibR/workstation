@@ -83,6 +83,60 @@ def test_all_blocks_and_layouts_require_registered_applications(tmp_path):
         read_document(tmp_path, document)
 
 
+def serve_configuration(**routes):
+    return {"Web": {"walle.example.ts.net:443": {"Handlers": {
+        f"/{name}": {"Proxy": f"http://127.0.0.1:{port}"} for name, port in routes.items()}}}}
+
+
+def test_application_check_contacts_no_application(tmp_path):
+    """Requesting every application's page for each publication loaded the machine about 1,000 times a day."""
+    def probe(target):
+        pytest.fail(f"requested {target}")
+
+    def check(served, *applications):
+        reads = []
+
+        def read():
+            reads.append(served)
+            return served
+
+        store = DirectoryStore(tmp_path, tailscale_reader=read, probe_fn=probe)
+        path = tmp_path / "snapshot.json"
+        try:
+            for application in applications:
+                path.write_text(json.dumps({**SAMPLE, "application": application}))
+                widgets.read_document(str(path), store)
+        finally:
+            assert len(reads) <= 1
+        return len(reads)
+
+    first = serve_configuration(status=8766)
+    assert check(first, "tailnet:status", "tailnet:status") == 1
+    assert check(None, "tailnet:status") == 0, "a remembered route needs no new read"
+    assert check(serve_configuration(status=8766, films=8815), "tailnet:films") == 1, "a new route is found at once"
+    for served in (first, None):
+        with pytest.raises(widgets.WidgetError, match="Unknown application"):
+            check(served, "tailnet:absent")
+
+
+def test_application_check_accepts_exactly_the_catalog(tmp_path):
+    served = serve_configuration(status=8766, films=8815, music=8095)
+    store = DirectoryStore(tmp_path, tailscale_reader=lambda: served,
+                           probe_fn=lambda target: {"reachable": False, "title": None})
+    page = tmp_path / "index.html"
+    page.write_text("<title>Training</title>")
+    store.publish_static("training", page)
+    store._save_registry({"version": 1, "preferences": {"training": {"archived": True}}, "applications": {
+        **store._load_registry()["applications"],
+        "films": {"kind": "proxied_service", "upstream": "http://127.0.0.1:8815/"},
+        "music": {"kind": "tailnet_service", "url": "https://walle.example.ts.net/music"}}})
+    catalog = store.catalog(fresh=True)
+    listed = {item["id"] for shelf in ("active", "pinned", "inactive") for item in catalog[shelf]}
+    assert listed == {"training", "films", "music", "tailnet:status"}
+    candidates = listed | {"tailnet:films", "tailnet:music", "tailnet:training", "status"}
+    assert store.unknown_applications(candidates) == candidates - listed
+
+
 @pytest.mark.parametrize("change", [
     {"application": "https://invalid.test"}, {"application": "tailnet:not-registered"},
     {"title": ""}, {"title": "A" * 81}, {"symbol": "file:///etc/passwd"}, {"theme": "invalid"},

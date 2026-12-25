@@ -785,7 +785,9 @@ class DirectoryStore:
         return candidate if candidate.is_file() else None
 
     def _discover_tailscale_routes(self, *, fresh: bool = False) -> list[dict]:
-        serve = self._get_tailscale_config(fresh=fresh)
+        return self._routes(self._get_tailscale_config(fresh=fresh))
+
+    def _routes(self, serve: dict) -> list[dict]:
         web = serve.get("Web") if isinstance(serve.get("Web"), dict) else {}
         routes: list[dict] = []
 
@@ -850,6 +852,37 @@ class DirectoryStore:
 
         return routes
 
+    @staticmethod
+    def _unregistered_routes(registered_apps: dict[str, dict], routes: list[dict]) -> list[dict]:
+        """The Tailscale routes that no registered application already represents."""
+        urls: set[str] = set()
+        upstreams: set[str] = set()
+        for entry in registered_apps.values():
+            kind = entry.get("kind", "hosted_static")
+            if kind == "hosted_static":
+                continue
+            upstream = entry.get("upstream") or ""
+            upstreams.add(upstream.rstrip("/"))
+            if kind != "proxied_service":
+                urls.add((entry.get("url") or upstream).rstrip("/"))
+        return [route for route in routes if route["url"].rstrip("/") not in urls
+                and route["upstream"].rstrip("/") not in upstreams]
+
+    def unknown_applications(self, identifiers: set[str]) -> set[str]:
+        """The given identifiers that the catalog does not contain, found without contacting any application.
+
+        The routes last read from Tailscale usually suffice; Tailscale is read only when one is still missing.
+        """
+        with self._lock:
+            registered_apps = self._load_registry()["applications"]
+            remembered = self._tailscale_cache[1]
+        unknown = identifiers - registered_apps.keys()
+        for read_routes in (lambda: self._routes(remembered), lambda: self._discover_tailscale_routes(fresh=True)):
+            if not unknown:
+                break
+            unknown = unknown - {route["id"] for route in self._unregistered_routes(registered_apps, read_routes())}
+        return unknown
+
     def catalog(self, *, base_origin: str = "", fresh: bool = False) -> dict:
         with self._lock:
             registry = self._load_registry()
@@ -872,8 +905,6 @@ class DirectoryStore:
         probes = self._probe_many(upstreams, fresh=fresh)
 
         items: list[dict] = []
-        registered_urls: set[str] = set()
-        registered_upstreams: set[str] = set()
 
         # 1. Explicitly published / registered applications.
         for identifier, entry in registered_apps.items():
@@ -905,8 +936,6 @@ class DirectoryStore:
                 probe = probes.get(upstream, {"reachable": False, "title": None})
                 direct_url = f"{base_origin}/proxy/{identifier}/"
                 launch_url = f"{base_origin}/open/{identifier}"
-                if upstream:
-                    registered_upstreams.add(upstream.rstrip("/"))
                 item = {
                     "id": identifier,
                     "source": "hosted",
@@ -927,10 +956,6 @@ class DirectoryStore:
                 upstream = entry.get("upstream") or ""
                 probe = probes.get(upstream, {"reachable": True, "title": None}) if upstream else {"reachable": True, "title": None}
                 target_url = entry.get("url") or upstream
-                if target_url:
-                    registered_urls.add(target_url.rstrip("/"))
-                if upstream:
-                    registered_upstreams.add(upstream.rstrip("/"))
                 parsed_url = urlsplit(target_url)
                 item = {
                     "id": identifier,
@@ -951,11 +976,7 @@ class DirectoryStore:
             items.append(self._apply_preferences(item, preferences.get(identifier, {})))
 
         # 2. Auto-discovered Tailscale serve routes (deduplicated against registered services).
-        for route in tailscale_routes:
-            norm_url = route["url"].rstrip("/")
-            norm_upstream = (route.get("upstream") or "").rstrip("/")
-            if norm_url in registered_urls or (norm_upstream and norm_upstream in registered_upstreams):
-                continue
+        for route in self._unregistered_routes(registered_apps, tailscale_routes):
             probe = probes.get(route["upstream"], {"reachable": False, "title": None})
             discovered_title = self._discovered_title(route["id"], probe.get("title")) or route["title"]
             item = {

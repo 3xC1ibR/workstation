@@ -199,11 +199,8 @@ def read_document(source: str, directory: DirectoryStore) -> dict:
     _blocks(document.get("blocks"), "blocks", applications)
     for family, blocks in variants.items():
         _blocks(blocks, f"variants.{family}", applications)
-    if applications:
-        catalog = directory.catalog()
-        available = {item["id"] for group in ("active", "pinned", "inactive") for item in catalog[group]}
-        if applications - available:
-            raise WidgetError("Unknown application. Use IDs from personal-applications list --json.")
+    if directory.unknown_applications(applications):
+        raise WidgetError("Unknown application. Use IDs from personal-applications list --json.")
     return document
 
 
