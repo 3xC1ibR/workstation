@@ -560,7 +560,10 @@ def run(config, state, prepare_only=False):
             subprocess.run([binary, "init"], env=environment, check=True)
         elif probe.returncode:
             raise RuntimeError(f"Restic repository could not be opened (exit {probe.returncode})")
+        # By default Restic compares files only with a snapshot that already has every path given here, so
+        # one new state directory made it read every file again. Select the parent by host and tag instead.
         arguments = [binary, "backup", "--json", "--host", "walle", "--tag", "agent-data",
+                     "--group-by", "host,tags",
                      "--exclude-file", str(state / "exclusions.txt"), *map(str, roots),
                      str(state / "sqlite"), str(state / "manifest.json")]
         arguments += [str(path) for path in [state / "config.json", state / "configuration-backups"] if path.exists()]

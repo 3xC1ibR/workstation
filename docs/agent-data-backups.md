@@ -12,6 +12,14 @@ No `forget`, `prune`, remote deletion, or expiration job is installed.
 The backup identity can read and write this prefix and delete temporary locks,
 but cannot delete backup data, snapshots, or object versions.
 
+Each run compares files with the latest `agent-data` snapshot and reads only
+those whose size, times or inode changed. The parent is selected by host and
+tag (`--group-by host,tags`). Restic's default also requires the parent to
+contain every path of the new run, so each new directory under `~/.local/state`
+made it read all 100 GB again; that happened on 12 of the 15 runs from
+2026-12-14 to 2026-12-25. In a `stdout.log` summary, `files_unmodified: 0`
+means that no parent was used.
+
 ## Contents
 
 The complete existing native data trees are included: `~/.codex/`,

@@ -531,6 +531,28 @@ class AgentDataBackupTests(unittest.TestCase):
         self.assertTrue(any(path.endswith("profile/conversations/conversation.db") for path in paths if path))
         self.assertEqual([Path(entry["source"]).name for entry in manifest["databases"]], ["conversation.db"])
 
+    @unittest.skipUnless(shutil.which("restic"), "Restic is required for parent verification")
+    def test_new_state_directory_keeps_the_previous_snapshot_as_parent(self):
+        (self.source / "session.jsonl").write_text("transcript")
+        application = self.root / "new-application"
+        application.mkdir()
+        (application / "record.json").write_text("{}")
+        password = self.root / "password"
+        password.write_text("test encryption password")
+        config = {"repository": str(self.root / "repository"), "password_file": str(password),
+                  "restic": shutil.which("restic"), "sources": [str(self.source)]}
+        snapshot_ids = []
+        for discovered in ([], [application]):
+            with patch.object(backup, "state_roots", return_value=discovered), \
+                    patch.object(backup, "exclusion_patterns", return_value=([], [])):
+                snapshot_ids.append(backup.run(config, self.state)["backup"]["snapshot_id"])
+        environment = backup.restic_environment(config, self.state)
+        snapshots = json.loads(subprocess.check_output([config["restic"], "snapshots", "--json"], env=environment))
+        second = next(item for item in snapshots if item["id"] == snapshot_ids[1])
+        self.assertIn(str(application), second["paths"])
+        self.assertEqual(second.get("parent"), snapshot_ids[0])
+        self.assertGreaterEqual(second["summary"]["files_unmodified"], 1)
+
     def test_retention_preserves_unrelated_settings_and_toml_sections(self):
         home = self.root / "home"
         for name, text in {
