@@ -686,7 +686,8 @@ def session_units(prefix, root):
 def open_thread_identifiers(config):
     """Identifiers of conversations that are not archived in Ribbon Field, whose logs must stay resumable.
 
-    Returns (identifiers, "available" or "unavailable"). An unreadable database protects nothing extra.
+    Returns (identifiers, "available" or "unavailable"). While the database is unreadable nothing is archived,
+    because an open conversation cannot be told from a closed one.
     """
     try:
         connection = sqlite3.connect(f"file:{config.coordination_database}?mode=ro", uri=True, timeout=10)
@@ -855,6 +856,9 @@ def archive_session_logs(config, state, *, apply, forced, now, run=subprocess.ru
     status.update(protection, candidate_files=len(selected), candidate_bytes=sum(size for _, _, size in selected))
     if not apply:
         status["status"] = "dry_run"
+        return status
+    if protection["open_thread_protection"] != "available":
+        status["status"] = "open_conversations_unavailable"
         return status
     if not selected:
         status["status"] = "no_candidates"

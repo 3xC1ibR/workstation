@@ -816,6 +816,7 @@ class SessionLogFixture(JobTestCase):
                        write(self.codex / f"2026/12/09/rollout-2026-12-09T10-00-00-{active}.jsonl", content=b"{}\n",
                              modified=self.recent)]
         write(self.config.usage_ledger, content=b"SQLite format 3\x00" + b"\x00" * 100)
+        self.coordination_database()
         self.store = self.root / "fake-s3"
         (self.store / "objects").mkdir(parents=True)
         (self.store / "account").write_text(job.ARCHIVE_BUCKET_ACCOUNT)
@@ -835,6 +836,7 @@ class SessionLogFixture(JobTestCase):
     def coordination_database(self, *, open_threads=(), archived_threads=()):
         path = self.config.coordination_database
         path.parent.mkdir(parents=True, exist_ok=True)
+        path.unlink(missing_ok=True)
         connection = sqlite3.connect(path)
         connection.execute("CREATE TABLE work_threads (thread_id TEXT, attention TEXT)")
         connection.execute("CREATE TABLE claude_sessions (thread_id TEXT, native_id TEXT)")
@@ -873,7 +875,7 @@ class SessionSelectionTests(SessionLogFixture):
         self.assertIn(f"claude/projects/-opt-projects-rig/{SESSION}.jsonl", selected)
         self.assertIn(f"claude/projects/-opt-projects-rig/{SESSION}/subagents/agent-a1.jsonl", selected)
         self.assertIn(f"codex/sessions/2026/08/01/rollout-2026-08-01T10-00-00-{OTHER_SESSION}.jsonl.zst", selected)
-        self.assertEqual(protection, {"open_thread_protection": "unavailable", "sessions_retained_for_open_threads": 0})
+        self.assertEqual(protection, {"open_thread_protection": "available", "sessions_retained_for_open_threads": 0})
 
     def test_sessions_codex_archived_are_selected_under_their_own_prefix(self):
         name = f"rollout-2026-08-02T10-00-00-{THIRD_SESSION}.jsonl.zst"
@@ -903,7 +905,6 @@ class SessionSelectionTests(SessionLogFixture):
         selected, protection = self.select()
         self.assertEqual(sorted(selected.values()), [str(self.old[4])])
         self.assertEqual(protection, {"open_thread_protection": "available", "sessions_retained_for_open_threads": 1})
-        os.unlink(self.config.coordination_database)
         self.coordination_database(open_threads=[(OTHER_SESSION, "")])              # a Codex thread is its own session
         self.assertEqual(sorted(self.select()[0].values()), sorted(str(path) for path in self.old[:4]))
 
@@ -1056,6 +1057,17 @@ class SessionArchivalTests(SessionLogFixture):
         self.assertEqual((status["status"], status["archive"]["label"]), ("archived", label + "-02"))
         self.assertFalse(again.exists())
         self.assertEqual(sorted(path.name for path in (self.config.state / "archives").iterdir()), [label, label + "-02"])
+
+    def test_unreadable_conversation_records_leave_every_log(self):
+        for damage in (lambda path: path.unlink(), lambda path: path.write_bytes(b"not a database")):
+            with self.subTest():
+                self.coordination_database()
+                damage(self.config.coordination_database)
+                status, state = self.archive(forced=True)
+                self.assertEqual(status["status"], "open_conversations_unavailable")
+                self.assertNotIn("log_archive_last_at", state)             # the next daily run tries again
+                self.assertEqual(self.aws_calls(), [])
+                self.assert_sources_intact()
 
     def test_nothing_to_archive_records_the_run(self):
         for path in self.old:

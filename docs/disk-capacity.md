@@ -163,7 +163,7 @@ than 14 days are no longer needed for its dashboard. When 7 days have passed sin
    `<id>.jsonl` with its `<id>/` directory of subagent logs and tool results; under `~/.codex/sessions` and
    `~/.codex/archived_sessions`, each rollout file. Project `memory/` directories and every other file are never selected. A session that belongs
    to a conversation not yet archived in Ribbon Field is kept so the conversation can still be resumed.
-2. Clones the files into `staging/<YYYY-MM>/claude/projects/...` `.../codex/sessions/...` and
+2. Clones the files into `staging/<YYYY-MM>/claude/projects/...`, `.../codex/sessions/...` and
    `.../codex/archived_sessions/...`.
 3. Runs `scripts/archive_directory.py archive --remove-local` on that bundle, as described in
    [project-archives.md](project-archives.md): upload, download of the exact recorded S3 version, and a
@@ -180,6 +180,7 @@ Nothing is removed when any step fails. `log_archival.status` reports the outcom
 | `not_due` | Fewer than 7 days since the last archive |
 | `no_candidates` | No session is old enough |
 | `aws_credentials_unavailable` | The AWS CLI is signed out or in another account; nothing was removed and the next daily run tries again. Sign in with `aws login`. `blocked_since` gives the first day |
+| `open_conversations_unavailable` | Ribbon Field's database could not be read, so open conversations cannot be told from closed ones; nothing was removed and the next daily run tries again |
 | `usage_ledger_unavailable` | Cockpit's ledger is missing, so the logs are still the only usage history |
 | `failed` | The archive tool did not produce a verified archive; see `logs/archive-<label>.log` |
 
