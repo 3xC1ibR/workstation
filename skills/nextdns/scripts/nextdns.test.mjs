@@ -247,6 +247,33 @@ test('configured CLI exits nonzero and logs HTTP, API, parse and subsequent page
   }
 });
 
+test('CLI waits for a slow IPv4 connection when IPv6 is unreachable', async t => {
+  const { home } = await summaryFixture(t);
+  // The stand-in connects to a local server, then stays busy past Node's default limit of 250 ms.
+  // 100::1 is in the discard-only range, like an IPv6 address on a network without IPv6.
+  const result = summaryCLI(home, `async () => {
+    const net = await import('node:net');
+    const server = net.createServer(socket => socket.end()).listen(0, '127.0.0.1');
+    await new Promise(resolve => server.once('listening', resolve));
+    try {
+      await new Promise((resolve, reject) => {
+        const socket = net.connect({
+          host: 'slow.example', port: server.address().port, autoSelectFamily: true,
+          lookup: (host, options, callback) => callback(null, [
+            { address: '127.0.0.1', family: 4 }, { address: '100::1', family: 6 },
+          ]),
+        });
+        socket.once('connect', () => { socket.destroy(); resolve(); });
+        socket.once('error', reject);
+        setImmediate(() => { const end = performance.now() + 400; while (performance.now() < end); });
+      });
+    } finally { server.close(); }
+    return Response.json({ data: [] });
+  }`);
+  assert.equal(result.status, 0, result.stderr);
+  assert.equal(JSON.parse(result.stdout).status, 'ok');
+});
+
 test('summary uses one deadline for both pages and aborts a response body within eight seconds', async t => {
   const { home, failureLog } = await summaryFixture(t);
   const start = performance.now();

@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 import { parseArgs } from 'node:util';
 import { domainToASCII, pathToFileURL } from 'node:url';
-import { isIP } from 'node:net';
+import { isIP, setDefaultAutoSelectFamilyAttemptTimeout } from 'node:net';
 import { homedir } from 'node:os';
 import path from 'node:path';
 import fs from 'node:fs/promises';
@@ -14,6 +14,9 @@ const DEFAULT_KEY_FILE = '/opt/projects/secrets/nextdns_api_key';
 const LOG_SIZE_LIMIT = 1024 * 1024;
 const SUMMARY_TIME_LIMIT = 7000;
 const READ_RETRY_DELAY = 500;
+// Node allows each address 250 ms. The next address here is IPv6, which Walle cannot reach, so one
+// lost packet (repeated after about 1 s) failed the request. Two attempts fit in SUMMARY_TIME_LIMIT.
+const CONNECTION_ATTEMPT_LIMIT = 3000;
 const SUMMARY_DEVICE_LIMIT = 24;
 const SUMMARY_DOMAIN_LIMIT = 25;
 const MINUTE = 60_000;
@@ -395,6 +398,7 @@ export async function run(argv, { stateDirectory = STATE_DIRECTORY, fetchImpl = 
 }
 
 if (process.argv[1] && process.argv[1] !== '-' && import.meta.url === pathToFileURL(await fs.realpath(process.argv[1])).href) {
+  setDefaultAutoSelectFamilyAttemptTimeout(CONNECTION_ATTEMPT_LIMIT);
   try {
     const output = await run(process.argv.slice(2));
     const isSummary = output.status === 'ok' && Array.isArray(output.devices);
