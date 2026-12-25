@@ -946,6 +946,9 @@ def install_launch_agent(root: Path, port: int, public_url: str | None = None) -
         f"  <key>ProgramArguments</key>\n  <array>\n{escaped_args}\n  </array>\n"
         "  <key>RunAtLoad</key>\n  <true/>\n"
         "  <key>KeepAlive</key>\n  <true/>\n"
+        # Every application opens through this process. launchd slows the disk reads of a
+        # job without this key, including those that restore it from swap.
+        "  <key>ProcessType</key>\n  <string>Interactive</string>\n"
         f"  <key>StandardOutPath</key>\n  <string>{html.escape(str(log_path))}</string>\n"
         f"  <key>StandardErrorPath</key>\n  <string>{html.escape(str(log_path))}</string>\n"
         "  <key>EnvironmentVariables</key>\n  <dict>\n"

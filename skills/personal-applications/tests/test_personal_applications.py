@@ -7,6 +7,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import io
 import json
 from pathlib import Path
+import plistlib
 import socket
 import subprocess
 import sys
@@ -40,6 +41,22 @@ def http_request(url: str, *, method: str = "GET", data: dict | None = None, hea
             return resp.status, resp.read(), dict(resp.headers)
     except urllib.error.HTTPError as error:
         return error.code, error.read(), dict(error.headers)
+
+
+class LaunchAgentInstallationTests(unittest.TestCase):
+    def test_launcher_is_installed_without_launchd_throttling(self):
+        with tempfile.TemporaryDirectory() as home, \
+                mock.patch.object(directory_server.Path, "home", return_value=Path(home)), \
+                mock.patch.object(directory_server, "install_runtime", return_value="/runtime/python"), \
+                mock.patch.object(directory_server.subprocess, "run") as run, \
+                mock.patch.object(directory_server, "wait_for_service", return_value={}), \
+                mock.patch.object(directory_server.time, "sleep"):
+            receipt = directory_server.install_launch_agent(Path(home) / "state", 8768)
+            definition = plistlib.loads(Path(receipt["plist"]).read_bytes())
+            self.assertTrue(receipt["plist"].startswith(home))
+        self.assertEqual(definition["ProcessType"], "Interactive")
+        self.assertTrue(definition["KeepAlive"])
+        self.assertEqual([call.args[0][1] for call in run.call_args_list], ["bootout", "bootstrap"])
 
 
 class DirectoryStoreTests(unittest.TestCase):
