@@ -6,12 +6,14 @@ import { homedir } from 'node:os';
 import path from 'node:path';
 import fs from 'node:fs/promises';
 import { randomUUID } from 'node:crypto';
+import { setTimeout } from 'node:timers/promises';
 
 const API_ORIGIN = 'https://api.nextdns.io';
 const STATE_DIRECTORY = path.join(homedir(), '.local/state/nextdns');
 const DEFAULT_KEY_FILE = '/opt/projects/secrets/nextdns_api_key';
 const LOG_SIZE_LIMIT = 1024 * 1024;
 const SUMMARY_TIME_LIMIT = 7000;
+const READ_RETRY_DELAY = 500;
 const SUMMARY_DEVICE_LIMIT = 24;
 const SUMMARY_DOMAIN_LIMIT = 25;
 const MINUTE = 60_000;
@@ -73,6 +75,13 @@ function entries(response) {
   return response.data;
 }
 
+// The error code or class only: messages can carry addresses or request details.
+function failureCause(error) {
+  if (error?.name === 'TimeoutError' || error?.cause?.name === 'TimeoutError') return 'TimeoutError';
+  const label = error?.cause?.code ?? error?.code ?? error?.cause?.name ?? error?.name;
+  return typeof label === 'string' && /^[A-Za-z0-9_]{1,64}$/.test(label) ? label : 'unknown';
+}
+
 function overlaps(left, right) {
   return left === right || left.endsWith(`.${right}`) || right.endsWith(`.${left}`);
 }
@@ -89,17 +98,27 @@ export class NextDNS {
       if (value !== undefined) url.searchParams.set(key, String(value));
     }
     const context = { surface: url.hostname, operation: `${method} ${url.pathname}` };
-    let response, text;
-    try {
-      response = await this.fetchImpl(url, {
+    const send = async () => {
+      const response = await this.fetchImpl(url, {
         method, redirect: 'error', signal,
         headers: { 'X-Api-Key': this.apiKey, Accept: 'application/json',
           'User-Agent': 'NextDNS-Agent-Client/1.0', ...(body ? { 'Content-Type': 'application/json' } : {}) },
         ...(body ? { body: JSON.stringify(body) } : {}),
       });
       context.status = response.status;
-      text = await response.text();
-    } catch {
+      return { response, text: await response.text() };
+    };
+    let response, text;
+    try {
+      ({ response, text } = await send().catch(async error => {
+        // Repeat a read once after a connection failure. A write may have taken effect.
+        if (method !== 'GET' || signal.aborted) throw error;
+        context.first_cause = failureCause(error);
+        await setTimeout(READ_RETRY_DELAY, null, { signal });
+        return send();
+      }));
+    } catch (error) {
+      context.cause = failureCause(error);
       const note = method === 'GET' ? '' : ' Inspect server state before retrying a write.';
       throw new OperationError(`NextDNS request failed or timed out.${note}`, context);
     }

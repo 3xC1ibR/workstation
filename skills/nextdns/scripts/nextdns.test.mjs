@@ -123,6 +123,40 @@ test('HTTP 200 API errors are failures and writes are not automatically retried'
   assert.equal(count, 1);
 });
 
+test('a read is repeated once after a connection failure, a write never, and the cause is recorded', async () => {
+  const refused = () => Object.assign(new TypeError('fetch failed'), { cause: Object.assign(new Error('private-test-key'), { code: 'ECONNRESET' }) });
+  for (const [method, failures, expectedCalls] of [['GET', 1, 2], ['GET', 2, 2], ['POST', 1, 1]]) {
+    let calls = 0;
+    const client = new NextDNS('private-test-key', { fetchImpl: async () => {
+      calls += 1;
+      if (calls <= failures) throw refused();
+      return Response.json({ data: [] });
+    } });
+    const request = client.request(method, '/profiles/abc123/denylist');
+    if (method === 'GET' && failures === 1) assert.deepEqual(await request, { data: [] });
+    else await assert.rejects(request, error => {
+      assert.equal(error.context.cause, 'ECONNRESET');
+      assert.ok(!JSON.stringify(error).includes('private-test-key'));
+      return true;
+    });
+    assert.equal(calls, expectedCalls);
+  }
+});
+
+test('a read that reached its deadline is not repeated', async () => {
+  let calls = 0;
+  const client = new NextDNS('test-key', { fetchImpl: async (_url, { signal }) => {
+    calls += 1;
+    return new Promise((_, reject) => signal.addEventListener('abort', () => reject(signal.reason)));
+  } });
+  const keepAlive = setInterval(() => {}, 50);
+  try {
+    await assert.rejects(client.request('GET', '/profiles', { signal: AbortSignal.timeout(100) }),
+      error => error.context.cause === 'TimeoutError');
+  } finally { clearInterval(keepAlive); }
+  assert.equal(calls, 1);
+});
+
 test('a successful write with incorrect read-back is not reported as verified', async () => {
   const receipts = [];
   const client = new NextDNS('test-key', { fetchImpl: async (_url, options) => options.method === 'GET' ? Response.json({ data: [] }) : new Response(null, { status: 204 }) });
@@ -228,6 +262,7 @@ test('summary uses one deadline for both pages and aborts a response body within
   assert.ok(performance.now() - start < 8000);
   const record = JSON.parse(await fs.readFile(failureLog, 'utf8'));
   assert.match(record.message, /timed out/);
+  assert.equal(record.cause, 'TimeoutError');
 });
 
 test('summary groups service bursts, separates infrastructure and omits private query fields', async t => {

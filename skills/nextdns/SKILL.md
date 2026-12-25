@@ -78,8 +78,9 @@ When more than one profile is plausible, ask which device/profile to target.
 
 Configuration, bounded failure logs, and mutation receipts are in
 `~/.local/state/nextdns/`. Do not add them to Git. A failed mutation can have
-reached the server: inspect the entry before repeating it. The client performs
-no automatic retries.
+reached the server: inspect the entry before repeating it. The client repeats a
+read once after a connection failure and never repeats a write. Failure records
+name the `cause`, such as `TimeoutError` or `ECONNRESET`.
 
 Official references: [authentication](https://docs.nextdns.io/api-reference/quickstart),
 [query logs](https://docs.nextdns.io/api-reference/logs/list),
