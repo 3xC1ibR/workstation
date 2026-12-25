@@ -2,7 +2,9 @@
 """Unit and integration tests for the personal application directory."""
 from __future__ import annotations
 
+import contextlib
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+import io
 import json
 from pathlib import Path
 import socket
@@ -360,6 +362,9 @@ class ApplicationIconTests(unittest.TestCase):
             server.server_close()
 
 
+RECORDING = bytes(range(256)) * 32 * 1024  # 8 MiB, larger than the sockets between client and application hold.
+
+
 class DirectoryServerTests(unittest.TestCase):
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()
@@ -387,12 +392,24 @@ class DirectoryServerTests(unittest.TestCase):
                     return
                 if self.path == "/slow":
                     time.sleep(1.5)
+                if self.path in ("/recording", "/interrupted"):
+                    self.send_response(200)
+                    self.send_header("Content-Type", "audio/mp4")
+                    self.send_header("Content-Length", str(len(RECORDING)))
+                    self.end_headers()
+                    if self.command != "HEAD":
+                        self.close_connection = True
+                        with contextlib.suppress(OSError):
+                            self.wfile.write(RECORDING if self.path == "/recording" else RECORDING[:2_000_000])
+                    return
                 body = f"upstream:{self.path}".encode("utf-8")
                 self.send_response(200)
                 self.send_header("Content-Type", "text/plain")
                 self.send_header("Content-Length", str(len(body)))
                 self.end_headers()
                 self.wfile.write(body)
+
+            do_HEAD = do_GET
 
         self.upstream = ThreadingHTTPServer(("127.0.0.1", 0), UpstreamHandler)
         self.upstream_port = self.upstream.server_port
@@ -561,6 +578,49 @@ class DirectoryServerTests(unittest.TestCase):
                 self.assertEqual(received.count(b"HTTP/1.1 "), 1)
         self.assertEqual(self.upstream_changes, [])
 
+    def read_proxied(self, path, *, method="GET", pause=0.0, stop_after=None):
+        """Return everything one connection received, reading slowly or leaving early when asked."""
+        received = bytearray()
+        with socket.create_connection(("127.0.0.1", self.port), timeout=10) as client:
+            client.sendall(f"{method} /proxy/backend-tool{path} HTTP/1.1\r\nHost: 127.0.0.1:{self.port}\r\n"
+                           "Connection: close\r\n\r\n".encode())
+            while chunk := client.recv(256 * 1024):
+                received += chunk
+                if stop_after and len(received) >= stop_after:
+                    break
+                time.sleep(pause)
+        head, _, body = bytes(received).partition(b"\r\n\r\n")
+        return head, body
+
+    def test_slow_reader_receives_a_complete_recording(self):
+        # The limit applies to each block. Applied to the whole body, it would end this transfer.
+        with mock.patch.object(directory_server, "CLIENT_WRITE_TIMEOUT_SECONDS", 0.5):
+            started = time.monotonic()
+            head, body = self.read_proxied("/recording", pause=0.05)
+        self.assertGreater(time.monotonic() - started, 1)
+        self.assertIn(b"200 OK", head)
+        self.assertTrue(body == RECORDING, f"{len(body)} of {len(RECORDING)} bytes, or altered content")
+
+    def test_departed_client_is_not_reported_as_an_unreachable_application(self):
+        with contextlib.redirect_stderr(io.StringIO()) as log:
+            self.read_proxied("/recording", stop_after=300_000)
+            time.sleep(0.5)
+        self.assertEqual(log.getvalue(), "")
+
+    def test_interrupted_application_response_is_recorded_and_not_followed_by_another(self):
+        with contextlib.redirect_stderr(io.StringIO()) as log:
+            head, body = self.read_proxied("/interrupted")
+        self.assertIn(f"Content-Length: {len(RECORDING)}".encode(), head)
+        self.assertTrue(body == RECORDING[:2_000_000], f"{len(body)} bytes, or altered content")
+        record = json.loads(log.getvalue())
+        self.assertEqual((record["route"], record["operation"], record["error"]),
+                         ("/proxy/backend-tool/interrupted", "relay response", "IncompleteRead"))
+
+    def test_head_reports_the_length_of_the_proxied_resource(self):
+        head, body = self.read_proxied("/recording", method="HEAD")
+        self.assertIn(f"Content-Length: {len(RECORDING)}".encode(), head)
+        self.assertEqual(body, b"")
+
     def test_reverse_proxy_reports_slow_upstream_as_timeout(self):
         original = directory_server.UPSTREAM_TIMEOUT_SECONDS
         directory_server.UPSTREAM_TIMEOUT_SECONDS = 0.5
@@ -573,9 +633,12 @@ class DirectoryServerTests(unittest.TestCase):
 
         self.upstream.shutdown()
         self.upstream.server_close()
-        status, body, _ = http_request(f"{self.base}/proxy/backend-tool/hello")
+        with contextlib.redirect_stderr(io.StringIO()) as log:
+            status, body, _ = http_request(f"{self.base}/proxy/backend-tool/hello?token=private")
         self.assertEqual(status, 502)
         self.assertIn(b"unreachable", body)
+        record = json.loads(log.getvalue().splitlines()[0])
+        self.assertEqual((record["route"], record["error"]), ("/proxy/backend-tool/hello", "ConnectionRefusedError"))
 
 
 if __name__ == "__main__":

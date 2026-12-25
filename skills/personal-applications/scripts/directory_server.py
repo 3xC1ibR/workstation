@@ -51,6 +51,11 @@ DEFAULT_PUBLIC_PORT = 8447
 # Longest wait for a proxied application to respond. Applications whose work takes
 # longer should accept the request and let the client poll for the result.
 UPSTREAM_TIMEOUT_SECONDS = 15
+# Longest wait for a client to accept the next block. Media players stop reading while their buffer is full.
+CLIENT_WRITE_TIMEOUT_SECONDS = 60
+TRANSFER_BLOCK_BYTES = 64 * 1024
+# Proxied responses up to this size are read completely first, so a failed read can still become a clean 502.
+PROXY_BUFFER_BYTES = 1024 * 1024
 VERSION = 1
 
 DIRECTORY_CSP = (
@@ -373,12 +378,47 @@ def make_server(
                 self.send_header("X-Frame-Options", frame_options)
             if location:
                 self.send_header("Location", location)
+            self.transfer(body)
+
+        def transfer(self, body: bytes, remainder=None) -> None:
+            """Finish the headers, then send the body and any upstream remainder in blocks.
+
+            The socket timeout covers one whole write, so a large body sent at once fails for a slow reader.
+            Once the headers are sent, a failure can only end the connection: another response would become
+            part of the body. The shortfall against Content-Length tells the client to retry.
+            """
+            expected = remainder.length if remainder is not None else 0
+            previous_timeout = self.connection.gettimeout()
+            self.connection.settimeout(CLIENT_WRITE_TIMEOUT_SECONDS)
             try:
                 self.end_headers()
-                if self.command != "HEAD":
-                    self.wfile.write(body)
-            except ConnectionError:
+                if self.command == "HEAD":
+                    return
+                view = memoryview(body)
+                for start in range(0, len(view), TRANSFER_BLOCK_BYTES):
+                    self.wfile.write(view[start:start + TRANSFER_BLOCK_BYTES])
+                while expected:
+                    try:
+                        block = remainder.read(min(expected, TRANSFER_BLOCK_BYTES))
+                        if not block:
+                            raise http.client.IncompleteRead(b"", expected)
+                    except (OSError, http.client.HTTPException) as error:
+                        self.report_upstream_failure(error, "relay response")
+                        self.close_connection = True
+                        return
+                    self.wfile.write(block)
+                    expected -= len(block)
+            except (ConnectionError, TimeoutError):
+                # The client left or stopped reading. That is not a fault of the application.
                 self.close_connection = True
+            finally:
+                self.connection.settimeout(previous_timeout)
+
+        def report_upstream_failure(self, error: Exception, operation: str) -> None:
+            # LaunchAgent persists stderr. The query is omitted because it can carry credentials.
+            print(json.dumps(dict(timestamp=time.time(), route=urlsplit(self.path).path, method=self.command,
+                                  operation=operation, error=type(error).__name__, detail=str(error)[:200])),
+                  file=sys.stderr, flush=True)
 
         def _serve_application_icon(self, application_id: str) -> None:
             if not application_id or len(application_id) > 200:
@@ -517,21 +557,39 @@ def make_server(
                 "127.0.0.1", upstream_port, timeout=UPSTREAM_TIMEOUT_SECONDS
             )
             try:
-                connection.request(method, upstream_path, body=body, headers=forward_headers)
-                upstream_response = connection.getresponse()
-                response_bytes = upstream_response.read()
-                mime = upstream_response.getheader("Content-Type", "").split(";")[0].lower()
+                try:
+                    connection.request(method, upstream_path, body=body, headers=forward_headers)
+                    upstream_response = connection.getresponse()
+                    mime = upstream_response.getheader("Content-Type", "").split(";")[0].lower()
+                    # HTML may be modified and an unknown length must be measured, so both are read completely.
+                    streamed = (method != "HEAD" and mime != "text/html"
+                                and (upstream_response.length or 0) > PROXY_BUFFER_BYTES)
+                    response_bytes = b"" if streamed else upstream_response.read()
+                except TimeoutError as error:
+                    # A slow application is running; reporting it as unreachable misdirects diagnosis.
+                    self.report_upstream_failure(error, "await response")
+                    self.send_payload(504, {"error": f"Upstream service for '{identifier}' on port {upstream_port} did not respond within {UPSTREAM_TIMEOUT_SECONDS} seconds."})
+                    return
+                except (OSError, http.client.HTTPException) as error:
+                    self.report_upstream_failure(error, "await response")
+                    self.send_payload(502, {"error": f"Upstream service for '{identifier}' on port {upstream_port} is unreachable."})
+                    return
                 fallback = (upstream_response.status == 404 or upstream_response.status == 200 and mime == "text/html")
                 if rest == "notification-worker.js" and fallback and method in ("GET","HEAD"):
                     return self.send_payload(200, (ASSETS_DIR / "notification-worker.js").read_bytes(), "text/javascript")
                 if rest == "manifest.webmanifest" and fallback and method in ("GET","HEAD"):
                     return self._application_manifest(identifier,"proxy",entry)
-                modified = (method == "GET" and upstream_response.status == 200 and mime == "text/html"
+                modified = (method in ("GET", "HEAD") and upstream_response.status == 200 and mime == "text/html"
                             and not upstream_response.getheader("Content-Encoding"))
-                if modified:
+                if modified and method == "GET":
                     response_bytes = attach_manifest(response_bytes,"proxy",identifier)
                     response_bytes = attach_feedback(response_bytes, identifier)
                     response_bytes = attach_display(response_bytes, identifier, entry)
+                if method == "HEAD":
+                    # Report the length a GET would have; it is unknown for a page the launcher modifies.
+                    length = None if modified else upstream_response.getheader("Content-Length")
+                else:
+                    length = str(upstream_response.length if streamed else len(response_bytes))
                 self.send_response(upstream_response.status, upstream_response.reason)
                 for key, value in upstream_response.getheaders():
                     lower = key.lower()
@@ -540,15 +598,9 @@ def make_server(
                         continue
                     self.send_header(key, value)
                 self.send_header("X-Frame-Options", "SAMEORIGIN")
-                self.send_header("Content-Length", str(len(response_bytes)))
-                self.end_headers()
-                if method != "HEAD":
-                    self.wfile.write(response_bytes)
-            except TimeoutError:
-                # A slow application is running; reporting it as unreachable misdirects diagnosis.
-                self.send_payload(504, {"error": f"Upstream service for '{identifier}' on port {upstream_port} did not respond within {UPSTREAM_TIMEOUT_SECONDS} seconds."})
-            except (OSError, http.client.HTTPException):
-                self.send_payload(502, {"error": f"Upstream service for '{identifier}' on port {upstream_port} is unreachable."})
+                if length is not None:
+                    self.send_header("Content-Length", length)
+                self.transfer(response_bytes, upstream_response if streamed else None)
             finally:
                 connection.close()
 
@@ -784,6 +836,11 @@ def make_server(
     class DirectoryServer(ThreadingHTTPServer):
         feedback_dispatcher = None
         stop_delivery = None
+
+        def handle_error(self, request, client_address):
+            # A client closing a kept connection is routine; its traceback would bury real faults.
+            if not isinstance(sys.exception(), ConnectionError):
+                super().handle_error(request, client_address)
 
         def server_close(self):
             if self.stop_delivery is not None:
