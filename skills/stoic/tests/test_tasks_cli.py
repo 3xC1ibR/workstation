@@ -151,6 +151,29 @@ class ParkTests(unittest.TestCase):
         run(client, "park", "Renew passport", "--who", "user", "--force-new")
         self.assertEqual(client.mutations()[0][0], "POST")
 
+    def test_requested_item_is_confirmed_with_its_source(self):
+        source = "https://chat/1"
+        confirmed = {"responsibility": "user", "source": source, "state": "confirmed"}
+        client = FakeClient()
+        code, _, _ = run(client, "park", "Audit notes", "--who", "user", "--requested", "--source", source)
+        self.assertEqual(code, 0)
+        self.assertEqual(client.mutations()[0][2]["agreement"], confirmed)
+        for before, after in [
+            (None, confirmed),
+            ({"state": "unknown", "responsibility": "agent", "source": ""},
+             {**confirmed, "responsibility": "agent"}),
+            ({"state": "rejected", "responsibility": "user", "reason": "No"}, None),
+        ]:
+            client = FakeClient([task("a" * 32, "Audit notes", agreement=before)])
+            run(client, "park", "Audit notes", "--who", "user", "--requested", "--source", source)
+            self.assertEqual(client.mutations()[0][2].get("agreement"), after)
+        for argv in (["--who", "user"], ["--who", "agent", "--source", source]):
+            client = FakeClient()
+            code, _, err = run(client, "park", "Audit notes", "--requested", *argv)
+            self.assertNotEqual(code, 0)
+            self.assertIn("--requested needs", err)
+            self.assertEqual(client.mutations(), [])
+
     def test_project_name_lead_reminders_and_usage_errors(self):
         client = FakeClient(projects=[{"id": "p" * 32, "name": "Travel"}])
         code, _, _ = run(client, "park", "Visa", "--who", "user", "--project", "travel",

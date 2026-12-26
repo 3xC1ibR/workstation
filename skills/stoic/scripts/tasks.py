@@ -292,6 +292,8 @@ def park(client, args, now=None):
     mention = {"at": moment, "source": args.source or "conversation"}
     if args.note:
         mention["note"] = args.note
+    if args.requested and (args.who != "user" or not (args.source or "").strip()):
+        raise UsageError("--requested needs --who user and --source, a link to the user's request.")
     match, score, open_tasks = None, 0.0, []
     if not args.force_new:
         open_tasks = client.tasks(open="true")
@@ -301,6 +303,14 @@ def park(client, args, now=None):
         metadata = dict(task.get("metadata") or {})
         metadata["user_mentions"] = append_capped(metadata.get("user_mentions"), mention)
         body = {"metadata": metadata}
+        agreement = task.get("agreement") or {}
+        if args.requested and agreement.get("state", "unknown") == "unknown":
+            body["agreement"] = {
+                "responsibility": "user",
+                **agreement,
+                "state": "confirmed",
+                "source": args.source,
+            }
         if role:
             body["assignee_role"] = role
         target = args.reminder_target
@@ -319,6 +329,8 @@ def park(client, args, now=None):
         "agreement": {"responsibility": args.who, "source": args.source or ""},
         "metadata": {"user_mentions": [mention], "held_count": 0},
     }
+    if args.requested:
+        body["agreement"]["state"] = "confirmed"
     if role:
         body["assignee_role"] = role
     target = args.reminder_target
@@ -531,6 +543,11 @@ def parser():
     p.add_argument("--reminder-target", choices=["agent", "user"])
     p.add_argument("--project", help="Project name or ID")
     p.add_argument("--source", help="URL or origin of the request")
+    p.add_argument(
+        "--requested",
+        action="store_true",
+        help="The user asked to save this item; records it as confirmed. Needs --who user and --source",
+    )
     p.add_argument("--note")
     p.add_argument("--force-new", action="store_true")
 

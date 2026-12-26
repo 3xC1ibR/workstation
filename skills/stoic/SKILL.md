@@ -65,6 +65,8 @@ It omits undated Someday items and all agent-held or role-assigned work.
 `park` adds a mention to an open task with the same title (typos and word order aside) instead
 of duplicating it; a distinct name, number or date creates a new task, and near-duplicates are
 listed under `similar` in the receipt (`--force-new` skips matching).
+When the user asks to save, pin or park an item, use `--who user --requested --source LINK_TO_THE_REQUEST`:
+this records the item as confirmed. Omit `--requested` for anything you inferred.
 For "park it" with no date, park without `--remind`. Review `inbox` periodically, surface only
 what needs the user now, and record every decision with `touch`: `--hold` (not surfaced;
 counted), `--punt`, `--acted`, `--dismiss`, `--mention`, `--done`, `--wont-do`, `--role R|none`.
