@@ -192,7 +192,7 @@ class DeliveryIntegrityTests(unittest.TestCase):
     def test_close_and_not_now_notify_no_one_and_need_no_message(self):
         for path, identifier, state in (("/api/operation-triage", self.report, self.report_response),
                                         ("/api/delivery-response", self.delivery, self.delivery_response)):
-            for body in ({"action": "snooze", "snooze_until": "2026-12-20T09:00:00+00:00"}, {"action": "absorb", "reason": "noted"},
+            for body in ({"action": "snooze", "snooze_until": "2099-12-20T09:00:00+00:00"}, {"action": "absorb", "reason": "noted"},
                          {"action": "dismiss", "reason": "unwanted"}):
                 with self.subTest(path=path, action=body["action"]):
                     self.assertEqual(self.request(path, {"id": identifier, **body})[0], 200)
