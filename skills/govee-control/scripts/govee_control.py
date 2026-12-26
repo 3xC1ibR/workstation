@@ -141,24 +141,35 @@ def select(registry, targets):
     return selected
 
 
-def apply_changes(network, identifier, model, current, changes):
+def send_changes(network, identifier, current, changes):
     for setting, value in changes.items():
         if current.get(setting) != value:
             network.change(identifier, setting, value)
+
+
+def compare_state(model, state, changes):
+    """Report whether a lamp's state shows the requested changes."""
     unverified = set(changes) & {"rgb", "kelvin"} if model == "H6076" else set()
+    if any(state.get(key) != changes[key] for key in changes.keys() - unverified):
+        return {"state": state, "verified": False, "error": "Reported state differs from request"}
+    if unverified:
+        return {
+            "state": state,
+            "verified": False,
+            "unverified": sorted(unverified),
+            "error": "Color command sent. H6076 color cannot be verified over LAN.",
+        }
+    return {"state": state, "verified": True}
+
+
+def apply_changes(network, identifier, model, current, changes):
+    send_changes(network, identifier, current, changes)
     for delay in (0.1, 0.35, 0.7):
         time.sleep(delay)
-        state = read_state(network, identifier, model)
-        if all(state.get(key) == changes[key] for key in changes.keys() - unverified):
-            if unverified:
-                return {
-                    "state": state,
-                    "verified": False,
-                    "unverified": sorted(unverified),
-                    "error": "Color command sent. H6076 color cannot be verified over LAN.",
-                }
-            return {"state": state, "verified": True}
-    return {"state": state, "verified": False, "error": "Reported state differs from request"}
+        report = compare_state(model, read_state(network, identifier, model), changes)
+        if report["verified"] or report.get("unverified"):
+            break
+    return report
 
 
 def diagnostic(error):
