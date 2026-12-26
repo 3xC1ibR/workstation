@@ -1291,6 +1291,7 @@ def install(root, port, public_url=None):
     arguments[0] = install_runtime()
     configuration = {"Label": LABEL, "ProgramArguments": arguments,
                      "RunAtLoad": True, "KeepAlive": True, "WorkingDirectory": str(root),
+                     "ProcessType": "Interactive",       # other types have their disk reads slowed by launchd
                      "StandardOutPath": str(runtime / "service.log"), "StandardErrorPath": str(runtime / "service.log")}
     service = f"gui/{os.getuid()}/{LABEL}"
     loaded = subprocess.run(["launchctl", "print", service], capture_output=True).returncode == 0
