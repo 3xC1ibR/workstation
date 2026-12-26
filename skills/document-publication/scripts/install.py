@@ -11,6 +11,7 @@ import re
 import shutil
 import subprocess
 import sys
+import time
 
 from publication import DEFAULT_STATE, atomic_write, digest, generate, read_registry, save_json, state_lock, transport_origin
 
@@ -54,6 +55,27 @@ def install_link(target, destination):
     destination.symlink_to(target)
 
 
+def start_service(launch_agent, definition_changed):
+    """Restart the reader. launchd reads a definition only when it loads the job, so a changed one is loaded again."""
+    domain = f'gui/{os.getuid()}'
+    target = f'{domain}/{LABEL}'
+
+    def loaded():
+        return subprocess.run(['launchctl', 'print', target], capture_output=True).returncode == 0
+
+    present = loaded()
+    if present and definition_changed:
+        subprocess.run(['launchctl', 'bootout', target], capture_output=True)
+        for _ in range(40):  # bootout returns before the job has left
+            if not loaded():
+                break
+            time.sleep(.25)
+        present = False
+    if not present:
+        subprocess.run(['launchctl', 'bootstrap', domain, str(launch_agent)], check=True)
+    subprocess.run(['launchctl', 'kickstart', '-k', target], check=True)
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--state-dir', type=Path, default=DEFAULT_STATE)
@@ -80,7 +102,7 @@ def main():
     plist = state / (LABEL + '.plist')
     atomic_write(plist, plistlib.dumps({'Label': LABEL, 'ProgramArguments': [sys.executable, str(state / 'serve.py')],
                                       'WorkingDirectory': str(state), 'RunAtLoad': True, 'KeepAlive': True,
-                                      'ThrottleInterval': 10, 'ProcessType': 'Background',
+                                      'ThrottleInterval': 10, 'ProcessType': 'Interactive',
                                       'StandardOutPath': str(state / 'service.log'), 'StandardErrorPath': str(state / 'service-error.log')}))
     install_link(SKILL, Path.home() / '.agents' / 'skills' / SKILL.name)
     install_link(SCRIPTS / 'publish_document.py', Path.home() / '.local' / 'bin' / 'publish-document')
@@ -97,12 +119,8 @@ def main():
                  'stay here, outside the skill repository. The Mac must stay awake and online.\n'
                  f'The existing LaunchAgent {LABEL} hosts loopback port 8767; Tailscale owns /reader.\n')
     if not args.no_start:
-        target = f'gui/{os.getuid()}/{LABEL}'
-        # An existing loaded plist has unchanged arguments; kickstart adopts the new wrapper once.
-        loaded = subprocess.run(['launchctl', 'print', target], capture_output=True).returncode == 0
-        if not loaded:
-            subprocess.run(['launchctl', 'bootstrap', f'gui/{os.getuid()}', str(launch_agent)], check=True)
-        subprocess.run(['launchctl', 'kickstart', '-k', target], check=True)
+        previous = backup / plist.name
+        start_service(launch_agent, definition_changed=not previous.is_file() or previous.read_bytes() != plist.read_bytes())
     print(json.dumps({'installed': str(SKILL), 'command': str(Path.home() / '.local/bin/publish-document'),
                       'registry': str(state / 'registry.json'), 'backup': str(backup), 'origin': origin}, indent=2))
 

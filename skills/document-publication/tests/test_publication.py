@@ -15,6 +15,7 @@ SCRIPTS = Path(__file__).resolve().parents[1] / 'scripts'
 sys.path.insert(0, str(SCRIPTS))
 import publication
 import publish_document
+import install
 from install import install_link, migrate
 from reader_service import ReaderServer
 from reader_presentation import FEEDBACK_ORIGIN, FEEDBACK_SCRIPT
@@ -142,6 +143,24 @@ class PublicationTests(unittest.TestCase):
         publication.save_json(self.state / 'registry.json', registry)
         with self.assertRaises(ValueError):
             publication.generate(self.state)
+
+    def test_a_changed_definition_is_loaded_again_and_an_unchanged_one_is_only_restarted(self):
+        for changed, expected in ((True, ['bootout', 'bootstrap', 'kickstart']), (False, ['kickstart'])):
+            state = {'loaded': True}
+            actions = []
+
+            def launchctl(command, **options):
+                action = command[1]
+                if action == 'print':
+                    return subprocess.CompletedProcess(command, 0 if state['loaded'] else 113)
+                actions.append(action)
+                if action in ('bootout', 'bootstrap'):
+                    state['loaded'] = action == 'bootstrap'
+                return subprocess.CompletedProcess(command, 0)
+
+            with self.subTest(changed=changed), patch.object(install.subprocess, 'run', launchctl):
+                install.start_service(Path('/unused.plist'), definition_changed=changed)
+                self.assertEqual(actions, expected)
 
     def test_installation_links_are_idempotent_and_preserve_existing_files(self):
         destination = self.root / 'bin' / 'publish-document'
