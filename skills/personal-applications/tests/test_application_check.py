@@ -113,6 +113,18 @@ class ApplicationCheckTests(unittest.TestCase):
         self.assertIn("port 8802 (pid 201) was started by an agent session", detail)
         self.assertNotIn("8801", detail.split("com.example.server runs")[0])
 
+    def test_background_job_that_serves_a_port_is_a_warning(self):
+        state = machine({200: 1}, {200: "python server.py"})
+        listeners = [{"pid": 200, "port": 8001, "cwd": str(self.app)}]
+        for process_type, expected in (("Background", True), ("Interactive", False), (None, False)):
+            job = {"label": "local.example", "pid": 200, "loaded": True, "continuous": True, "last_exit": "0",
+                   "plist_target": str(self.app / "local.example.plist"), "process_type": process_type}
+            report = ApplicationReport("example", str(self.app))
+            application_check.check_service(report, state, self.app, [job], listeners)
+            with self.subTest(process_type=process_type):
+                self.assertEqual(report.status, "WARN" if expected else "PASS")
+                self.assertEqual("ProcessType" in report.checks[0].detail, expected)
+
     def test_continuous_job_that_is_not_running_fails(self):
         state = machine({}, {})
         job = {"label": "com.example.server", "pid": None, "loaded": True, "continuous": True,

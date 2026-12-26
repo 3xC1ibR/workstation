@@ -150,11 +150,12 @@ personal-applications check --all --json
 
 The check reads live state and fails when the repository is not pushed to a
 private GitHub remote, a listening port is not run by a LaunchAgent (a port
-started by an agent session is a warning), a continuous LaunchAgent is not
-running, a dependency manifest has no lockfile, a process runs on macOS's
-built-in Python, a port does not answer HTTP, a port or registration is not in
-the launcher or points at another process, or runtime data sits inside the
-repository. `/opt/projects/INDEX.md` runs it daily for every application.
+started by an agent session is a warning, and so is a server that runs as a
+`Background` job; use `Interactive`), a continuous LaunchAgent is not running, a
+dependency manifest has no lockfile, a process runs on macOS's built-in Python,
+a port does not answer HTTP, a port or registration is not in the launcher or
+points at another process, or runtime data sits inside the repository.
+`/opt/projects/INDEX.md` runs it daily for every application.
 
 The check reports facts; deciding whether a rule fits an application is your
 judgment. A native Mac app or command-line tool has no launcher entry, and the

@@ -205,6 +205,7 @@ class MachineState:
                 "loaded": label in loaded,
                 "pid": loaded.get(label, {}).get("pid"),
                 "last_exit": loaded.get(label, {}).get("last_exit"),
+                "process_type": data.get("ProcessType"),
             })
         return jobs
 
@@ -329,6 +330,9 @@ def check_service(report: ApplicationReport, state: MachineState, directory: Pat
         agent = next((pid for pid in chain[1:] if AGENT_PROCESS_PATTERN.search(state.commands.get(pid, ""))), None)
         if owner:
             notes.append(f"{owner['label']} runs port {record['port']}")
+            if owner.get("process_type") == "Background":
+                warnings.append(f"{owner['label']} serves port {record['port']} as a Background job, which macOS slows; "
+                                "set ProcessType to Interactive")
         elif agent:
             warnings.append(f"port {record['port']} (pid {record['pid']}) was started by an agent session (pid {agent}); "
                             "stop it before finishing")
