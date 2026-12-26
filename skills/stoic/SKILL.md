@@ -24,7 +24,7 @@ For example, a sleep retrospective uses `topic evidence sources health`.
 `start "<task or question>"` includes KES evidence with source provenance.
 `search "<question>"` searches KES directly; both accept `--from YYYY-MM-DD`,
 `--to YYYY-MM-DD` and `--detail {summary,full_narrative}`. Bare `start` reads baseline context.
-`get|post|patch|delete /api/PATH` makes an authenticated request; use `--json 'BODY'`
+`get|post|put|patch|delete /api/PATH` makes an authenticated request; use `--json 'BODY'`
 or `--data-stdin` for JSON. Mutating HTTP methods verify `actor: agent` once per invocation;
 HTTP errors include the status and response body. Do not retry an uncertain mutation blindly.
 `api` lists the live guide headings; `api 'Toggl timers'` reads a matching section.

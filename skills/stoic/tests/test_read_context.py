@@ -260,7 +260,7 @@ class ContextReaderTests(unittest.TestCase):
                 self.invoke("post", path)
 
     def test_json_argument_and_stdin_are_validated_before_requests(self):
-        for method in ["post", "patch", "delete"]:
+        for method in ["post", "put", "patch", "delete"]:
             requests, _ = self.invoke(
                 method,
                 "/api/notes",

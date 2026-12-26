@@ -285,7 +285,7 @@ class AuthenticatedAPI:
             raise ValueError(
                 "Use an absolute /api/... path on Stoic, with an optional query string."
             )
-        if method in {"POST", "PATCH", "DELETE"} and not self.verified:
+        if method in {"POST", "PUT", "PATCH", "DELETE"} and not self.verified:
             identity = json.loads(read_api("/api/auth/web/me", self.token))
             if not isinstance(identity, dict) or identity.get("actor") != "agent":
                 raise ValueError(
@@ -333,7 +333,7 @@ def main():
     commands.add_parser("api", help="list or read API guide sections").add_argument(
         "section", nargs="?"
     )
-    for method in ("get", "post", "patch", "delete"):
+    for method in ("get", "post", "put", "patch", "delete"):
         command = commands.add_parser(
             method, help=f"authenticated HTTP {method.upper()} on /api/..."
         )
@@ -345,7 +345,7 @@ def main():
     if args.command == "api":
         print(guide_section(read_api("/llms.txt"), args.section))
         return
-    if args.command in {"get", "post", "patch", "delete"}:
+    if args.command in {"get", "post", "put", "patch", "delete"}:
         body = request_body(args)
         response = AuthenticatedAPI(agent_token()).request(
             args.command.upper(), args.path, body
