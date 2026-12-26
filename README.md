@@ -20,3 +20,8 @@ exclusions across repositories, agent state, toolchains, and caches.
 
 See [Local compute admission](docs/local-compute-headroom.md) for the
 preflight command, workload profiles, and deferral behavior on the 16 GiB Mac.
+
+## Python launcher
+
+See [Compiled launcher for pyenv's `python` commands](tools/pyenv_launcher/README.md)
+for the kernel memory that macOS keeps per script start, and the launcher that avoids it.
