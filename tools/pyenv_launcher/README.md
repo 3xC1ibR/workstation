@@ -1,7 +1,7 @@
 # Compiled launcher for pyenv's `python` commands
 
-`~/.pyenv/shims/python3` is normally a script. On each call it starts 9 to 16 further
-scripts to choose a Python version. On macOS 26.0.1 the kernel keeps 1 KB for every
+`~/.pyenv/shims/python3` is normally a script. Each call starts about nine scripts on
+Walle, and up to 16 elsewhere, to choose a Python version. On macOS 26.0.1 the kernel keeps 1 KB for every
 start of a `#!` script, and only a restart of the Mac returns it. The memory is wired,
 so it cannot be swapped out. On 2026-12-25, 11 days after a restart, Walle held 4.9 GB
 of it, out of 16 GB. Others report the same leak on macOS 15.7 to 26.7
