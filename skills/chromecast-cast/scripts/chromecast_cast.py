@@ -132,8 +132,10 @@ def select_receiver(directory, selection):
     matches = [item for item in discover(directory) if selection.casefold() in (
         str(item.uuid).casefold(), (item.friendly_name or "").casefold(),
     )]
-    if len(matches) != 1:
-        raise CastError("The selected Chromecast was not uniquely reachable. Run discover to check it.")
+    if not matches:
+        raise CastError("Selected Chromecast not found. Check its connection and run discover.")
+    if len(matches) > 1:
+        raise CastError("Multiple Chromecasts matched. Run discover and select an exact receiver UUID.")
     return matches[0]
 
 

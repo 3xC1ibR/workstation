@@ -19,6 +19,25 @@ SPEC.loader.exec_module(sender)
 
 
 class SenderTests(unittest.TestCase):
+    def test_status_distinguishes_missing_and_ambiguous_receivers(self):
+        import io
+        from contextlib import redirect_stdout
+        from unittest.mock import patch
+
+        devices = [SimpleNamespace(uuid=str(i), friendly_name="Den") for i in range(2)]
+        for found, expected in (([], "not found"), (devices, "multiple")):
+            with (self.subTest(expected=expected), tempfile.TemporaryDirectory() as temporary,
+                  patch.object(sys, "argv", ["cast", "status", "--receiver", "Den"]),
+                  patch.object(sender, "STATE_DIRECTORY", Path(temporary)),
+                  patch.object(sender.signal, "signal"), patch.object(sender.logging, "disable"),
+                  patch.object(sender, "discover", return_value=found),
+                  patch.object(sender, "connection") as connect, redirect_stdout(io.StringIO()) as output):
+                self.assertEqual(sender.main(), 1)
+                connect.assert_not_called()
+                stored = json.loads((Path(temporary) / "failures.jsonl").read_text())
+                self.assertEqual(stored["message"], json.loads(output.getvalue())["message"])
+                self.assertIn(expected, stored["message"].lower())
+
     def test_read_and_stop_requests_cannot_launch_a_receiver_app(self):
         requests = []
 
