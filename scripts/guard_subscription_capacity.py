@@ -155,9 +155,16 @@ def limits(provider, now, packet):
     if packet.get("state") in ("sign_in_required", "unsupported"):
         raise Unavailable(packet["state"])
     observed = epoch(packet.get("observed_at")) or epoch(packet.get("checked_at"))
-    if (packet.get("state") != "ready" or packet.get("stale") or not observed
-            or not -60 <= now - observed <= MAXIMUM_READING_AGE):
-        raise Unavailable("stale_or_unavailable")
+    if packet.get("state") != "ready":
+        raise Unavailable("provider_not_ready")
+    if packet.get("stale"):
+        raise Unavailable("provider_marked_stale")
+    if not observed:
+        raise Unavailable("missing_observation_time")
+    if observed > now + 60:
+        raise Unavailable("observation_in_future")
+    if now - observed > MAXIMUM_READING_AGE:
+        raise Unavailable("observation_expired")
     if not isinstance(packet.get("windows"), list):
         raise Unavailable("invalid_windows")
     windows = quota_packet(packet, "Ribbon Field")
@@ -351,6 +358,7 @@ class Guard:
             request = str(uuid.uuid4())
             packet = self.attempt(operation, lambda: read_packet(provider, request))
             if packet is None:
+                transport_error = self.report["errors"][-1]
                 # Under pressure the app can finish while the CLI times out.
                 # Only recover the receipt for this exact request.
                 def completed_packet():
@@ -360,6 +368,7 @@ class Guard:
                     return json.loads(receipt[0])["provider"] if receipt else None
 
                 packet = self.attempt(operation + "/receipt", completed_packet)
+                transport_error["receipt_recovered"] = packet is not None
             rows = self.attempt(operation, lambda: limits(provider, time.time(), packet)) if packet is not None else None
             if rows is None:
                 self.report["providers"][provider] = self.report["errors"][-1]["status"]
@@ -520,7 +529,8 @@ def execute(directory, apply):
                 prior = []
             for error in errors:
                 previous = next((row for row in prior if row["operation"] == error["operation"]
-                                 and row["status"] == error["status"]), None)
+                                 and row["status"] == error["status"]
+                                 and row.get("receipt_recovered") == error.get("receipt_recovered")), None)
                 if previous:
                     prior.remove(previous)
                     error = {**error, "first": previous.get("first", previous["time"]),

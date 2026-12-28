@@ -182,10 +182,46 @@ class GuardTests(unittest.TestCase):
             with self.assertRaises(guard.Unavailable):
                 guard.limits("codex", NOW, data["result"]["provider"])
 
+    def test_provider_failures_explain_why_a_reading_was_refused(self):
+        self.readings.clear()
+
+        def read(provider, request):
+            return json.loads(packet(provider, [], **fields))["result"]["provider"]
+
+        with patch.object(guard, "read_packet", side_effect=read):
+            for fields, status in [
+                ({"state": "private text"}, "provider_not_ready"),
+                ({"stale": True}, "provider_marked_stale"),
+                ({"observed_at": None}, "missing_observation_time"),
+                ({"observed_at": NOW - 601}, "observation_expired"),
+                ({"observed_at": NOW + 61}, "observation_in_future"),
+            ]:
+                self.check("incomplete_check", [status] * len(guard.PROVIDERS))
+                stored = (self.directory / "failures.json").read_text()
+                self.assertNotIn("private text", stored)
+                self.assertEqual(json.loads(stored)[-1]["status"], status)
+        self.assertFalse(self.sent)
+
     def test_incomplete_check_is_distinct_from_no_deadlines(self):
         self.readings.clear()
         self.busy = True
         self.check("incomplete_check", ["busy"])
+
+    def test_timeout_records_whether_the_completed_read_was_recovered(self):
+        self.readings.clear()
+
+        def read(provider, request):
+            if provider in ("codex", "antigravity"):
+                raise guard.Unavailable("timeout")
+            return json.loads(packet(provider, []))["result"]["provider"]
+
+        recovered = json.loads(packet("codex", []))["result"]
+        with (patch.object(guard, "read_packet", side_effect=read),
+              patch.object(guard, "lookup", side_effect=[(json.dumps(recovered),), None])):
+            self.check("incomplete_check", ["timeout", "timeout"])
+        stored = json.loads((self.directory / "failures.json").read_text())
+        self.assertEqual([row["receipt_recovered"] for row in stored], [True, False])
+        self.assertFalse(self.sent)
 
     def test_completed_provider_receipt_after_transport_failure(self):
         self.readings.clear()
@@ -461,7 +497,8 @@ class TransportTests(unittest.TestCase):
 
     def test_launch_agent_uses_pinned_runtime_and_dedicated_identity(self):
         definition = plistlib.loads((ROOT / "launchd/com.rquinonez.subscription-capacity.plist").read_bytes())
-        self.assertEqual(definition["ProgramArguments"], [guard.PYTHON, "-B", str(ROOT / "scripts" /
+        installed = Path("/opt/projects/workstation")
+        self.assertEqual(definition["ProgramArguments"], [guard.PYTHON, "-B", str(installed / "scripts" /
                          "guard_subscription_capacity.py"), "--apply"])
         self.assertEqual(definition["EnvironmentVariables"]["AGENT_COORD_SESSION_ID"], guard.SERVICE)
         self.assertTrue(definition["RunAtLoad"])
