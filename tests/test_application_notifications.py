@@ -11,6 +11,7 @@ import sys
 import threading
 from types import SimpleNamespace
 from urllib.parse import urlsplit
+from uuid import uuid4
 
 import pytest
 import requests
@@ -206,6 +207,63 @@ def test_retry_after_and_expired_subscription(tmp_path):
     assert store.status()["subscriptions"] == 0
 
 
+def tap_record(**changes):
+    return {
+        "attempt": str(uuid4()),
+        "path": "/applications/films/",
+        "method": "openWindow",
+        "open": "ok",
+        "read": "ok",
+        **changes,
+    }
+
+
+def test_tap_log_is_bounded_and_keeps_the_outcome(tmp_path):
+    store = NotificationStore(tmp_path)
+    final = tap_record(notification=1, read="failed", read_error="HTTP 503")
+    store.record_tap(**{**final, "method": "none", "open": "pending", "read": "pending", "read_error": None})
+    assert store.taps()[0]["open"] == "pending"
+    store.record_tap(**final)
+    # A delayed initial copy cannot replace the outcome.
+    store.record_tap(**{**final, "method": "none", "open": "pending", "read": "pending", "read_error": None})
+    (row,) = store.taps(1)
+    assert (row["method"], row["open"], row["read"], row["read_error"]) == (
+        "openWindow", "ok", "failed", "HTTP 503",
+    )
+    with store.connection(write=True) as db:
+        db.executemany(
+            """INSERT INTO notification_taps(attempt,recorded,path,method,open,read)
+               VALUES (?,0,'/','focus','ok','ok')""",
+            [(str(uuid4()),) for _ in range(600)],
+        )
+    newest = tap_record(notification=2)
+    store.record_tap(**newest)
+    assert len(store.taps(limit=512)) == 512
+    assert NotificationStore(tmp_path).taps(limit=1)[0]["notification"] == 2
+
+
+@pytest.mark.parametrize(
+    "change",
+    [
+        {"path": "/proxy/aos/?channel=rook"},
+        {"path": "https://host.test/"},
+        {"path": "/" + "a" * 1024},
+        {"open_error": "TypeError: https://host.test/secret"},
+        {"method": "other"},
+        {"open": "other"},
+        {"read": None},
+        {"attempt": "1"},
+        {"notification": True},
+        {"notification": 2**63},
+    ],
+)
+def test_tap_log_rejects_details_beyond_path_and_outcome(tmp_path, change):
+    store = NotificationStore(tmp_path)
+    with pytest.raises(ValueError):
+        store.record_tap(**tap_record(**change))
+    assert store.taps() == []
+
+
 def test_api_cli_cors_and_sdk(tmp_path):
     root = tmp_path / "directory"
     server = make_server(
@@ -263,6 +321,13 @@ def test_api_cli_cors_and_sdk(tmp_path):
         assert len(cli("notifications", "list", "--application", "films", "--limit", "1")) == 1
         assert cli("notifications", "status")["unread_total"] == 1
         assert call("POST", "/api/notifications/read", json={"ids": [item["id"]]}).json()["unread_total"] == 0
+        tap = tap_record(notification=item["id"], application="films")
+        assert call("POST", "/api/notifications/taps", json=tap).json() == {"recorded": True}
+        assert call("POST", "/api/notifications/taps", json={**tap, "body": "text"}).status_code == 400
+        taps = cli("notifications", "taps", "--notification", str(item["id"]))
+        assert [(row["path"], row["method"], row["open"]) for row in taps] == [
+            ("/applications/films/", "openWindow", "ok")
+        ]
         assert call("PUT", "/api/applications/films/notification-settings", json={"muted": True}).ok
         for route in ("/service-worker.js", "/sdk/notifications.js", "/sdk/notification-worker.js"):
             script = call("GET", route)
@@ -439,6 +504,7 @@ def test_worker_badge_deep_link_and_read_receipt():
       navigator:{setAppBadge:async n=>badges.push(n),clearAppBadge:async()=>badges.push(0)},
       addEventListener:(name,operation)=>listeners[name]=operation};
     global.fetch = async (path,options)=>{
+      if (String(path).endsWith('/taps')) return {ok:true};
       reads.push([String(path),JSON.parse(options.body)]);
       return {ok:true,json:async()=>({unread_total:2,unread_by_application:{}})};
     };
@@ -456,6 +522,130 @@ def test_worker_badge_deep_link_and_read_receipt():
     })().catch(error=>{console.error(error);process.exitCode=1});
     """
     subprocess.run(["node", "-e", script, str(HUB / "assets/notification-worker.js")], check=True)
+
+
+TARGET = "/applications/mandarin-walk/"
+OPENED = [["openWindow", TARGET]]
+MOVED = [["navigate", TARGET], ["focus", TARGET]]
+
+
+@pytest.mark.parametrize(
+    ("state", "calls", "outcome"),
+    [
+        ({"scope": "/proxy/aos/"}, OPENED, {"method": "openWindow"}),
+        ({"scope": "/proxy/aos/", "windows": ["/proxy/aos/?channel=mele"]}, OPENED, {"method": "openWindow"}),
+        ({"scope": "/"}, OPENED, {"method": "openWindow"}),
+        ({"scope": "/", "windows": ["/open/"]}, MOVED, {"method": "navigate"}),
+        ({"scope": "/", "windows": ["/proxy/aos/"]}, MOVED, {"method": "navigate"}),
+        ({"scope": "/", "windows": [TARGET]}, [["focus", TARGET]], {"method": "focus"}),
+        (
+            {"scope": "/", "windows": ["/open/"], "fail": ["navigate"]},
+            [["navigate", TARGET], *OPENED],
+            {"method": "openWindow", "navigate_error": "TypeError"},
+        ),
+        (
+            {"scope": "/", "windows": ["/open/"], "fail": ["focus"]},
+            MOVED,
+            {"method": "navigate", "open": "failed", "open_error": "TypeError"},
+        ),
+        ({"scope": "/", "fail": ["open"]}, OPENED, {"open": "failed", "open_error": "TypeError"}),
+        ({"scope": "/", "fail": ["window"]}, OPENED, {"open": "unconfirmed"}),
+        ({"scope": "/", "hang": ["open"]}, OPENED, {"open": "pending"}),
+        ({"scope": "/", "fail": ["read"]}, OPENED, {"read": "failed", "read_error": "TypeError"}),
+        ({"scope": "/", "fail": ["status"]}, OPENED, {"read": "failed", "read_error": "HTTP 503"}),
+        ({"scope": "/", "hang": ["read"]}, OPENED, {"read": "pending"}),
+        ({"scope": "/", "fail": ["taps"]}, OPENED, None),
+        ({"scope": "/", "fail": ["taps-sync"]}, OPENED, None),
+        ({"scope": "/", "hang": ["taps"]}, OPENED, None),
+        ({"scope": "/", "fail": ["uuid"]}, OPENED, None),
+    ],
+    ids=lambda value: json.dumps(value) if isinstance(value, dict) and "scope" in value else "",
+)
+def test_worker_records_tap_without_changing_destination(tmp_path, state, calls, outcome):
+    script = """
+    const state = {windows:[],fail:[],hang:[],...JSON.parse(process.argv[2])};
+    const origin = 'https://host.test:8447', listeners = {}, calls = [], reads = [], taps = [];
+    const never = new Promise(() => {}), failed = name => state.fail.includes(name);
+    const path = url => url.replace(origin, '');
+    const page = url => ({url, postMessage() {},
+      focus:async()=>{calls.push(['focus',path(url)]); if (failed('focus')) throw new TypeError('secret'); return page(url);},
+      navigate:async to=>{calls.push(['navigate',path(to)]); if (failed('navigate')) throw new TypeError('secret'); return page(to);}});
+    global.self = {location:{origin},registration:{scope:origin+state.scope},navigator:{},
+      clients:{matchAll:async()=>state.windows.map(url=>page(origin+url)),openWindow:async url=>{
+        calls.push(['openWindow',path(url)]);
+        if (state.hang.includes('open')) return never;
+        if (failed('open')) throw new TypeError('secret');
+        return failed('window') ? null : page(url);}},
+      addEventListener:(name,operation)=>listeners[name]=operation};
+    if (failed('uuid')) Object.defineProperty(global,'crypto',{value:{}});
+    // Run the worker's bounded wait without a ten-second test.
+    const wait = setTimeout; global.setTimeout = (run, delay) => wait(run, Math.min(delay, 50));
+    global.fetch = (url, options) => {
+      const kind = String(url).split('/').pop();
+      if (kind === 'taps' && failed('taps-sync')) throw new TypeError('secret');
+      if (kind === 'taps' && !failed('taps') && !state.hang.includes('taps')) taps.push(JSON.parse(options.body));
+      if (kind === 'read') reads.push(JSON.parse(options.body));
+      if (state.hang.includes(kind)) return never;
+      if (failed(kind)) return Promise.reject(new TypeError('secret'));
+      const ok = !(kind === 'read' && failed('status'));
+      return Promise.resolve({ok,status:ok?200:503,json:async()=>({unread_total:0,unread_by_application:{}})});
+    };
+    require(process.argv[1]);
+    listeners.notificationclick({notification:{close() {},data:{id:936,application:'aos',scope:'aos',hub:origin,
+      url:origin+'/applications/mandarin-walk/?private=1'}},waitUntil() {}});
+    wait(() => { console.log(JSON.stringify({calls,reads,taps})); process.exit(0); }, 200);
+    """
+    # The query is absent from the record but remains part of the address that opens.
+    query = "?private=1"
+    if "windows" in state:
+        state = {**state, "windows": [url + query if url == TARGET else url for url in state["windows"]]}
+    result = json.loads(
+        subprocess.check_output(
+            ["node", "-e", script, str(HUB / "assets/notification-worker.js"), json.dumps(state)]
+        )
+    )
+    assert result["calls"] == [[name, path + query] for name, path in calls]
+    assert result["reads"] == [{"ids": [936]}]
+    assert "secret" not in json.dumps(result["taps"]) and "private" not in json.dumps(result["taps"])
+    if outcome is None:
+        assert result["taps"] == []
+        return
+    first, last = result["taps"]
+    assert (first["attempt"], first["open"]) == (last["attempt"], "pending")
+    store = NotificationStore(tmp_path)
+    for tap in (first, last):
+        store.record_tap(**tap)
+    (row,) = store.taps(936)
+    row.pop("recorded")
+    assert row == {
+        "notification": 936, "application": "aos", "path": TARGET, "method": "openWindow", "open": "ok",
+        "open_error": None, "navigate_error": None, "read": "ok", "read_error": None, **outcome,
+    }
+
+
+def test_worker_records_blocked_address_without_opening(tmp_path):
+    script = """
+    const listeners = {}, calls = [], taps = [];
+    global.self = {location:{origin:'https://host.test'},registration:{scope:'https://host.test/'},navigator:{},
+      clients:{matchAll:async()=>[],openWindow:async url=>calls.push(url)},
+      addEventListener:(name,operation)=>listeners[name]=operation};
+    global.fetch = async (url,options)=>{taps.push([new URL(url).pathname,JSON.parse(options.body)]); return {ok:true};};
+    require(process.argv[1]);
+    let pending;
+    listeners.notificationclick({notification:{close() {},data:{id:7,hub:'https://host.test',
+      url:'http://plain.test/page'}},waitUntil:task=>pending=task});
+    pending.then(()=>console.log(JSON.stringify({calls,taps})));
+    """
+    result = json.loads(
+        subprocess.check_output(["node", "-e", script, str(HUB / "assets/notification-worker.js")])
+    )
+    assert result["calls"] == []
+    ((route, tap),) = result["taps"]
+    assert route == "/api/notifications/taps"
+    store = NotificationStore(tmp_path)
+    store.record_tap(**tap)
+    (row,) = store.taps(7)
+    assert (row["path"], row["method"], row["open"], row["read"]) == ("/page", "none", "blocked", "skipped")
 
 
 def test_real_status_publications_use_review_version_numbers_and_resolvable_links(tmp_path):

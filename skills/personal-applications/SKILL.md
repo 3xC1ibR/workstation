@@ -459,6 +459,19 @@ personal-applications notifications list --application tailnet:status --limit 10
 
 The optional flags are `--url`, `--tag`, `--idempotency-key`, `--urgency low|normal|high`, and `--silent`. A tag replaces an earlier displayed banner with the same application and tag. Silent delivery requests a visible notification without sound. The CLI writes locally even if the HTTP service is restarting.
 
+### Tap outcomes
+
+`personal-applications notifications taps [--notification ID] [--limit N]` lists recent taps, newest first. The log keeps the last 512 in `notifications.sqlite3`. Each entry holds the notification ID, application, path without its query, method and outcome, and never message text.
+
+| Field | Meaning |
+| --- | --- |
+| `method` | `focus` (page already open), `navigate` (moved an open window), `openWindow`, or `none` |
+| `open` | `ok`: the browser returned a window. `unconfirmed`: it reported success but returned no window. `failed`, `blocked` (address not allowed), or `pending` (no outcome arrived, because the worker stopped or the browser did not answer) |
+| `navigate_error` | Why moving an open window failed before `openWindow` was tried |
+| `read` | `ok`, `failed`, `skipped` or `pending` for the read receipt |
+
+`ok` does not prove which page the person saw. No entry means no tap was recorded, which can also mean the device could not reach this service.
+
 ### HTTP
 
 Use `http://127.0.0.1:8768` from workstation scripts and the launcher's HTTPS origin on port 8447 from browsers. Send JSON objects with `Content-Type: application/json`. The private listener accepts requests through the configured tailnet host and loopback. Browser notification routes accept HTTPS origins on that same hostname across ports and loopback origins.
@@ -472,6 +485,7 @@ Use `http://127.0.0.1:8768` from workstation scripts and the launcher's HTTPS or
 | PUT /api/applications/{id}/notification-settings | Supply `muted`. Status also supports the boolean fields `reports` and `asks`. Settings apply across devices. |
 | POST /api/applications/{id}/notifications | Supply `title`, `body`, and optional `url`, `tag`, `idempotency_key`, `urgency`, and `silent`. Returns `id` and `created`. |
 | POST /api/notifications/read | Supply `application`, `ids`, both, or an empty object to mark the entire inbox read. |
+| POST /api/notifications/taps | Sent by the notification worker. Records what a tap tried to open and the outcome. |
 
 ### Browser integration
 

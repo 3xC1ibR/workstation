@@ -105,6 +105,9 @@ def build_parser() -> argparse.ArgumentParser:
     listing = history.add_parser("list")
     listing.add_argument("--application")
     listing.add_argument("--limit", type=int, default=30)
+    taps = history.add_parser("taps", help="List what recent notification taps tried to open, and the outcome.")
+    taps.add_argument("--notification", type=int)
+    taps.add_argument("--limit", type=int, default=30)
 
     feedback = subparsers.add_parser("feedback", help="Read and process saved bug reports and feature requests.")
     feedback_commands = feedback.add_subparsers(dest="operation", required=True)
@@ -217,6 +220,8 @@ def main(argv: list[str] | None = None) -> int:
                                               args.idempotency_key, args.urgency, args.silent)
             elif args.operation == "list":
                 result = notifications.status(args.application, limit=args.limit)["items"]
+            elif args.operation == "taps":
+                result = notifications.taps(args.notification, args.limit)
             else:
                 result = notifications.status()
                 result.pop("items")

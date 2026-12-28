@@ -65,6 +65,8 @@ def handle_notifications(handler, store, public):
             result = store.unsubscribe(**body)
         elif verb == "POST" and path == "/api/notifications/read":
             result = store.mark_read(**body)
+        elif verb == "POST" and path == "/api/notifications/taps":
+            result = store.record_tap(**body)
         elif verb == "POST" and app_route and app_route[2] == "notifications":
             result = store.record(unquote(app_route[1]), **body)
         elif verb == "PUT" and app_route and app_route[2] == "notification-settings":

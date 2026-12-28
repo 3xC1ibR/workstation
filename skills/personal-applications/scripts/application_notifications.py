@@ -30,7 +30,13 @@ CREATE INDEX IF NOT EXISTS due ON outbox(state,next_attempt);
 CREATE TABLE IF NOT EXISTS delivery_failures (
  recorded REAL NOT NULL, notification INTEGER NOT NULL, provider TEXT NOT NULL,
  attempt INTEGER NOT NULL, error TEXT NOT NULL);
+CREATE TABLE IF NOT EXISTS notification_taps (
+ sequence INTEGER PRIMARY KEY, attempt TEXT NOT NULL UNIQUE, recorded REAL NOT NULL, notification INTEGER,
+ application TEXT, path TEXT NOT NULL, method TEXT NOT NULL, open TEXT NOT NULL, open_error TEXT,
+ navigate_error TEXT, read TEXT NOT NULL, read_error TEXT);
 """
+TAP_LIMIT = 512
+TAP_ERROR = re.compile(r"[A-Za-z][A-Za-z0-9 ]{0,79}")
 
 
 def application_id(value, wildcard=False):
@@ -257,6 +263,68 @@ class NotificationStore:
                 sql += " AND id IN (" + ",".join("?" for _ in ids) + ")"
             db.execute(sql, (application, application, *(ids or [])))
         return self.status(application)
+
+    def record_tap(
+        self,
+        attempt,
+        path,
+        method,
+        open,
+        read,
+        notification=None,
+        application=None,
+        open_error=None,
+        navigate_error=None,
+        read_error=None,
+    ):
+        """Save what one notification tap tried to open. Never store message text or a query string."""
+        if not isinstance(attempt, str) or not re.fullmatch(r"[0-9a-f-]{36}", attempt):
+            raise ValueError("Invalid tap attempt.")
+        if notification is not None and (type(notification) is not int or not 0 < notification < 2**63):
+            raise ValueError("Invalid notification ID.")
+        if application is not None:
+            application_id(application)
+        field(path, "path", 1024)
+        if not path.startswith("/") or any(c in "?#" or ord(c) < 32 for c in path):
+            raise ValueError("Supply a path without a query or fragment.")
+        if (
+            method not in ("none", "focus", "navigate", "openWindow")
+            or open not in ("pending", "ok", "unconfirmed", "failed", "blocked")
+            or read not in ("pending", "ok", "failed", "skipped")
+        ):
+            raise ValueError("Invalid tap outcome.")
+        for error in (open_error, navigate_error, read_error):
+            if error is not None and (not isinstance(error, str) or not TAP_ERROR.fullmatch(error)):
+                raise ValueError("Supply an error name without its message.")
+        with self.connection(write=True) as db:
+            # The initial copy can arrive after the outcome. It must not replace it.
+            db.execute(
+                """INSERT INTO notification_taps(attempt,recorded,notification,application,path,method,open,
+                       open_error,navigate_error,read,read_error) VALUES (?,?,?,?,?,?,?,?,?,?,?)
+                   ON CONFLICT(attempt) DO UPDATE SET method=excluded.method,open=excluded.open,
+                       open_error=excluded.open_error,navigate_error=excluded.navigate_error,
+                       read=excluded.read,read_error=excluded.read_error
+                   WHERE excluded.open!='pending' OR excluded.read NOT IN ('pending','skipped')""",
+                (attempt, time.time(), notification, application, path, method, open,
+                 open_error, navigate_error, read, read_error),
+            )
+            db.execute(
+                "DELETE FROM notification_taps WHERE sequence IN "
+                "(SELECT sequence FROM notification_taps ORDER BY sequence DESC LIMIT -1 OFFSET ?)",
+                (TAP_LIMIT,),
+            )
+        return {"recorded": True}
+
+    def taps(self, notification=None, limit=30):
+        if not 1 <= limit <= TAP_LIMIT:
+            raise ValueError(f"Choose a limit from 1 through {TAP_LIMIT}.")
+        with self.connection() as db:
+            rows = db.execute(
+                """SELECT recorded,notification,application,path,method,open,open_error,navigate_error,read,read_error
+                   FROM notification_taps WHERE ? IS NULL OR notification=? ORDER BY sequence DESC LIMIT ?""",
+                (notification, notification, limit),
+            )
+            return [dict(row) for row in rows]
 
     def dispatch(self, transport=notification_transport.send, clock=time.time):
         now = clock()
