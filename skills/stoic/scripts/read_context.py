@@ -6,6 +6,7 @@ import json
 import os
 import re
 import sys
+import time
 from datetime import date
 from pathlib import Path
 from urllib.error import HTTPError, URLError
@@ -14,6 +15,9 @@ from urllib.request import HTTPRedirectHandler, Request, build_opener
 
 
 ORIGIN = "https://tryblume.ai"
+READ_ONLY_POSTS = {"/api/assistant/context", "/api/rag/semantic-memory-search"}
+READ_RETRY_SECONDS = 90
+MAX_READ_RETRIES = 3
 LOADING_PATH = "/api/agent-instructions/loading/text"
 TOPICS = {
     "evidence": "behavior, health, habits, priorities, plans and retrospectives",
@@ -76,10 +80,43 @@ def read_api(path, token=None, body=None, method=None):
     request = Request(ORIGIN + path, data=body, method=method)
     if token:
         request.add_header("Authorization", "Bearer " + token)
+        # Sessions share an agent credential. Send a stable opaque partition,
+        # never the local thread ID or the invoking script's path.
+        session = os.getenv("AGENT_COORD_SESSION_ID") or os.getenv("CODEX_THREAD_ID")
+        identity = session or (sys.argv[0] if sys.argv else "")
+        request.add_header(
+            "X-Stoic-Agent-Session",
+            hashlib.sha256(os.fsencode(identity)).hexdigest()[:32],
+        )
     if body is not None:
         request.add_header("Content-Type", "application/json")
-    with build_opener(NoRedirect).open(request, timeout=20) as response:
-        return response.read().decode("utf-8")
+    verb = request.get_method()
+    read = verb in {"GET", "HEAD"} or (verb == "POST" and path in READ_ONLY_POSTS)
+    opener = build_opener(NoRedirect)
+    deadline = time.monotonic() + READ_RETRY_SECONDS
+    timeout = 20
+    for attempt in range(MAX_READ_RETRIES + 1):
+        try:
+            with opener.open(request, timeout=timeout) as response:
+                return response.read().decode("utf-8")
+        except HTTPError as error:
+            # Some integrations also return 429 from inside a handler. Never
+            # infer that a mutation is safe to replay from the status alone.
+            if not read or error.code != 429 or attempt == MAX_READ_RETRIES:
+                raise
+            value = (error.headers or {}).get("Retry-After", "").strip()
+            delay = 2**attempt
+            if value.isascii() and value.isdigit():
+                if len(value) > 9:
+                    raise
+                delay = max(1, int(value))
+            if time.monotonic() + delay >= deadline:
+                raise
+            time.sleep(delay)
+            timeout = min(20, deadline - time.monotonic())
+            if timeout <= 0:
+                raise
+            error.close()
 
 
 def select_instructions(document, requested):
