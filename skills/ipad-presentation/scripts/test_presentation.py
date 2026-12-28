@@ -47,6 +47,39 @@ class IPadPresentation(unittest.TestCase):
     def launches(self):
         return [args for args in self.commands if "launch" in args]
 
+    def test_failed_lock_read_keeps_stage_and_safe_code(self):
+        import io
+        import json
+        import sqlite3
+        import sys
+        import tempfile
+        from contextlib import redirect_stdout
+        from pathlib import Path
+
+        devices = {"info": {"outcome": "success"}, "result": {"devices": [self.tablet]}}
+        error = {"error": {"code": 4010, "description": "private"}}
+        with (tempfile.TemporaryDirectory() as directory,
+              patch.object(Path, "home", return_value=Path(directory)),
+              patch.object(sys, "argv", ["present", "--check", "--app", "reading"]),
+              patch.object(present, "catalog_entry", return_value=("", {})),
+              patch.object(subprocess, "run", side_effect=[
+                  subprocess.CompletedProcess([], 0, json.dumps(devices).encode(), b""),
+                  subprocess.CompletedProcess([], 1, json.dumps(error).encode(), b"private"),
+              ]) as command, redirect_stdout(io.StringIO()) as output):
+            self.assertEqual(present.main(), 1)
+            self.assertEqual(command.call_count, 2)
+            receipt = json.loads(output.getvalue())
+            self.assertEqual(receipt["operation"], "preflight")
+            self.assertNotIn("private", output.getvalue())
+            ledger = sqlite3.connect(Path(directory) / ".local/state/ipad-presentation/failures.sqlite3")
+            try:
+                reason, = ledger.execute("SELECT reason FROM failures").fetchone()
+            finally:
+                ledger.close()
+            self.assertEqual(reason, receipt["reason"])
+            self.assertIn("lock state", reason)
+            self.assertIn("4010", reason)
+
     @patch.object(present, "control")
     def test_ambiguous_or_non_tablet_is_never_selected(self, call):
         call.return_value = {
@@ -56,6 +89,19 @@ class IPadPresentation(unittest.TestCase):
             with self.assertRaises(present.Unavailable):
                 present.select_ipad(choice)
         self.assertEqual(present.select_ipad("tablet"), self.tablet)
+
+    @patch.object(present, "catalog_entry", return_value=("", {}))
+    def test_lock_reasons_remain_distinct_without_launching(self, catalog):
+        for lock, reason in [
+            ({"passcodeRequired": True}, "requires a passcode"),
+            ({"unlockedSinceBoot": False}, "since startup"),
+            ({}, "unknown"),
+        ]:
+            with (patch.object(present, "select_ipad", return_value=self.tablet),
+                  patch.object(present, "control", return_value=lock) as command,
+                  self.assertRaisesRegex(present.Unavailable, reason)):
+                present.present(self.options, self.receipt)
+            command.assert_called_once_with("device", "info", "lockState", "--device", "tablet")
 
     @patch.object(present, "catalog_entry", return_value=("", {}))
     def test_locked_and_check_never_launch(self, catalog):

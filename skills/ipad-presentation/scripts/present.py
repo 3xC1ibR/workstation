@@ -103,18 +103,37 @@ def control(*arguments, timeout=8):
         "-",
         *arguments[depth:],
     ]
-    result = subprocess.run(
-        command, capture_output=True, timeout=timeout + 3, env=environment
-    )
-    if result.returncode:
-        if b"10005" in result.stderr:
-            raise Unavailable("Developer Mode is disabled")
-        raise Unavailable(
-            "Device command failed. Check pairing, connection and Developer Mode"
+    # Never copy command arguments, device names or diagnostic text to receipts.
+    stage = {
+        ("list", "devices"): "list devices",
+        ("device", "info", "lockState"): "read lock state",
+        ("device", "info", "apps"): "check installation",
+        ("device", "process", "launch"): "launch application",
+    }.get(arguments[:depth], "run device command")
+    try:
+        result = subprocess.run(
+            command, capture_output=True, timeout=timeout + 3, env=environment
         )
-    data = json.loads(result.stdout)
-    if data["info"]["outcome"] != "success":
-        raise Unavailable("Device command returned no success receipt")
+    except subprocess.TimeoutExpired:
+        raise Unavailable(f"Timed out trying to {stage}") from None
+    try:
+        data = json.loads(result.stdout)
+    except ValueError:
+        data = None
+    if not isinstance(data, dict):
+        data = {}
+    info = data.get("info")
+    if result.returncode or not isinstance(info, dict) or info.get("outcome") != "success":
+        error = data.get("error")
+        code = error.get("code") if isinstance(error, dict) else None
+        if code == 10005 or re.search(rb"\b10005\b", result.stderr):
+            raise Unavailable(f"Cannot {stage}. Developer Mode is disabled")
+        detail = f"exit {result.returncode}" if result.returncode else "no success receipt"
+        if type(code) is int and abs(code) <= 2147483647:
+            detail += f", device error {code}"
+        raise Unavailable(f"Cannot {stage} ({detail}). Check pairing and connection")
+    if "result" not in data:
+        raise Unavailable(f"Cannot {stage}. Missing device result")
     return data["result"]
 
 
@@ -150,8 +169,12 @@ def present(options, receipt):
     elif options.url:
         payload = ["--payload-url", options.url]
     lock = control("device", "info", "lockState", *device)
-    if lock.get("passcodeRequired") is not False or not lock.get("unlockedSinceBoot"):
-        raise Unavailable("iPad is locked or lock state is unknown")
+    if lock.get("passcodeRequired") is True:
+        raise Unavailable("iPad requires a passcode")
+    if lock.get("unlockedSinceBoot") is False:
+        raise Unavailable("iPad has not been unlocked since startup")
+    if lock.get("passcodeRequired") is not False or lock.get("unlockedSinceBoot") is not True:
+        raise Unavailable("iPad lock state is unknown")
     current = select_ipad(identifier)
     receipt["transport"] = current["connectionProperties"].get("transportType")
     if current["deviceProperties"].get("developerModeStatus") != "enabled":
