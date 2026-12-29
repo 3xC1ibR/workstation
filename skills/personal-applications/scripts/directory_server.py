@@ -708,6 +708,9 @@ def make_server(
             elif path.startswith("/open/"):
                 identifier = unquote(path[len("/open/"):].strip("/"))
                 entry = store.get_registered_application(identifier)
+                if not entry and (successor := store.successor(identifier)):
+                    self.send_payload(302, b"", location=f"/open/{successor}")
+                    return
                 if not entry or entry.get("kind") not in ("hosted_static", "proxied_service"):
                     catalog = store.catalog(base_origin=public[0] if public else "")
                     target = next((item["url"] for group in ("active","pinned","inactive")

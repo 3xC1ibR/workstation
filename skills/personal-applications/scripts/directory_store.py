@@ -868,6 +868,24 @@ class DirectoryStore:
         return [route for route in routes if route["url"].rstrip("/") not in urls
                 and route["upstream"].rstrip("/") not in upstreams]
 
+    def successor(self, identifier: str) -> str | None:
+        """The registered application that now serves a Tailscale route's former identifier.
+
+        Registering an application removes its route from the catalog. Pins, widgets and saved links keep the old one.
+        """
+        if not identifier.startswith("tailnet:"):
+            return None
+        with self._lock:
+            registered_apps = self._load_registry()["applications"]
+            remembered = self._tailscale_cache[1]
+        for read_routes in (lambda: self._routes(remembered), lambda: self._discover_tailscale_routes(fresh=True)):
+            route = next((route for route in read_routes() if route["id"] == identifier), None)
+            if route:
+                return next((name for name, entry in registered_apps.items()
+                             if entry.get("kind") == "proxied_service"
+                             and (entry.get("upstream") or "").rstrip("/") == route["upstream"].rstrip("/")), None)
+        return None
+
     def unknown_applications(self, identifiers: set[str]) -> set[str]:
         """The given identifiers that the catalog does not contain, found without contacting any application.
 

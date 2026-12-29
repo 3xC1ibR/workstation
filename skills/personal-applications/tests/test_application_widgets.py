@@ -1,4 +1,5 @@
 """App Hub publishing and read-only HTTP contract."""
+import http.client
 import json
 import subprocess
 import sys
@@ -135,6 +136,32 @@ def test_application_check_accepts_exactly_the_catalog(tmp_path):
     assert listed == {"training", "films", "music", "tailnet:status"}
     candidates = listed | {"tailnet:films", "tailnet:music", "tailnet:training", "status"}
     assert store.unknown_applications(candidates) == candidates - listed
+
+
+def test_former_route_address_opens_the_application_registered_in_its_place(tmp_path):
+    served = serve_configuration(mandarin=8798, status=8766)
+    store = DirectoryStore(tmp_path, tailscale_reader=lambda: served,
+                           probe_fn=lambda target: {"reachable": False, "title": None})
+    assert store.successor("tailnet:mandarin") is None
+    store._save_registry({"version": 1, "preferences": {}, "applications": {
+        "mandarin-acquisition": {"kind": "proxied_service", "upstream": "http://127.0.0.1:8798"}}})
+    server = make_server(store, port=0)
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    try:
+        def location(identifier):
+            connection = http.client.HTTPConnection("127.0.0.1", server.server_port, timeout=5)
+            connection.request("GET", "/open/" + identifier)
+            response = connection.getresponse()
+            assert response.status == 302
+            return response.getheader("Location")
+
+        assert location("tailnet:mandarin") == "/open/mandarin-acquisition"
+        assert location("tailnet%3Amandarin") == "/open/mandarin-acquisition"
+        assert location("tailnet:status") == "https://walle.example.ts.net/status/"
+        assert location("tailnet:absent") == "/"
+    finally:
+        server.shutdown()
+        server.server_close()
 
 
 @pytest.mark.parametrize("change", [

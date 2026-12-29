@@ -6,7 +6,7 @@ from directory_store import APPLICATION_ICONS, DirectoryStore
 
 def test_bundled_icons_work_without_an_upstream(tmp_path):
     store = DirectoryStore(tmp_path)
-    assert {"kitchen-music", "tailnet:reader", "tailnet:mandarin"} <= APPLICATION_ICONS.keys()
+    assert {"kitchen-music", "tailnet:reader", "mandarin-acquisition"} <= APPLICATION_ICONS.keys()
     for identifier, artwork in APPLICATION_ICONS.items():
         item = {"id": identifier}
         store._attach_icon(item, None)
