@@ -467,6 +467,19 @@ class SupersededVersionTests(JobTestCase):
         self.assertTrue(running.exists())
         self.assertFalse(abandoned.exists())
 
+    def test_signing_clone_age_ignores_status_changes_shared_with_the_installed_browser(self):
+        root = self.config.user_temporary.parent / "X/com.google.Chrome.code_sign_clone"
+        clone = write(root / "code_sign_clone.5TY1li/Google Chrome.app.bundle/Contents/MacOS/Google Chrome",
+                      modified=self.now)
+        created = clone.parents[3].stat().st_birthtime
+        self.now = created + DAY / 2
+        self.apply_rule(self.rule("browser_signing_clones"))
+        self.assertTrue(clone.exists())
+        self.now = created + 2 * DAY
+        os.utime(clone, (self.now, self.now))
+        self.apply_rule(self.rule("browser_signing_clones"))
+        self.assertFalse(clone.exists())
+
     def test_installer_cache_keeps_its_index(self):
         root = self.home / "Library/Application Support/Google/GoogleUpdater/crx_cache"
         index, package = write(root / "metadata.json"), write(root / ("8838b2a5" * 8))

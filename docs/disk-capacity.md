@@ -90,7 +90,8 @@ and the temporary directories. A new application appears without configuration.
 ## Retention rules
 
 An entry's age is the time since anything inside it was last modified or had its status changed, so a
-directory with one recent file is kept whole.
+directory with one recent file is kept whole. Browser signing clones count from their creation instead: they
+hold hard links to the installed browser, so each launch changes the status of files in every older clone.
 
 | Rule | Directory | Removed when |
 | --- | --- | --- |
@@ -102,7 +103,7 @@ directory with one recent file is kept whole.
 | `superseded_tool_binaries` | `~/.local/bin` | A replaced `agy` binary or an unfinished Muse download is 2 days old |
 | `superseded_claude_code` | `~/.local/share/claude/versions` | Older than 7 days and not the version `~/.local/bin/claude` leads to |
 | `browser_installer_cache` | `~/Library/Application Support/Google/GoogleUpdater/crx_cache` | A cached installer is 2 days old |
-| `browser_signing_clones` | `/private/var/folders/.../X/*.code_sign_clone` | A browser's launch-time copy of itself is 1 day old and no browser runs from it |
+| `browser_signing_clones` | `/private/var/folders/.../X/*.code_sign_clone` | A browser's launch-time copy of itself was created 1 day ago and no browser runs from it |
 | `canvas_browser_release_backups` | `~/.canvas-browser/releases/records/*/backup` | Older than the 2 newest |
 | `homebrew_log_rotation` | `/opt/homebrew/var/log/*.log` | Over 50 MiB: copied to `NAME.1.gz` and emptied in place; 2 archives kept |
 

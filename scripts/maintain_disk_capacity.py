@@ -146,6 +146,7 @@ class AgeRule:
     build_directory: bool = False                 # entries must not be repositories or tracked by the enclosing one
     names: tuple = ()                             # when given, only entries matching one of these are considered
     selected_by: Path | None = None               # the entries this link leads through are the installed version
+    age_from_creation: bool = False               # contents share status changes with files outside the entry
 
 
 def installed_names(rule):
@@ -171,13 +172,18 @@ def installed_names(rule):
 
 
 def signing_clone_rules(config):
-    """Chromium browsers clone their whole bundle at launch and leave the clone behind when they do not quit."""
+    """Chromium browsers clone their whole bundle at launch and leave the clone behind when they do not quit.
+
+    A clone's executables are hard links to the installed ones, so every later launch updates the status-change
+    time inside every older clone. Age therefore counts from the creation of the clone's own directory.
+    """
     parent = config.user_temporary.parent / "X"
     try:
         roots = sorted(path for path in parent.glob("*.code_sign_clone") if path.is_dir() and not path.is_symlink())
     except OSError:
         roots = []
-    return tuple(AgeRule("browser_signing_clones", root, 1, names=("code_sign_clone.*",)) for root in roots)
+    return tuple(AgeRule("browser_signing_clones", root, 1, names=("code_sign_clone.*",),
+                         age_from_creation=True) for root in roots)
 
 
 def age_rules(config):
@@ -410,7 +416,7 @@ def apply_age_rule(rule, config, *, apply, now, open_paths, receipts, reader=Non
                 skip(summary, "unreadable")
             elif measurement.special_files:
                 skip(summary, "socket_or_device")
-            elif measurement.newest_change >= cutoff:
+            elif (details.st_birthtime if rule.age_from_creation else measurement.newest_change) >= cutoff:
                 summary["retained"] += 1
             elif measurement.allocated_bytes == 0:
                 # An empty directory or file frees nothing, and a running service may still expect it.
