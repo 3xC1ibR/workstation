@@ -44,7 +44,7 @@ python3 ~/.agents/skills/stoic/scripts/planning.py commitments
 
 The first lists accepted goals, including paused and finished ones. The second lists all active commitments, including overdue windows awaiting a result. Programs are agents' approaches. Infer which goals they serve. Only the user accepts goals and commitments and sets priorities.
 
-Read `read_context.py api 'Goals and commitments'` for the fields. Submit a proposal using `read_context.py post /api/goals --data-stdin` or `read_context.py post /api/commitments --data-stdin`. Preserve the exact words and reference. Include evidence for an inference. A proposal stays pending until the user accepts it in Review. Never accept, rank, discard, release or increase enforcement for the user. Record a period or close as kept or missed only with evidence and the current revision.
+Read `read_context.py api 'Goals and commitments'` for the fields. Submit a proposal using `read_context.py post /api/goals --data-stdin` or `read_context.py post /api/commitments --data-stdin`. Preserve the exact words and reference. Include evidence for an inference. A proposal stays pending until the user accepts it in Review. Never accept, rank, discard or release for the user. A commitment grants no additional authority. Help within your standing authority and the user's instructions. Record a period or close as kept or missed only with evidence and the current revision.
 
 Stoic tasks are the shared agenda. `agreement.responsibility` says who is responsible;
 `assignee_role` names the holding agent role. Use the task CLI instead of raw requests:
