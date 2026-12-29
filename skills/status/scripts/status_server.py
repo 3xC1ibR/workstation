@@ -218,8 +218,8 @@ class TailscaleAddressCache:
 
     A failed, empty or slow read does not mean this Mac's addresses changed, so the last good addresses stay in force
     for up to `retain` seconds while reads are retried every `retry` seconds. A cache that has never read successfully,
-    or whose last good read is older than `retain`, grants nothing. With `background`, a known cache refreshes in a
-    separate thread, so a waiting request never runs the Tailscale command.
+    or whose last good read is older than `retain`, grants nothing. With `background`, a cache still within `retain`
+    refreshes in a separate thread, so a request waits for the Tailscale command only when no usable addresses remain.
     """
     def __init__(self, reader, ttl=60, clock=time.monotonic, *, retry=5, retain=3600, background=False):
         if not 0 < ttl <= 60:
@@ -261,8 +261,11 @@ class TailscaleAddressCache:
 
     def current(self):
         with self.lock:
-            if self.clock() >= self.expires and not self.refreshing:
-                if self.background and self.read_at is not None:
+            # Past `retain` there is nothing to answer from. The first request after a quiet night waits for the
+            # read: a page told "not trusted" here would keep that answer for as long as it stays open.
+            retained = self.read_at is not None and self.clock() - self.read_at <= self.retain
+            if self.clock() >= self.expires and not (self.refreshing and retained):
+                if self.background and retained:
                     self.refreshing = True
                     threading.Thread(target=self._refresh, name="tailscale-addresses", daemon=True).start()
                 else:
@@ -666,8 +669,8 @@ def make_server(root, port=DEFAULT_PORT, *, public_url=None, ask_reader=None, as
         def delivery_step(self, kind, body):
             """The step that puts Approve, Done or Reply in the agent's conversation before the response is written.
 
-            With `message`, the service sends it over this Mac's loopback interface. With `sent_request`, a page on
-            a device the service does not send for states the Ribbon Field request it queued through its own pairing.
+            With `message`, the service sends it over this Mac's loopback interface. With `sent_request`, a page
+            states the Ribbon Field request it already queued through its own pairing.
             Either way the response is written with `notified_at` in the same write, or not at all.
 
             An Approve or Reply with neither, on an item that has a conversation, is refused: it comes from a page
@@ -696,8 +699,8 @@ def make_server(root, port=DEFAULT_PORT, *, public_url=None, ask_reader=None, as
                 raise ValueError("Only Approve, Done and Reply are sent to the agent.")
             conversation = self.conversation(kind, body["id"])
             if "sent_request" in body:
-                if forwarding:
-                    raise ValueError("On this address the Status service sends Approve, Done and Reply itself.")
+                # Accepted on every address: Ribbon Field already has the message, so refusing the record here
+                # would leave the item open and invite a second copy.
                 if not isinstance(body["sent_request"], str) or not SENT_REQUEST.fullmatch(body["sent_request"]):
                     raise ValueError("Name the Ribbon Field request that carried this response.")
                 return lambda: None                      # this browser's pairing already queued it

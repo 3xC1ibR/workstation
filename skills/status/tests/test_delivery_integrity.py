@@ -212,11 +212,17 @@ class DeliveryIntegrityTests(unittest.TestCase):
                 self.assertEqual(self.request(path, {"id": body["id"], "action": "reopen"}, remote=True, forwarded="100.64.0.99")[0], 200)
         self.assertEqual(self.sent, [])                     # the browser's own pairing carried them
 
-    def test_a_receipt_claim_is_refused_where_the_service_sends_or_when_it_names_no_request(self):
+    def test_a_page_that_sent_through_its_pairing_is_recorded_after_its_device_becomes_trusted(self):
+        # The page chose its pairing before the service recognised the device. The agent already has the message.
+        named = {"id": self.delivery, "action": "accept", "choice": "recommended_default",
+                 "sent_request": "review-page-response-0f8fad5b-d9cb-469f-a165-70867728950e"}
+        self.assertEqual(self.request("/api/delivery-response", named, remote=True, forwarded=SELF_IPS[0])[0], 200)
+        self.assertTrue(self.delivery_response()["notified_at"])
+        self.assertEqual(self.sent, [])                     # never a second copy
+
+    def test_a_receipt_claim_is_refused_when_it_names_no_request(self):
         path, body = "/api/delivery-response", {"id": self.delivery, "action": "accept", "choice": "recommended_default"}
         named = {**body, "sent_request": "review-page-response-0f8fad5b-d9cb-469f-a165-70867728950e"}
-        self.assertEqual(self.request(path, named)[0], 400)                                        # this Mac sends it itself
-        self.assertEqual(self.request(path, named, remote=True, forwarded=SELF_IPS[0])[0], 400)
         for value in ("", "sent", 7, None, "review-page-response-" + "0" * 36):
             with self.subTest(value=value):
                 self.assertEqual(self.request(path, {**body, "sent_request": value}, remote=True, forwarded="100.64.0.99")[0], 400)

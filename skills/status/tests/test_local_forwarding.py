@@ -141,6 +141,17 @@ class TailscaleDiscoveryTests(unittest.TestCase):
         self.assertTrue(started.wait(2))
         release.set()
 
+    def test_first_request_after_a_quiet_night_reads_the_addresses_before_answering(self):
+        # A page asks once and keeps the answer, so a temporary "not trusted" broke Approve until it was reloaded.
+        now, both = [0], frozenset(map(ipaddress.ip_address, SELF_IPS))
+        cache = TailscaleAddressCache(lambda: list(SELF_IPS), ttl=10, clock=lambda: now[0], retain=100, background=True)
+        self.assertEqual(cache.current(), both)
+        now[0] = 5000
+        self.assertEqual(cache.current(), both)
+        warming = TailscaleAddressCache(lambda: list(SELF_IPS), ttl=10, clock=lambda: now[0], background=True)
+        warming.refreshing = True                            # a page that loads while the service starts
+        self.assertEqual(warming.current(), both)
+
 
 class LocalForwardingTests(unittest.TestCase):
     def setUp(self):
