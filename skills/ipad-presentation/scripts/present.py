@@ -9,7 +9,7 @@ import sqlite3
 import subprocess
 import time
 from datetime import UTC, datetime
-from http.client import HTTPConnection
+from http.client import HTTPConnection, HTTPException
 from pathlib import Path
 from urllib.parse import urlsplit
 
@@ -156,6 +156,23 @@ def select_ipad(selector):
     return tablet
 
 
+def home_use():
+    """Whether Adaptive Home is being used on the iPad. Another application in front is unknown."""
+    connection = HTTPConnection("127.0.0.1", 8947, timeout=5)
+    try:
+        connection.request("GET", "/api/device-use?device=ipad")
+        response = connection.getresponse()
+        answer = json.load(response)
+        if response.status != 200 or type(answer["in_use"]) is not bool:
+            return "unknown"
+        keys = ("in_use", "home_in_front", "surface", "touched_seconds_ago")
+        return {key: answer[key] for key in keys if key in answer}
+    except (OSError, HTTPException, ValueError, KeyError, TypeError):
+        return "unknown"
+    finally:
+        connection.close()
+
+
 def present(options, receipt):
     identifier = select_ipad(options.device)["identifier"]
     device = ["--device", identifier]
@@ -191,6 +208,12 @@ def present(options, receipt):
     )
     if not any(item["bundleIdentifier"] == bundle for item in applications["apps"]):
         raise Unavailable("Target application is not installed")
+    # Read this last, so it describes the moment of the launch.
+    receipt["home"] = home_use()
+    if receipt["home"] != "unknown" and receipt["home"]["in_use"] and not options.requested:
+        receipt["status"] = "in_use"
+        receipt["reason"] = "The user is using Home on the iPad. Publish it in Home instead"
+        return
     if options.check:
         receipt["status"] = "ready"
         return
@@ -237,6 +260,11 @@ def main():
     parser.add_argument(
         "--check", action="store_true", help="Check readiness without opening anything"
     )
+    parser.add_argument(
+        "--requested",
+        action="store_true",
+        help="The user asked for this on the iPad now, so present it even while they use Home",
+    )
     target = parser.add_mutually_exclusive_group(required=True)
     target.add_argument("--app", help="Active App Hub catalog ID")
     target.add_argument("--url", help="HTTPS page")
@@ -275,7 +303,7 @@ def main():
         except (OSError, sqlite3.Error):
             receipt["failure_log"] = "unavailable"
     print(json.dumps(receipt))
-    return int(failed)
+    return int(failed or receipt["status"] == "in_use")
 
 
 if __name__ == "__main__":

@@ -9,6 +9,8 @@ Run `~/.agents/skills/ipad-presentation/scripts/present.py` or its installed ali
 
 Use `--check` to test readiness without launching anything. Remove it to present once. Add `--device 'Exact iPad name'` if several are paired. Only an iPad is eligible. Apply the caller's interruption rules just before delivery. Never infer use from reachability.
 
+The command does not take the screen while the user is using Adaptive Home on the iPad, including its Attention Browser. It returns `in_use` with the screen's kind and the seconds since the last touch. Publish the item in Home instead, where it can appear as a pop-up without closing what they are reading. Add `--requested` only when the user asked to see this on the iPad now. `home` in a receipt says only whether Home is in front. With another app in front, use is unknown.
+
 ```sh
 ipad-presentation --check --app aos
 ipad-presentation --check --bundle-id com.apple.calculator
