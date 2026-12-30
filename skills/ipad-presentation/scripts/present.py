@@ -208,12 +208,8 @@ def present(options, receipt):
     )
     if not any(item["bundleIdentifier"] == bundle for item in applications["apps"]):
         raise Unavailable("Target application is not installed")
-    # Read this last, so it describes the moment of the launch.
+    # Information for the caller's decision. It never prevents a launch.
     receipt["home"] = home_use()
-    if receipt["home"] != "unknown" and receipt["home"]["in_use"] and not options.requested:
-        receipt["status"] = "in_use"
-        receipt["reason"] = "The user is using Home on the iPad. Publish it in Home instead"
-        return
     if options.check:
         receipt["status"] = "ready"
         return
@@ -260,11 +256,6 @@ def main():
     parser.add_argument(
         "--check", action="store_true", help="Check readiness without opening anything"
     )
-    parser.add_argument(
-        "--requested",
-        action="store_true",
-        help="The user asked for this on the iPad now, so present it even while they use Home",
-    )
     target = parser.add_mutually_exclusive_group(required=True)
     target.add_argument("--app", help="Active App Hub catalog ID")
     target.add_argument("--url", help="HTTPS page")
@@ -303,7 +294,7 @@ def main():
         except (OSError, sqlite3.Error):
             receipt["failure_log"] = "unavailable"
     print(json.dumps(receipt))
-    return int(failed or receipt["status"] == "in_use")
+    return int(failed)
 
 
 if __name__ == "__main__":

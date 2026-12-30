@@ -26,7 +26,7 @@ class IPadPresentation(unittest.TestCase):
         self.tablet = device("iPad13,1", "tablet")
         self.phone = device("iPhone16,1", "phone")
         self.options = SimpleNamespace(
-            app="reading", device=None, bundle_id=None, check=False, url=None, requested=False
+            app="reading", device=None, bundle_id=None, check=False, url=None
         )
         self.home = patch.object(present, "home_use", return_value="unknown").start()
         self.addCleanup(patch.stopall)
@@ -118,20 +118,16 @@ class IPadPresentation(unittest.TestCase):
         self.assertFalse(self.launches())
 
     @patch.object(present, "catalog_entry", return_value=("", {}))
-    def test_home_in_use_keeps_the_screen_unless_requested(self, catalog):
+    def test_home_in_use_is_reported_and_never_prevents_a_launch(self, catalog):
         self.home.return_value = {"in_use": True, "home_in_front": True, "surface": "browser"}
-        for check in (True, False):
+        self.options.app, self.options.bundle_id = None, "com.rqm.apphub"
+        for check, status, launches in ((True, "ready", 0), (False, "accepted", 1)):
             self.options.check = check
             with patch.object(present, "control", self.control):
                 present.present(self.options, self.receipt)
-            self.assertEqual(self.receipt["status"], "in_use")
-            self.assertFalse(self.launches())
-        self.options.app, self.options.bundle_id = None, "com.rqm.apphub"
-        self.options.requested = True
-        with patch.object(present, "control", self.control):
-            present.present(self.options, self.receipt)
-        self.assertEqual(self.receipt["status"], "accepted")
-        self.assertEqual(len(self.launches()), 1)
+            self.assertEqual(self.receipt["status"], status)
+            self.assertEqual(self.receipt["home"]["surface"], "browser")
+            self.assertEqual(len(self.launches()), launches)
 
     @patch.object(
         present,
