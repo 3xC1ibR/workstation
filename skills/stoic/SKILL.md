@@ -9,11 +9,15 @@ For “stop using Stoic”, `/stoic off` or `$stoic off`, confirm and stop befor
 making any request. Local hooks handle conversation sync. Never upload turns
 manually. Report a missing-token warning.
 
-Run the installed reader before the first substantive response.
+Run the installed Stoic CLI before the first substantive response.
 
 ```sh
-python3 ~/.agents/skills/stoic/scripts/read_context.py start "<task or question>"
+stoic start "<task or question>"
 ```
+
+Use `stoic --help` to discover commands and `stoic COMMAND --help` for options.
+If `stoic` is unavailable, use `python3` with `tasks.py`, `planning.py`, or `files.py`
+under `~/.agents/skills/stoic/scripts/`. Use `read_context.py` there for other commands.
 
 Use the live account instructions and personal context it returns.
 Run it again after a conversation compaction, on resumption or after a relevant change. If retrieval fails,
@@ -38,24 +42,23 @@ For opt-in, fork behavior, sync status or credential renewal, see [local operati
 Read planning records explicitly when the task needs them.
 
 ```sh
-python3 ~/.agents/skills/stoic/scripts/planning.py goals
-python3 ~/.agents/skills/stoic/scripts/planning.py commitments
+stoic planning goals
+stoic planning commitments
 ```
 
 The first lists accepted goals, including paused and finished ones. The second lists all active commitments, including overdue windows awaiting a result. Programs are agents' approaches. Infer which goals they serve. Only the user accepts goals and commitments and sets priorities.
 
-Read `read_context.py api 'Goals and commitments'` for the fields. Submit a proposal using `read_context.py post /api/goals --data-stdin` or `read_context.py post /api/commitments --data-stdin`. Preserve the exact words and reference. Include evidence for an inference. A proposal stays pending until the user accepts it in Review. Never accept, rank, discard or release for the user. A commitment grants no additional authority. Help within your standing authority and the user's instructions. Record a period or close as kept or missed only with evidence and the current revision.
+Read `stoic api 'Goals and commitments'` for the fields. Submit a proposal using `stoic post /api/goals --data-stdin` or `stoic post /api/commitments --data-stdin`. Preserve the exact words and reference. Include evidence for an inference. A proposal stays pending until the user accepts it in Review. Never accept, rank, discard or release for the user. A commitment grants no additional authority. Help within your standing authority and the user's instructions. Record a period or close as kept or missed only with evidence and the current revision.
 
 Stoic tasks are the shared agenda. `agreement.responsibility` says who is responsible;
 `assignee_role` names the holding agent role. Use the task CLI instead of raw requests:
 
 ```sh
-tasks="$HOME/.agents/skills/stoic/scripts/tasks.py"
-python3 "$tasks" park "Renew passport" --who agent --role Adjutant --remind 21:30 --source URL
-python3 "$tasks" inbox                    # agent agenda; --role R, --unassigned, --all-open, --format json
-python3 "$tasks" inbox --user [--limit N] # the user's own dated tasks: Today to-dos and dated obligations
-python3 "$tasks" touch TASK_ID --hold "Not urgent until Friday"
-python3 "$tasks" touch TASK_ID --punt "User deferred to tomorrow" --remind 2026-12-10T09:00
+stoic tasks park "Renew passport" --who agent --role Adjutant --remind 21:30 --source URL
+stoic tasks inbox                   # agent agenda; --role R, --unassigned, --all-open, --format json
+stoic tasks inbox --user [--limit N] # the user's own dated tasks: Today to-dos and dated obligations
+stoic tasks touch TASK_ID --hold "Not urgent until Friday"
+stoic tasks touch TASK_ID --punt "User deferred to tomorrow" --remind 2026-12-10T09:00
 ```
 
 `inbox --user` lists tasks the user holds (no agent role) that have a `due_date` or a Today
@@ -79,12 +82,11 @@ Use the file transfer CLI to store personal files, exchange inbox attachments,
 and download an exact version. It streams large files and verifies SHA-256.
 
 ```sh
-files="$HOME/.agents/skills/stoic/scripts/files.py"
-python3 "$files" put report.pdf --path reports/report.pdf
-python3 "$files" ls reports
-python3 "$files" send --mailbox q --attach path:reports/report.pdf "Please review the report."
-python3 "$files" get FILE_ID --message-id MESSAGE_ID -o report.pdf
-python3 "$files" rm FILE_ID
+stoic files put report.pdf --path reports/report.pdf
+stoic files ls reports
+stoic files send --mailbox q --attach path:reports/report.pdf "Please review the report."
+stoic files get FILE_ID --message-id MESSAGE_ID -o report.pdf
+stoic files rm FILE_ID
 ```
 
 `put` defaults to the local filename. Use `--replace` to publish a new version.

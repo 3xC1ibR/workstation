@@ -1,0 +1,33 @@
+#!/bin/sh
+
+[ "$#" -gt 0 ] || set -- --help
+
+case "$1" in
+    -h|--help)
+        exec cat <<'HELP'
+Usage: stoic COMMAND [ARGS]
+
+  start [QUERY]            Read account instructions and personal context.
+  topic NAME [NAME ...]    Read instructions for a topic.
+  search QUERY             Search KES with source provenance.
+  api [SECTION]            List or read API guide sections.
+  get /api/PATH            Make an authenticated GET request.
+  post|put|patch|delete    Make an authenticated write to /api/PATH.
+  tasks                    Read the agenda, park tasks, or record decisions.
+  planning                 List accepted goals or active commitments.
+  files                    List, transfer, send, or trash files.
+
+Run stoic COMMAND --help for arguments and options.
+HELP
+        ;;
+    tasks|planning|files)
+        script="${1}.py"
+        shift
+        ;;
+    *)
+        script=read_context.py
+        ;;
+esac
+
+# Keep the installed script path used by direct calls for session partitioning.
+exec python3 "$HOME/.agents/skills/stoic/scripts/$script" "$@"
