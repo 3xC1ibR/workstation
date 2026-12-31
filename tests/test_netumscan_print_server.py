@@ -97,10 +97,10 @@ def test_payload_matches_direct_usb_preparation(tmp_path, printer):
 
 
 def test_quiet_hours_job_limit_and_daily_budget_refuse_without_printing(tmp_path, printer):
-    late_evening = make_service(tmp_path / "evening", hour=23, minute=0)
+    late_evening = make_service(tmp_path / "evening", hour=1, minute=55)
     assert late_evening.status("rs-macbook-pro")["quiet_hours"]["active"] is False
 
-    quiet = make_service(tmp_path / "quiet", hour=23, minute=35)
+    quiet = make_service(tmp_path / "quiet", hour=2, minute=5)
     record, _ = submit(quiet, "job-00000003", png(tmp_path).read_bytes())
     assert (record["state"], record["reason"]) == ("refused", "quiet_hours")
 
@@ -166,7 +166,7 @@ def test_remote_client_round_trip_over_http(tmp_path, printer, monkeypatch):
 
 
 def test_remote_client_records_refusal_as_not_submitted(tmp_path, printer, monkeypatch):
-    service = make_service(tmp_path, hour=23, minute=35)
+    service = make_service(tmp_path, hour=2, minute=5)
     server = print_server.ThreadingHTTPServer(("127.0.0.1", 0), print_server.make_handler(service))
     threading.Thread(target=server.serve_forever, daemon=True).start()
     address = f"127.0.0.1:{server.server_address[1]}"
@@ -218,7 +218,7 @@ def test_phone_page_is_served_but_printing_still_checks_the_sender(tmp_path):
 
 
 def test_handheld_sender_may_print_during_quiet_hours(tmp_path, printer):
-    service = make_service(tmp_path, hour=23, minute=35, senders={"rs-macbook-pro": {},
+    service = make_service(tmp_path, hour=2, minute=5, senders={"rs-macbook-pro": {},
                                                                   "iphone-15-pro": {"observe_quiet_hours": False}})
     body = png(tmp_path).read_bytes()
     refused, _ = submit(service, "job-0000000c", body, sender="rs-macbook-pro")
